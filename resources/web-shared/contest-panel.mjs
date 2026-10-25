@@ -1,0 +1,1088 @@
+// Contest keyer panel — shared by the server build (resources/web/index.html
+// via web.qrc) and the standalone build (resources/web-standalone/index.html
+// via tools/build-static.sh).
+//
+// The N1MM Logger+ Entry window: twelve message keys in Run and S&P sets,
+// the CALL / SNT / RCVD / EXCH boxes, Enter Sends Message, stacking, repeat
+// CQ, the Ctrl+K ad-lib box, PgUp/PgDn speed.  The rig's mode picks the
+// keyer behind it: CW / CW-R → the page's CW keyer model (cwKeyer, the one
+// the CW bar uses: Icom dot table, 20-byte frames, sidetone), LSB / USB /
+// AM / FM → the Piper voice (voice-tts.mjs).  The behaviour lives in
+// contest-keyer.mjs (pure, tested under node); this module is the markup,
+// the keys, the persistence, the two senders.
+//
+// What the panel reads off the host page (both index.html provide them):
+//   send(cmd)                 command channel (setPTT, enableMic, setCWSpeed, setContestKeyer)
+//   cwKeyer, cwSpeed, clampCwSpeed()   the CW keyer model and the rig's keyer speed
+//   initDigiTxCtx(), digiTxCtx, digiTxSeq, txAudioReady(), sendTxAudio(frame)
+//                             the tagged 0x03 TX audio path FT8/JS8 use
+//   activeDigiTxHalt          the host's "abort the TX in flight" slot (Esc,
+//                             padlock, panel switches call haltDigiTx())
+//   micEnabled, currentMode, currentFreq, vfoAFreq, qsoLog
+//   freqToBand(), defaultLogMode(), addQsoLogEntry(fields)
+//   App.callsign.get(), getMyGrid()
+//   closeOtherModes('contest'), resizeCanvases(), tuneUp()/tuneDown()
+//   contestKeyerPersist(cfg)  server build only: store the configuration on
+//                             the server; without it localStorage is used
+// and exposes:
+//   window.toggleContestBar(), window.contestKeyerVisible(), window.contestKeyerAdopt(cfg)
+import { ContestKeyer, VOICE_KEYS, CONTEST_PRESETS, CUT_STYLES, splitMcLine, plainSpoken, clipWord } from '/contest-keyer.mjs';
+import { CLIP_KEYS, CLIP_RATE, parseSpoken, assemble, conditionClip, resample, createServerStore, createIdbStore, isStale } from '/contest-clips.mjs';
+
+const MARKUP = `
+        <div id="contestBar" class="contest-bar mode-contest wf-panel hidden">
+            <div class="contest-header wf-panel-header">
+                <span class="wf-badge">CONTEST</span>
+                <span id="contestKeyerPill" class="contest-pill" title="The keyer follows the rig's mode: CW keyer in CW, voice on phone"></span>
+                <button id="contestRunBtn" class="wf-btn" title="Run / Search &amp; Pounce (Alt+U)">RUN</button>
+                <button id="contestEsmBtn" class="wf-btn" title="Enter Sends Message (Ctrl+M)">ESM</button>
+                <button id="contestRepeatBtn" class="wf-btn" title="Repeat CQ (Alt+R); interval Ctrl+R">RPT</button>
+                <div class="contest-rate" title="Speed (PgUp / PgDn, Shift for fine steps): voice rate, or the rig's keyer WPM in CW">
+                    <button id="contestRateDown" class="wf-btn sq">−</button>
+                    <span class="contest-rate-val" id="contestRateVal">100%</span>
+                    <button id="contestRateUp" class="wf-btn sq">+</button>
+                </div>
+                <span id="contestSerial" class="contest-pill" title="Next serial number (#)">NR 001</span>
+                <span id="contestStatus" class="contest-pill">IDLE</span>
+                <span class="spacer"></span>
+                <button id="contestKbBtn" class="wf-btn" title="Type to send (Ctrl+K)">KBD</button>
+                <button id="contestEditBtn" class="wf-btn" title="Contest, messages, exchange, voice (Alt+K)">EDIT</button>
+                <button id="contestStopBtn" class="wf-btn danger" title="Stop (Esc)">STOP</button>
+                <button id="contestCloseBtn" class="wf-btn sq">✕</button>
+            </div>
+            <div class="contest-keys" id="contestKeys"></div>
+            <div class="contest-entry">
+                <label>CALL <input id="contestCall" class="wf-field" data-field="call" maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+                <label>SNT <input id="contestSnt" class="wf-field" data-field="snt" maxlength="3" autocomplete="off"></label>
+                <label>RCVD <input id="contestRcvd" class="wf-field" data-field="rcvd" maxlength="3" autocomplete="off"></label>
+                <label>EXCH <input id="contestExch" class="wf-field" data-field="exch" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+                <span id="contestDupe" class="contest-dupe hidden">DUPE</span>
+                <button id="contestLogBtn" class="wf-btn contest-log-btn" title="Log It (Alt+Enter: log without sending)">LOG</button>
+                <button id="contestWipeBtn" class="wf-btn" title="Wipe (Alt+W; again to undo)">WIPE</button>
+            </div>
+            <div class="contest-kb hidden" id="contestKb">
+                <input id="contestKbInput" class="wf-field" placeholder="" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="contest-hint" id="contestHint"></div>
+        </div>`;
+
+const EDITOR_MARKUP = `
+        <div id="contestEditor" class="contest-editor mode-contest">
+            <div class="editor-dialog">
+                <div class="editor-title">Contest keyer</div>
+                <div class="editor-row">
+                    <label>CONTEST <select id="contestEdContest" class="wf-field"></select></label>
+                    <label>SENT EXCHANGE <input id="contestEdExch" class="wf-field" placeholder="# or 05 or FN42" size="10"></label>
+                    <label>NEXT SERIAL <input id="contestEdSerial" class="wf-field" type="number" min="1" max="99999"></label>
+                    <span class="editor-progress" id="contestEdExchHint"></span>
+                </div>
+                <div class="editor-row contest-set-tabs">
+                    <button id="contestEdTabCw" class="wf-btn" type="button">CW MESSAGES</button>
+                    <button id="contestEdTabVoice" class="wf-btn" type="button">VOICE MESSAGES</button>
+                    <button id="contestEdTabClips" class="wf-btn" type="button">CLIPS</button>
+                    <span class="editor-progress" id="contestEdSetHint"></span>
+                </div>
+                <div id="contestEdClipsPane" class="contest-clips-pane hidden">
+                    <div class="editor-hint">Calls, reports and serials are spelled from one short clip per word, spliced with fixed gaps, like N1MM's letters files. The clips come from the voice (each word alone) and you can record any of them in your own voice: click ● and say the word, click again or wait 3 s. Stored on the server (standalone: in this browser).</div>
+                    <div class="editor-row">
+                        <label><input id="contestEdClipsOn" type="checkbox"> Spell from clips</label>
+                        <button id="contestEdRecordAll" class="wf-btn" type="button" title="Record every word in turn">RECORD ALL</button>
+                        <button id="contestEdRegen" class="wf-btn" type="button" title="Generate again from the current voice (recorded clips are kept)">REGENERATE VOICE CLIPS</button>
+                        <button id="contestEdRecStop" class="wf-btn danger hidden" type="button">STOP</button>
+                        <span class="editor-progress" id="contestEdClipsStatus"></span>
+                    </div>
+                    <div class="contest-clip-grid" id="contestClipGrid"></div>
+                </div>
+                <div class="editor-hint">One message per line, <code>Label,text</code>: twelve Run keys, then twelve S&amp;P keys (N1MM .mc format — paste yours, one file per mode).
+                    Macros: <code>*</code>/<code>{MYCALL}</code> my call · <code>!</code> his call · <code>#</code> serial · <code>{EXCH}</code> sent exchange ·
+                    <code>{SENTRST}</code> <code>{SENTRSTCUT}</code> · <code>{GRID}</code> · <code>{LOG}</code> <code>{WIPE}</code> <code>{RUN}</code> <code>{S&amp;P}</code> <code>{F1}</code>…<code>{F12}</code> <code>{TX}</code>.
+                    Voice: callsigns in phonetics, digit groups digit by digit, <code>[brackets]</code> spell a word, CW abbreviations (<code>cq tu agn? nr?</code>) spoken as phone operators say them.
+                    Keys: F1–F11 (on a Mac hold Fn, or make them standard function keys), Shift+F for the other set, Alt+U Run/S&amp;P, Ctrl+M ESM, Alt+R / Ctrl+R repeat CQ, PgUp/PgDn speed, Ctrl+G cut numbers, Ctrl+K type to send, Alt+W wipe (Alt+Shift+W hard), Esc stop.</div>
+                <textarea id="contestEdMc" spellcheck="false"></textarea>
+                <div class="editor-warn" id="contestEdWarn"></div>
+                <div class="editor-row">
+                    <label>CUT NUMBERS <select id="contestEdCut" class="wf-field"><option value="none">off</option><option value="T">0 → T</option><option value="TN">0 → T, 9 → N</option><option value="ATN">0 → T, 9 → N, 1 → A</option></select></label>
+                    <label>REPEAT <input id="contestEdRepeat" class="wf-field" type="number" min="0.5" max="60" step="0.5"> s</label>
+                    <label>NUMBERS (voice) <select id="contestEdNumbers" class="wf-field"><option value="digits">digit by digit</option><option value="natural">natural</option></select></label>
+                </div>
+                <div class="editor-row">
+                    <label><input id="contestEdEsm" type="checkbox"> Enter sends message</label>
+                    <label><input id="contestEdBigGun" type="checkbox"> Big Gun S&amp;P (my call once, then exchange)</label>
+                    <label><input id="contestEdWorkDupes" type="checkbox"> Work dupes when running</label>
+                </div>
+                <div class="editor-row">
+                    <label>VOICE <select id="contestEdVoice" class="wf-field"></select></label>
+                    <button id="contestEdVoiceList" class="wf-btn" title="Fetch the Piper voice catalog">LIST VOICES</button>
+                    <button id="contestEdVoiceTest" class="wf-btn" title="Speak a test phrase in the browser only">TEST</button>
+                    <label>TX LEVEL <input id="contestEdLevel" type="range" min="5" max="100" step="5"></label>
+                    <span class="editor-progress" id="contestEdProgress"></span>
+                </div>
+                <div class="editor-row">
+                    <label style="flex:1">VOICE URL <input id="contestEdVoiceUrl" class="wf-field" placeholder="default: huggingface.co/rhasspy/piper-voices"></label>
+                </div>
+                <div class="editor-buttons">
+                    <button id="contestEdSave" class="wf-btn active">SAVE</button>
+                    <button id="contestEdDefaults" class="wf-btn">DEFAULT MESSAGES</button>
+                    <button id="contestEdCancel" class="wf-btn">CANCEL</button>
+                </div>
+            </div>
+        </div>`;
+
+const VOICE_MODE_RE = /^(LSB|USB|AM|FM|WFM|SSB)(-D)?$/;
+const CW_MODE_RE = /^CW(-R)?$/;
+const LEAD_SILENCE_MS = 200;      // before the first word: PTT keys, the rig's TX settles
+const PTT_AFTER_CHUNKS = 9;       // ≈ 100 ms of audio buffered before PTT, like FT8
+const DRAIN_MS = 300;             // PTT off this long after the last sample was sent
+const MONITOR_GAIN = 0.08;        // local playback of what goes out
+const CHUNK = 512;
+const TX_WATCHDOG_MS = 1500;      // first pacer chunk must arrive within this
+
+const host = (name) => (typeof window[name] === 'function' ? window[name] : null);
+const $ = (id) => document.getElementById(id);
+
+// Which keyer the rig's mode calls for.
+function keyerForMode(mode) {
+    const m = String(mode || '');
+    if (CW_MODE_RE.test(m)) return 'cw';
+    if (VOICE_MODE_RE.test(m)) return 'voice';
+    return null;
+}
+
+// The TX AudioContext must be created (and resumed) inside a user gesture:
+// a context made later, after the asynchronous synthesis, stays suspended
+// under the browser's autoplay policy and the pacer never runs — the server
+// then sees the mod input switch but not one audio frame.  Called from every
+// key press and click on the panel, like FT8 does from its buttons.
+function armTxCtx() {
+    const init = host('initDigiTxCtx'); if (init) init();
+    const ctx = window.digiTxCtx;
+    if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Voice TX streamer: one PTT across a whole stack of messages
+// ---------------------------------------------------------------------------
+// A persistent AudioWorklet pacer in the host's TX AudioContext.  Each
+// buffer posted to it comes back as 512-sample int16 chunks at the hardware
+// clock rate, tagged 0x01 (modem audio) so the server's and the standalone
+// transport's single-writer rule mutes the live mic while the keyer speaks.
+// While a transmission is open and nothing is queued the pacer keeps posting
+// silence, so the tagged stream never pauses between stacked messages.
+const PACER_CODE = `
+class ContestPacer extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buf = null; this.pos = 0; this.acc = 0; this.keep = false; this.pending = [];
+    this.port.onmessage = (e) => {
+      if (e.data === 'keep-on') { this.keep = true; return; }
+      if (e.data === 'keep-off') { this.keep = false; return; }
+      if (e.data === 'flush') { this.buf = null; this.pending = []; return; }
+      this.pending.push(new Float32Array(e.data));
+    };
+  }
+  emit(f32) {
+    const i16 = new Int16Array(f32.length);
+    for (let k = 0; k < f32.length; k++) { const v = f32[k] < -1 ? -1 : f32[k] > 1 ? 1 : f32[k]; i16[k] = (v < 0 ? v * 32768 : v * 32767) | 0; }
+    this.port.postMessage(i16.buffer, [i16.buffer]);
+  }
+  process(inputs, outputs) {
+    const out = outputs[0] && outputs[0][0];
+    const Q = out ? out.length : 128;
+    if (out) for (let z = 0; z < Q; z++) out[z] = 0;
+    if (!this.buf && this.pending.length) { this.buf = this.pending.shift(); this.pos = 0; this.acc = 0; }
+    if (!this.buf) {
+      if (this.keep) { this.idle = (this.idle || 0) + Q; if (this.idle >= ${CHUNK}) { this.emit(new Float32Array(this.idle)); this.idle = 0; } }
+      return true;
+    }
+    this.idle = 0;
+    const end = Math.min(this.pos + Q, this.buf.length);
+    if (out) for (let i = 0, j = this.pos; j < end; i++, j++) out[i] = this.buf[j];
+    this.pos = end;
+    const done = this.pos >= this.buf.length;
+    if ((this.pos - this.acc) >= ${CHUNK} || done) { this.emit(this.buf.subarray(this.acc, this.pos)); this.acc = this.pos; }
+    if (done) { this.buf = null; this.port.postMessage('done'); }
+    return true;
+  }
+}
+registerProcessor('contest-pacer', ContestPacer);`;
+
+const pacerReady = new WeakSet();   // AudioContexts with 'contest-pacer' registered
+
+class VoiceTx {
+    constructor(panel) {
+        this.panel = panel;
+        this.node = null; this.sink = null; this.ctx = null;
+        this.open = false; this.pttOn = false; this.chunks = 0; this.seq = 0;
+        this.micWasOn = false; this.resolve = null; this.endTimer = null;
+        this.monitor = null; this.start = null; this.gain = 0.5; this.watchdog = null;
+        this.haltFn = () => this.panel.keyer.stop();
+    }
+    _ctx() {
+        const init = host('initDigiTxCtx'); if (init) init();
+        this.ctx = window.digiTxCtx || null;
+        return !!(this.ctx && this.ctx.state !== 'closed');
+    }
+    async _ensureNode() {
+        if (!pacerReady.has(this.ctx)) {
+            const url = URL.createObjectURL(new Blob([PACER_CODE], { type: 'application/javascript' }));
+            try { await this.ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+            pacerReady.add(this.ctx);
+        }
+        if (this.node) return;
+        this.node = new AudioWorkletNode(this.ctx, 'contest-pacer', { outputChannelCount: [1] });
+        this.sink = this.ctx.createAnalyser();        // keeps the graph running without speakers
+        this.node.connect(this.sink);
+        this.node.port.onmessage = (e) => {
+            if (e.data === 'done') { const r = this.resolve; this.resolve = null; if (r) r(); return; }
+            this._chunk(e.data);
+        };
+        this.node.port.postMessage('keep-on');
+    }
+    _fail(status, why) {
+        this.panel.setStatus(status, 'warn');
+        if (why) this.panel.warn(why);
+        setTimeout(() => this.panel.keyer.stop(), 0);
+    }
+    begin() {
+        const ready = host('txAudioReady');
+        if (ready && !ready()) { this._fail('NO TX'); return; }
+        if (!VOICE_MODE_RE.test(String(window.currentMode || ''))) { this._fail('VOICE MODES ONLY'); return; }
+        if (!this._ctx()) { this._fail('NO AUDIO CTX'); return; }
+        if (this.ctx.state !== 'running') {
+            // Not armed by a gesture (see armTxCtx): a suspended context would
+            // key nothing.  Say so instead of switching the mod input for nothing.
+            this.ctx.resume().catch(() => {});
+            if (this.ctx.state !== 'running') { this._fail('TAP TO ARM AUDIO', 'TX AudioContext is ' + this.ctx.state + ' — press a key or tap the panel first'); return; }
+        }
+        if (this.endTimer) { clearTimeout(this.endTimer); this.endTimer = null; }   // back to back: PTT never dropped
+        else { this.micWasOn = !!window.micEnabled; this.chunks = 0; this.pttOn = false; }
+        this.open = true;
+        this.seq = (window.digiTxSeq | 0);
+        const send = host('send'); if (send) send({ cmd: 'enableMic', value: true });   // mod input → USB / LAN, like TUNE and FT8
+        window.activeDigiTxHalt = this.haltFn;
+        this.start = this._ensureNode().then(() => this._post(new Float32Array(Math.round(this.ctx.sampleRate * LEAD_SILENCE_MS / 1000))));
+        this.start.catch((e) => { this.panel.warn('TX audio: ' + (e && e.message || e)); this.panel.keyer.stop(); });
+        // Watchdog: the pacer must deliver its first chunk within a moment.  A
+        // context the browser suspended (autoplay policy, backgrounded tab,
+        // Safari interruption) never does; stop and say so rather than hold
+        // the mod input on USB with nothing going out.
+        const chunksAtStart = this.chunks;
+        if (this.watchdog) clearTimeout(this.watchdog);
+        this.watchdog = setTimeout(() => {
+            this.watchdog = null;
+            if (!this.open || this.chunks > chunksAtStart) return;
+            const st = this.ctx ? this.ctx.state : 'none';
+            this.panel.warn('no TX audio produced in ' + TX_WATCHDOG_MS + ' ms (AudioContext ' + st + ', worklet ' + (this.node ? 'up' : 'missing') + ')');
+            this.panel.setStatus(st === 'running' ? 'NO TX AUDIO' : 'AUDIO ' + st.toUpperCase(), 'warn');
+            this.panel.keyer.stop();
+        }, TX_WATCHDOG_MS);
+        clientLog('begin: ctx ' + this.ctx.state + ' @' + this.ctx.sampleRate + ', mic ' + (this.micWasOn ? 'on' : 'off') + ', mode ' + window.currentMode);
+        this.panel.setStatus('TX', 'tx');
+    }
+    _post(f32) {
+        return new Promise((resolve) => {
+            if (!this.node || !this.open) { resolve(); return; }
+            this.resolve = resolve;
+            this.node.port.postMessage(f32.buffer, [f32.buffer]);
+        });
+    }
+    _upsample(pcm12k) {
+        const rate = this.ctx.sampleRate, ratio = rate / 12000;
+        const out = new Float32Array(Math.floor(pcm12k.length * ratio));
+        for (let i = 0; i < out.length; i++) {
+            const p = i / ratio, k = Math.floor(p), f = p - k;
+            const a = pcm12k[k] || 0, b = pcm12k[Math.min(k + 1, pcm12k.length - 1)] || 0;
+            out[i] = a + f * (b - a);
+        }
+        return out;
+    }
+    play(pcm12k) {
+        return this.start.then(() => {
+            if (!this.open) return;
+            const f32 = this._upsample(pcm12k);
+            this._monitor(f32);
+            return this._post(f32);
+        });
+    }
+    gap(ms) {
+        return this.start.then(() => this.open ? this._post(new Float32Array(Math.round(this.ctx.sampleRate * ms / 1000))) : undefined);
+    }
+    _monitor(f32) {
+        try {
+            if (this.ctx.state !== 'running') return;
+            const buf = this.ctx.createBuffer(1, f32.length, this.ctx.sampleRate);
+            buf.copyToChannel(f32, 0);
+            const src = this.ctx.createBufferSource(); src.buffer = buf;
+            const g = this.ctx.createGain(); g.gain.value = MONITOR_GAIN;
+            src.connect(g); g.connect(this.ctx.destination);
+            src.onended = () => { if (this.monitor === src) this.monitor = null; };
+            if (this.monitor) { try { this.monitor.stop(); } catch (e) {} }
+            this.monitor = src; src.start();
+        } catch (e) { /* monitor only */ }
+    }
+    _chunk(i16buf) {
+        if (!this.open && !this.pttOn) return;
+        const sendTx = host('sendTxAudio'); if (!sendTx) return;
+        const samples = new Int16Array(i16buf);
+        if (this.gain !== 1) for (let g = 0; g < samples.length; g++) samples[g] = (samples[g] * this.gain) | 0;
+        const frame = new ArrayBuffer(6 + samples.byteLength);
+        const dv = new DataView(frame);
+        dv.setUint8(0, 0x03); dv.setUint8(1, 0x01);            // modem-tagged TX audio
+        dv.setUint16(2, (this.seq++) & 0xFFFF, true);
+        dv.setUint16(4, 0, true);
+        new Uint8Array(frame, 6).set(new Uint8Array(samples.buffer));
+        sendTx(frame);
+        window.digiTxSeq = this.seq;
+        this.chunks++;
+        if (this.chunks === 1 && this.watchdog) { clearTimeout(this.watchdog); this.watchdog = null; }
+        if (this.chunks === PTT_AFTER_CHUNKS && !this.pttOn) this._ptt(true);
+    }
+    _ptt(on) {
+        if (this.pttOn === on) return;
+        this.pttOn = on;
+        const send = host('send'); if (send) send({ cmd: 'setPTT', value: on });
+    }
+    end() {
+        this.open = false;
+        this.endTimer = setTimeout(() => { this.endTimer = null; this._teardown(); }, DRAIN_MS);
+        this.panel.setStatus('IDLE');
+    }
+    hold() { this.panel.setStatus('TX HOLD', 'tx'); }
+    stop() {
+        this.open = false;
+        if (this.endTimer) { clearTimeout(this.endTimer); this.endTimer = null; }
+        if (this.monitor) { try { this.monitor.stop(); } catch (e) {} this.monitor = null; }
+        if (this.node) { try { this.node.port.postMessage('flush'); } catch (e) {} }
+        const r = this.resolve; this.resolve = null; if (r) r();
+        this._teardown();
+        this.panel.setStatus('IDLE');
+    }
+    _teardown() {
+        if (this.watchdog) { clearTimeout(this.watchdog); this.watchdog = null; }
+        if (this.pttOn) this._ptt(false);
+        clientLog('end: ' + this.chunks + ' chunks sent');
+        if (this.node) { try { this.node.port.postMessage('keep-off'); this.node.port.onmessage = null; this.node.disconnect(); } catch (e) {} this.node = null; this.sink = null; }
+        const send = host('send');
+        if (send && !this.micWasOn && !window.micEnabled) send({ cmd: 'enableMic', value: false });
+        if (window.activeDigiTxHalt === this.haltFn) window.activeDigiTxHalt = null;
+        this.chunks = 0;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CW sender: the page's cwKeyer (WfCwKeyer), the same instance the CW bar
+// drives, so its timing model, sidetone, transcript and the rig's keyer
+// buffer pacing are all reused.  The rig keys itself (break-in).
+// ---------------------------------------------------------------------------
+class CwSender {
+    constructor(panel) { this.panel = panel; this.timer = null; this.resolve = null; this.held = false; }
+    _keyer() { return window.cwKeyer || null; }
+    send(text) {
+        return new Promise((resolve) => {
+            const k = this._keyer();
+            if (!k) { this.panel.setStatus('NO CW KEYER', 'warn'); resolve(); return; }
+            const n = k.sendText(text + ' ');
+            if (!n) { resolve(); return; }
+            // Done when the model's clock reaches the end of what was queued.
+            const endWall = k.base + k.nextTime;
+            const wait = Math.max(0, endWall - Date.now()) + 20;
+            this.resolve = resolve;
+            this.panel.setStatus('CW', 'tx');
+            this.timer = setTimeout(() => { this.timer = null; const r = this.resolve; this.resolve = null; if (r) r(); if (!this.held) this.panel.setStatus('IDLE'); }, wait);
+        });
+    }
+    stop() {
+        if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+        const r = this.resolve; this.resolve = null; if (r) r();
+        const k = this._keyer(); if (k) k.cut();
+        if (this.held) { this.held = false; const send = host('send'); if (send) send({ cmd: 'setPTT', value: false }); }
+        this.panel.setStatus('IDLE');
+    }
+    hold() {
+        this.held = true;
+        const send = host('send'); if (send) send({ cmd: 'setPTT', value: true });
+        this.panel.setStatus('TX HOLD', 'tx');
+    }
+    wpm() { return Number(window.cwSpeed) || 20; }
+    setWpm(n) {
+        const clamp = host('clampCwSpeed');
+        const wpm = clamp ? clamp(Math.round(n)) : Math.max(6, Math.min(48, Math.round(n)));
+        window.cwSpeed = wpm;
+        const inp = $('cwSpeedInput'); if (inp) inp.value = wpm;
+        const send = host('send'); if (send) send({ cmd: 'setCWSpeed', wpm });
+    }
+    // Ctrl+K in CW: characters go to the rig as typed (the CW bar's CHR mode).
+    typed(chars) { const k = this._keyer(); if (k && chars) k.sendText(chars); }
+    backspace() { const k = this._keyer(); return !!(k && k.backspace()); }
+}
+
+// ---------------------------------------------------------------------------
+// Panel
+// ---------------------------------------------------------------------------
+const P = {
+    visible: false, keyer: null, tx: null, cw: null, bar: null,
+    tts: null, ttsMod: null, loadedVoice: null, loading: null, voiceList: null, cachedList: null,
+    shift: false, status: 'IDLE', statusKind: '', longPress: null, lastState: null, serverStore: false,
+    kind: null, modeTimer: null, kbLast: '', edTab: 'voice', edStash: {},
+    store: null, genBusy: new Map(), genAll: null, rec: null, recAll: null, clipCache: new Map()
+};
+
+function warn(msg) { console.warn('[CONTEST] ' + msg); clientLog('warn: ' + msg); }
+// Breadcrumbs into the server log (server build only): the operator's
+// browser is often a phone or a Mac on the LAN whose console nobody sees.
+function clientLog(text) {
+    if (!P.serverStore) return;
+    const send = host('send'); if (send) send({ cmd: 'clientLog', text: 'contest: ' + text });
+}
+
+function setStatus(text, kind) {
+    P.status = text; P.statusKind = kind || '';
+    const el = $('contestStatus'); if (!el) return;
+    el.textContent = text;
+    el.className = 'contest-pill' + (kind ? ' ' + kind : '');
+}
+
+// ---- persistence ------------------------------------------------------------
+function loadLocal() {
+    try { const s = localStorage.getItem('wfContestKeyer'); return s ? JSON.parse(s) : null; } catch (e) { return null; }
+}
+function persist(cfg) {
+    const f = host('contestKeyerPersist');
+    if (f) { f(cfg); return; }
+    try { localStorage.setItem('wfContestKeyer', JSON.stringify(cfg)); } catch (e) {}
+}
+function loadLevel() { const v = parseFloat(localStorage.getItem('wfContestTxLevel')); return isFinite(v) ? v : 0.5; }
+
+// ---- Piper bridge ------------------------------------------------------------
+async function ttsModule() {
+    if (!P.ttsMod) P.ttsMod = await import('/voice-tts.mjs');
+    return P.ttsMod;
+}
+async function ensureTts() {
+    const cfg = P.keyer.getConfig();
+    if (!P.tts) {
+        const m = await ttsModule();
+        P.tts = m.createVoiceTts({ baseUrl: cfg.voiceUrl || undefined });
+    } else if (P.tts.setBaseUrl) P.tts.setBaseUrl(cfg.voiceUrl || undefined);
+    if (P.loadedVoice !== cfg.voiceName) {
+        if (!P.loading || P.loading.voice !== cfg.voiceName) {
+            const voice = cfg.voiceName;
+            const p = P.tts.loadVoice(voice, (pr) => {
+                const pct = pr && pr.total ? Math.round(100 * pr.loaded / pr.total) : null;
+                setStatus(pct === null ? 'LOADING VOICE' : 'VOICE ' + pct + '%', 'busy');
+                const ep = $('contestEdProgress'); if (ep) ep.textContent = pct === null ? 'loading…' : pct + '%';
+            }).then(() => { P.loadedVoice = voice; P.loading = null; setStatus('IDLE'); const ep = $('contestEdProgress'); if (ep) ep.textContent = 'ready'; })
+              .catch((e) => { P.loading = null; setStatus('NO VOICE', 'warn'); throw e; });
+            P.loading = { voice, p };
+        }
+        await P.loading.p;
+    }
+    return P.tts;
+}
+// The keyer hands over the marked voice form: free text goes to Piper, the
+// clip groups (calls, reports, serials) are spliced from the library; with
+// clips off, or for a text without groups, the plain words go to Piper as
+// one utterance.  The rate applies to the TTS pieces; a clip plays as
+// recorded.
+async function synth(marked, ratePct) {
+    const tts = await ensureTts();
+    const cfg = P.keyer.getConfig();
+    const rate = ratePct / 100;
+    if (P.statusKind !== 'tx') setStatus('SYNTH', 'busy');
+    try {
+        const segs = parseSpoken(marked);
+        if (cfg.clips === false || !segs.some(sg => sg.clips)) return await tts.synth(plainSpoken(marked, P.keyer.lang), { rate });
+        const cacheKey = cfg.voiceName + '|' + rate + '|' + marked;
+        const hit = P.clipCache.get(cacheKey);
+        if (hit) return hit;
+        const pcm = await assemble(segs, {
+            tts: (t) => tts.synth(t, { rate }),
+            clip: (k) => clipFor(k)
+        });
+        if (P.clipCache.size > 48) P.clipCache.delete(P.clipCache.keys().next().value);
+        P.clipCache.set(cacheKey, pcm);
+        return pcm;
+    } finally { if (P.statusKind === 'busy') setStatus(P.tx && (P.tx.open || P.tx.pttOn) ? 'TX' : 'IDLE', P.tx && (P.tx.open || P.tx.pttOn) ? 'tx' : ''); }
+}
+function prewarm() {
+    if (P.kind !== 'voice' || !P.tts || P.loadedVoice !== P.keyer.getConfig().voiceName) return;
+    const texts = [];
+    const clipsOn = P.keyer.getConfig().clips !== false;
+    for (let n = 1; n <= 4; n++) {
+        const m = P.keyer.keyMarked(n, false, 'voice'); if (!m) continue;
+        if (clipsOn) parseSpoken(m).forEach(sg => { if (sg.tts) texts.push(sg.tts); });
+        else texts.push(plainSpoken(m, P.keyer.lang));
+    }
+    const rate = P.keyer.getConfig().rate / 100;
+    if (P.tts.warm) P.tts.warm(texts, { rate }); else texts.forEach(t => P.tts.synth(t, { rate }).catch(() => {}));
+    if (clipsOn) generateAll();
+}
+
+// ---- clip library -------------------------------------------------------------------
+// One clip per word.  A missing clip, or a voice-generated one from another
+// voice, is made on the spot: the word alone through Piper, trimmed and
+// normalised, stored for everyone.  A recorded clip (source mic) is never
+// replaced by generation.
+async function clipFor(key) {
+    const ix = await P.store.index();
+    const voice = P.keyer.getConfig().voiceName;
+    if (ix[key] && !isStale(ix[key], voice)) { const pcm = await P.store.get(key); if (pcm && pcm.length) return pcm; }
+    return generateClip(key);
+}
+function generateClip(key) {
+    if (P.genBusy.has(key)) return P.genBusy.get(key);
+    const voice = P.keyer.getConfig().voiceName;
+    const job = (async () => {
+        const tts = await ensureTts();
+        const word = clipWord(key, P.keyer.lang);
+        const raw = await tts.synth(word + '.', { rate: 1 });          // the word alone, a full stop for a falling tone
+        const pcm = conditionClip(raw, CLIP_RATE);
+        if (!pcm.length) throw new Error('empty clip for ' + key);
+        await P.store.put(key, pcm, { source: 'tts', voice });
+        P.clipCache.clear();
+        return pcm;
+    })().finally(() => P.genBusy.delete(key));
+    P.genBusy.set(key, job);
+    return job;
+}
+// Fill the whole library in the background, one word at a time, yielding
+// to the keyer whenever it is sending.
+function generateAll(force) {
+    if (P.genAll) return P.genAll;
+    P.genAll = (async () => {
+        try {
+            const voice = P.keyer.getConfig().voiceName;
+            let made = 0, todo = [];
+            const ix = await P.store.index();
+            for (const k of CLIP_KEYS) if (force ? (!ix[k] || ix[k].source === 'tts') : (!ix[k] || isStale(ix[k], voice))) todo.push(k);
+            for (let i = 0; i < todo.length; i++) {
+                if (!P.visible && !$('contestEditor').classList.contains('visible')) break;
+                while (P.lastState && P.lastState.sending) await new Promise(r => setTimeout(r, 200));
+                try { await generateClip(todo[i]); made++; } catch (e) { warn('clip ' + todo[i] + ': ' + (e && e.message || e)); }
+                clipsStatus('generating ' + (i + 1) + '/' + todo.length);
+                renderClipGrid();
+            }
+            if (todo.length) clipsStatus(made + ' clips generated');
+        } finally { P.genAll = null; }
+    })();
+    return P.genAll;
+}
+function clipsStatus(text) { const el = $('contestEdClipsStatus'); if (el) el.textContent = text; }
+
+// Local playback of a clip or an assembled phrase (not on the air).
+function playLocal(pcm) {
+    try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const buf = ctx.createBuffer(1, pcm.length, CLIP_RATE); buf.copyToChannel(pcm, 0);
+        const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+        src.onended = () => ctx.close(); src.start();
+    } catch (e) { warn('playback: ' + (e && e.message || e)); }
+}
+
+// ---- recorder: the operator's own letters files ----------------------------------------
+async function startRecord(key) {
+    if (P.rec) return;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const chunks = [];
+    proc.onaudioprocess = (e) => { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+    src.connect(proc); proc.connect(ctx.destination);
+    const rec = { key, stream, ctx, proc, chunks, timer: null };
+    P.rec = rec;
+    renderClipGrid();
+    clipsStatus('recording "' + clipWord(key, P.keyer.lang) + '" — click ● again or wait');
+    rec.timer = setTimeout(() => stopRecord(), 3000);
+}
+async function stopRecord() {
+    const rec = P.rec; if (!rec) return;
+    P.rec = null;
+    if (rec.timer) clearTimeout(rec.timer);
+    try { rec.proc.disconnect(); rec.stream.getTracks().forEach(t => t.stop()); await rec.ctx.close(); } catch (e) { /* */ }
+    let n = 0; rec.chunks.forEach(c => n += c.length);
+    const raw = new Float32Array(n); let pos = 0; rec.chunks.forEach(c => { raw.set(c, pos); pos += c.length; });
+    const pcm = conditionClip(resample(raw, rec.ctx.sampleRate, CLIP_RATE), CLIP_RATE);
+    if (pcm.length < CLIP_RATE * 0.05) { clipsStatus('nothing heard for "' + clipWord(rec.key, P.keyer.lang) + '", try again'); renderClipGrid(); return; }
+    await P.store.put(rec.key, pcm, { source: 'mic', voice: '' });
+    P.clipCache.clear();
+    clipsStatus('"' + clipWord(rec.key, P.keyer.lang) + '" recorded, ' + Math.round(pcm.length * 1000 / CLIP_RATE) + ' ms');
+    playLocal(pcm);
+    renderClipGrid();
+    if (P.recAll) {
+        const i = CLIP_KEYS.indexOf(rec.key);
+        if (i >= 0 && i < CLIP_KEYS.length - 1) setTimeout(() => startRecord(CLIP_KEYS[i + 1]).catch(e => { warn('record: ' + e.message); P.recAll = null; renderClipGrid(); }), 700);
+        else { P.recAll = null; renderClipGrid(); }
+    }
+}
+function stopRecordAll() { P.recAll = null; if (P.rec) stopRecord(); renderClipGrid(); }
+
+function renderClipGrid() {
+    const grid = $('contestClipGrid'); if (!grid) return;
+    const ix = P.store && P.store._lastIndex ? P.store._lastIndex : {};
+    const voice = P.keyer.getConfig().voiceName;
+    grid.innerHTML = '';
+    for (const key of CLIP_KEYS) {
+        const meta = ix[key];
+        const tile = document.createElement('div');
+        const state = !meta ? 'missing' : meta.source === 'mic' ? 'mic' : isStale(meta, voice) ? 'stale' : 'voice';
+        tile.className = 'contest-clip ' + state + (P.rec && P.rec.key === key ? ' recording' : '');
+        tile.innerHTML = '<span class="contest-clip-key">' + escapeHtml(key) + '</span>' +
+            '<span class="contest-clip-word">' + escapeHtml(clipWord(key, P.keyer.lang)) + '</span>' +
+            '<span class="contest-clip-meta">' + (meta ? (meta.source === 'mic' ? 'mic' : 'voice') + ' · ' + (meta.ms || 0) + ' ms' : 'missing') + '</span>' +
+            '<span class="contest-clip-btns">' +
+            '<button type="button" class="wf-btn sq" data-act="play" title="Play">▶</button>' +
+            '<button type="button" class="wf-btn sq" data-act="rec" title="Record">●</button>' +
+            (meta && meta.source === 'mic' ? '<button type="button" class="wf-btn sq" data-act="del" title="Back to the voice clip">✕</button>' : '') +
+            '</span>';
+        tile.querySelector('[data-act="play"]').addEventListener('click', async () => { try { playLocal(await clipFor(key)); } catch (e) { clipsStatus('play: ' + e.message); } });
+        tile.querySelector('[data-act="rec"]').addEventListener('click', () => { if (P.rec && P.rec.key === key) stopRecord(); else startRecord(key).catch(e => clipsStatus('microphone: ' + e.message)); });
+        const del = tile.querySelector('[data-act="del"]');
+        if (del) del.addEventListener('click', async () => { await P.store.remove(key); P.clipCache.clear(); renderClipGrid(); generateClip(key).then(renderClipGrid).catch(() => {}); });
+        grid.appendChild(tile);
+    }
+    const stop = $('contestEdRecStop'); if (stop) stop.classList.toggle('hidden', !P.rec && !P.recAll);
+}
+
+// ---- host glue ----------------------------------------------------------------
+function myCall() { try { return (window.App && window.App.callsign && window.App.callsign.get()) || ''; } catch (e) { return ''; } }
+function myGrid() { const f = host('getMyGrid'); return f ? f() : ''; }
+function currentBand() { const f = host('freqToBand'); const hz = window.vfoAFreq || window.currentFreq || 0; return f ? f(hz) : ''; }
+function modeFamily(m) { m = String(m || ''); return /^CW/.test(m) ? 'cw' : /FT8|FT4|JS8|RTTY|PKT|DIGI|DATA/.test(m) ? 'digi' : 'phone'; }
+function isDupe(call) {
+    const log = window.qsoLog; if (!Array.isArray(log) || !call) return false;
+    const band = currentBand(), fam = modeFamily(window.currentMode);
+    return log.some(q => q && q.call === call && (!band || q.band === band) && modeFamily(q.mode) === fam);
+}
+function logEntry(e) {
+    const add = host('addQsoLogEntry'), dm = host('defaultLogMode');
+    const fields = Object.assign({ mode: dm ? dm() : 'SSB', grid: '' }, e);
+    if (add) add(fields); else warn('no addQsoLogEntry on the host; QSO not logged: ' + JSON.stringify(fields));
+    flashStatus('LOGGED ' + e.call);
+}
+let flashTimer = null;
+function flashStatus(text) {
+    const was = { t: P.status, k: P.statusKind };
+    setStatus(text, 'busy');
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { flashTimer = null; if (P.status === text) setStatus(was.k === 'busy' ? 'IDLE' : was.t, was.k === 'busy' ? '' : was.k); }, 1500);
+}
+
+// ---- rig mode → keyer -----------------------------------------------------------
+function checkMode() {
+    const kind = keyerForMode(window.currentMode);
+    if (kind === P.kind) return;
+    const was = P.kind;
+    P.kind = kind;
+    // A change of mode mid-stack: whatever was queued belonged to the other
+    // keyer.  Stop; the core swaps the 59 / 599 defaults itself.
+    if (was !== null && P.keyer && P.lastState && P.lastState.sending) P.keyer.stop();
+    if (P.keyer) render(P.keyer.getState());
+    if (kind === 'voice' && P.visible) ensureTts().then(prewarm).catch(() => {});
+}
+
+// ---- rendering -----------------------------------------------------------------
+function buildKeys() {
+    const grid = $('contestKeys');
+    grid.innerHTML = '';
+    for (let n = 1; n <= VOICE_KEYS; n++) {
+        const b = document.createElement('button');
+        b.className = 'wf-btn contest-key'; b.dataset.n = String(n); b.type = 'button'; b.tabIndex = -1;
+        b.innerHTML = '<span class="contest-key-f">F' + n + '</span><span class="contest-key-label"></span>';
+        b.addEventListener('click', (e) => { if (P.longPress === 'fired') { P.longPress = null; return; } P.keyer.sendKey(n, { otherSet: e.shiftKey || P.shift }); focusField(); });
+        b.addEventListener('contextmenu', (e) => { e.preventDefault(); openEditor(); });
+        b.addEventListener('pointerdown', (e) => {
+            if (e.pointerType !== 'touch') return;
+            P.longPress = setTimeout(() => { P.longPress = 'fired'; openEditor(); }, 600);
+        });
+        const cancel = () => { if (P.longPress && P.longPress !== 'fired') { clearTimeout(P.longPress); P.longPress = null; } };
+        b.addEventListener('pointerup', cancel); b.addEventListener('pointerleave', cancel); b.addEventListener('pointercancel', cancel);
+        grid.appendChild(b);
+    }
+}
+
+function render(st) {
+    P.lastState = st;
+    const other = P.shift;
+    P.bar.classList.toggle('other-set', other);
+    const labels = other ? (st.running ? st.labels.sp : st.labels.run) : (st.running ? st.labels.run : st.labels.sp);
+    const btns = $('contestKeys').children;
+    for (let n = 1; n <= VOICE_KEYS; n++) {
+        const b = btns[n - 1];
+        const label = (labels[n - 1] || '').replace(/^F\d+\s*/i, '') || ('F' + n);
+        const text = P.keyer.keyText(n, other);
+        b.querySelector('.contest-key-label').textContent = label;
+        b.classList.toggle('empty', !text);
+        b.classList.toggle('next', !other && st.highlight === n);
+        b.disabled = !st.keyer;
+        b.title = text ? (P.keyer.keyPreview(n, other) || text) : 'empty — right-click to edit';
+    }
+    // keyer pill: which keyer the rig's mode gives us
+    const pill = $('contestKeyerPill');
+    if (st.keyer === 'cw') { pill.textContent = 'CW KEYER'; pill.className = 'contest-pill'; }
+    else if (st.keyer === 'voice') { pill.textContent = 'VOICE'; pill.className = 'contest-pill'; }
+    else { pill.textContent = 'NO KEYER FOR ' + (window.currentMode || '---'); pill.className = 'contest-pill warn'; }
+    $('contestRunBtn').textContent = st.running ? 'RUN' : 'S&P';
+    $('contestRunBtn').classList.toggle('active', st.running);
+    $('contestEsmBtn').classList.toggle('active', st.esm);
+    const rpt = $('contestRepeatBtn');
+    rpt.classList.toggle('active', st.repeat);
+    rpt.textContent = 'RPT ' + (P.keyer.getConfig().repeatMs / 1000).toFixed(1).replace(/\.0$/, '') + 's';
+    $('contestRateVal').textContent = st.kind === 'cw' ? st.wpm + ' WPM' : st.rate + '%';
+    $('contestSerial').textContent = 'NR ' + String(st.serialNext).padStart(3, '0') + (st.kind === 'cw' && st.cutNumbers !== 'none' ? ' ' + st.cutNumbers : '');
+    $('contestSerial').classList.toggle('busy', st.serialReserved);
+    $('contestDupe').classList.toggle('hidden', !st.dupe);
+    $('contestLogBtn').classList.toggle('next', !!st.willLog);
+    for (const name of ['call', 'snt', 'rcvd', 'exch']) {
+        const el = fieldEl(name); if (!el) continue;
+        // The keyer normalises the call (upper case, no spaces); only a change
+        // of its own (wipe, log) rewrites a box the operator is typing in.
+        const norm = (name === 'call') ? el.value.toUpperCase().replace(/\s+/g, '') : (name === 'exch' ? el.value.toUpperCase() : el.value);
+        if (norm !== st.fields[name]) el.value = st.fields[name];
+    }
+    $('contestExch').placeholder = st.contest === 'generic' ? '' : st.exchHint;
+    $('contestKb').classList.toggle('hidden', !st.kbOpen);
+    $('contestKbBtn').classList.toggle('active', st.kbOpen);
+    $('contestKbInput').placeholder = st.kind === 'cw'
+        ? 'TYPE TO SEND CW — each character is keyed as you type it; Backspace cuts, Esc stops'
+        : 'TYPE TO SPEAK — each word goes out as you finish it; Enter speaks the rest, Esc stops';
+    // hint: what Enter does next
+    let hint = '';
+    if (st.esm && st.highlight) {
+        const lbl = (labels[st.highlight - 1] || ('F' + st.highlight)).replace(/^F\d+\s*/i, '');
+        hint = 'ENTER → F' + st.highlight + ' ' + lbl + (st.willLog ? ' + LOG' : '') + ': <b>' + escapeHtml(P.keyer.keyPreview(st.highlight) || '') + '</b>';
+    } else if (st.esm) hint = st.running ? '' : 'ENTER → nothing (type a call first)';
+    else hint = 'ENTER → LOG IT (ESM off)';
+    if (st.contest !== 'generic') hint = '<b>' + escapeHtml(st.contestName) + '</b> · ' + hint;
+    $('contestHint').innerHTML = hint;
+    if (!st.sending && P.statusKind === 'tx') setStatus('IDLE');
+    // keep the keyboard focus where the keyer put it
+    const want = fieldEl(st.focus);
+    const active = document.activeElement;
+    if (P.visible && want && active !== want && (!active || active === document.body || (active.dataset && active.dataset.field))) {
+        if (!st.kbOpen) want.focus();
+    }
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function fieldEl(name) { return { call: $('contestCall'), snt: $('contestSnt'), rcvd: $('contestRcvd'), exch: $('contestExch') }[name] || null; }
+function focusField(name) { const el = fieldEl(name || (P.lastState ? P.lastState.focus : 'call')); if (el) el.focus(); }
+
+// ---- editor ----------------------------------------------------------------------
+function openEditor() {
+    const cfg = P.keyer.getConfig();
+    const sel = $('contestEdContest');
+    sel.innerHTML = '';
+    CONTEST_PRESETS.forEach(p => { const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; sel.appendChild(o); });
+    sel.value = cfg.contest;
+    $('contestEdExch').value = cfg.sentExchange;
+    $('contestEdExchHint').textContent = 'received: ' + P.keyer.getState().exchHint;
+    $('contestEdSerial').value = cfg.serialNext;
+    $('contestEdRepeat').value = (cfg.repeatMs / 1000);
+    $('contestEdNumbers').value = cfg.numbers;
+    $('contestEdCut').value = cfg.cutNumbers;
+    $('contestEdEsm').checked = !!cfg.esm;
+    $('contestEdBigGun').checked = !!cfg.bigGun;
+    $('contestEdWorkDupes').checked = !!cfg.workDupes;
+    $('contestEdVoiceUrl').value = cfg.voiceUrl || '';
+    $('contestEdLevel').value = Math.round(P.tx.gain * 100);
+    $('contestEdWarn').textContent = '';
+    $('contestEdProgress').textContent = P.loadedVoice === cfg.voiceName ? 'ready' : '';
+    $('contestEdClipsOn').checked = cfg.clips !== false;
+    P.edStash = { cw: P.keyer.getMessagesMc('cw'), voice: P.keyer.getMessagesMc('voice') };
+    showEdTab(P.kind || P.keyer.kind());
+    fillVoiceSelect(cfg.voiceName);
+    $('contestEditor').classList.add('visible');
+    $('contestEdMc').focus();
+}
+function showEdTab(kind) {
+    if (P.edTab && P.edTab !== 'clips' && $('contestEditor').classList.contains('visible')) P.edStash[P.edTab] = $('contestEdMc').value;
+    P.edTab = kind;
+    const clips = kind === 'clips';
+    $('contestEdMc').classList.toggle('hidden', clips);
+    $('contestEdWarn').classList.toggle('hidden', clips);
+    $('contestEdClipsPane').classList.toggle('hidden', !clips);
+    if (!clips) $('contestEdMc').value = P.edStash[kind] || '';
+    $('contestEdTabCw').classList.toggle('active', kind === 'cw');
+    $('contestEdTabVoice').classList.toggle('active', kind === 'voice');
+    $('contestEdTabClips').classList.toggle('active', clips);
+    $('contestEdSetHint').textContent = kind === 'cw' ? 'keyed as written (* ! # {EXCH} {SENTRSTCUT} expand)' : clips ? '' : 'read by the voice (phonetics for calls and numbers)';
+    if (clips) { $('contestEdClipsOn').checked = P.keyer.getConfig().clips !== false; P.store.index().then(() => renderClipGrid()).catch(e => clipsStatus('clips: ' + e.message)); renderClipGrid(); }
+}
+function closeEditor() { stopRecordAll(); $('contestEditor').classList.remove('visible'); focusField(); }
+function fillVoiceSelect(current, voices) {
+    const sel = $('contestEdVoice');
+    sel.innerHTML = '';
+    const list = voices || P.voiceList || [];
+    const seen = new Set();
+    const add = (key, label) => { if (seen.has(key)) return; seen.add(key); const o = document.createElement('option'); o.value = key; o.textContent = label; sel.appendChild(o); };
+    const cached = new Set(P.cachedList || []);
+    list.forEach(v => add(v.key, (v.language && (v.language.name_english || v.language.code) || '') + ' · ' + (v.name || v.key) + ' · ' + (v.quality || '') + (v.sizeBytes ? ' · ' + Math.round(v.sizeBytes / 1048576) + ' MB' : '') + (cached.has(v.key) ? ' ✓' : '')));
+    add(current, current);
+    sel.value = current;
+}
+async function listVoices() {
+    $('contestEdProgress').textContent = 'fetching catalog…';
+    try {
+        const m = await ttsModule();
+        if (!P.tts) P.tts = m.createVoiceTts({ baseUrl: $('contestEdVoiceUrl').value.trim() || undefined });
+        const voices = P.tts.listVoices ? await P.tts.listVoices() : [];
+        P.voiceList = voices;
+        try { P.cachedList = P.tts.cachedVoices ? await P.tts.cachedVoices() : []; } catch (e) { P.cachedList = []; }
+        fillVoiceSelect($('contestEdVoice').value || P.keyer.getConfig().voiceName, voices);
+        $('contestEdProgress').textContent = voices.length + ' voices';
+    } catch (e) { $('contestEdProgress').textContent = 'catalog unavailable: ' + (e && e.message || e); }
+}
+async function testVoice() {
+    try {
+        saveEditor(true);
+        const pcm = await synth(P.keyer.keyPreview(1, false, 'voice') || 'C Q contest Kilo one Foxtrot Mike', P.keyer.getConfig().rate);
+        const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+        const f32 = new Float32Array(pcm.length * 4);
+        for (let i = 0; i < f32.length; i++) { const p = i / 4, k = Math.floor(p), f = p - k; const a = pcm[k] || 0, b = pcm[Math.min(k + 1, pcm.length - 1)] || 0; f32[i] = a + f * (b - a); }
+        const buf = ctx.createBuffer(1, f32.length, 48000); buf.copyToChannel(f32, 0);
+        const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = () => ctx.close(); src.start();
+        $('contestEdProgress').textContent = 'ready · ' + (P.tts.stats ? Math.round(P.tts.stats().lastSynthMs || 0) + ' ms' : '');
+    } catch (e) { $('contestEdProgress').textContent = 'test failed: ' + (e && e.message || e); }
+}
+function saveEditor(keepOpen) {
+    if (P.edTab !== 'clips') P.edStash[P.edTab] = $('contestEdMc').value;
+    let warnings = [];
+    for (const kind of ['cw', 'voice']) warnings = warnings.concat(P.keyer.setMessagesMc(P.edStash[kind], kind).map(w => kind.toUpperCase() + ' ' + w));
+    const voiceName = $('contestEdVoice').value || P.keyer.getConfig().voiceName;
+    P.keyer.setContest($('contestEdContest').value, { keepExchange: true });
+    P.keyer.configure({
+        sentExchange: $('contestEdExch').value.trim(),
+        serialNext: parseInt($('contestEdSerial').value, 10) || 1,
+        repeatMs: Math.round((parseFloat($('contestEdRepeat').value) || 3) * 1000),
+        numbers: $('contestEdNumbers').value, cutNumbers: $('contestEdCut').value,
+        esm: $('contestEdEsm').checked, bigGun: $('contestEdBigGun').checked, workDupes: $('contestEdWorkDupes').checked,
+        voiceName, voiceUrl: $('contestEdVoiceUrl').value.trim(),
+        clips: $('contestEdClipsOn').checked
+    });
+    P.clipCache.clear();
+    P.tx.gain = (parseInt($('contestEdLevel').value, 10) || 50) / 100;
+    try { localStorage.setItem('wfContestTxLevel', String(P.tx.gain)); } catch (e) {}
+    persist(P.keyer.getConfig());
+    $('contestEdWarn').textContent = warnings.join('\n');
+    if (!keepOpen && !warnings.length) closeEditor();
+    if (P.kind === 'voice') { if (P.loadedVoice !== voiceName) ensureTts().then(prewarm).catch(() => {}); else prewarm(); }
+}
+
+// ---- keys -------------------------------------------------------------------------
+function inOurField(t) { return !!(t && t.dataset && t.dataset.field); }
+function onKeyDown(e) {
+    if (!P.visible) return;
+    armTxCtx();
+    const editorOpen = $('contestEditor').classList.contains('visible');
+    const t = e.target;
+    const eat = () => { e.preventDefault(); e.stopPropagation(); };
+    if (e.key === 'Shift' && !P.shift) { P.shift = true; if (P.lastState) render(P.lastState); return; }
+    if (editorOpen) {
+        if (e.key === 'Escape') { eat(); closeEditor(); }
+        return;
+    }
+    const k = P.keyer;
+    const fk = /^F([1-9]|1[0-2])$/.exec(e.key);
+    if (fk && !e.ctrlKey && !e.altKey && !e.metaKey) { eat(); k.sendKey(Number(fk[1]), { otherSet: e.shiftKey }); return; }
+    if (e.key === 'Escape') {
+        const stopped = k.stop();
+        if (stopped) { eat(); return; }
+        if (P.lastState && P.lastState.kbOpen) { eat(); k.kbClose(); focusField(); return; }
+        return;                                  // nothing of ours: the host closes its overlays
+    }
+    const inKb = t && t.id === 'contestKbInput';
+    const ours = inOurField(t) || inKb || t === document.body || (P.bar && P.bar.contains(t));
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'w') { eat(); k.wipe({ hard: e.shiftKey }); return; }
+        if (key === 'r') { eat(); k.toggleRepeat(); return; }
+        if (key === 'u') { eat(); k.toggleRun(); return; }
+        if (key === 'k') { eat(); openEditor(); return; }
+        if (e.key === 'Enter' && ours) { eat(); k.enter({ alt: true }); return; }
+    }
+    if (e.ctrlKey && !e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'm' && !e.altKey) { eat(); k.toggleEsm(); return; }
+        if (key === 'k' && !e.altKey) { eat(); toggleKb(); return; }
+        if (key === 'r' && !e.altKey) { eat(); promptRepeat(); return; }
+        if (key === 'g' && !e.altKey) { eat(); k.cycleCutNumbers(); persist(k.getConfig()); return; }
+        if (e.key === 'Enter' && e.altKey && ours) { eat(); k.enter({ alt: true, ctrl: true }); return; }
+    }
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+        if (e.ctrlKey || e.altKey) return;       // the host's band change
+        eat(); k.speedStep(e.key === 'PageUp' ? 1 : -1, e.shiftKey); if (P.kind !== 'cw') persist(k.getConfig()); return;
+    }
+    if (inKb) {
+        if (e.key === 'Enter') { eat(); if (P.kind === 'cw') { k.kbClose(); focusField(); } else { k.kbEnter(); focusField(); } return; }
+        if ((e.key === 'Backspace' || e.key === 'Delete') && P.kind === 'cw') { if (P.cw.backspace()) eat(); return; }
+        return;
+    }
+    if (!ours || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === 'Enter') { eat(); k.enter(); return; }
+    if (inOurField(t)) {
+        if (e.key === ' ') { eat(); const f = k.space(); focusField(f); return; }
+        if (e.key === '=') { eat(); k.resend(); return; }
+        if (e.key === ';' || e.key === 'Insert') { eat(); k.hisCallAndExch(); focusField('exch'); return; }
+        if (e.key === "'") { eat(); k.tuAndLog(); return; }
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            const f = host(e.key === 'ArrowUp' ? 'tuneUp' : 'tuneDown');
+            if (f) { eat(); f(); }
+            return;
+        }
+    }
+}
+function onKeyUp(e) { if (e.key === 'Shift' && P.shift) { P.shift = false; if (P.lastState) render(P.lastState); } }
+function toggleKb() {
+    if (P.lastState && P.lastState.kbOpen) { P.keyer.kbClose(); focusField(); return; }
+    P.keyer.kbOpen();
+    const inp = $('contestKbInput'); inp.value = ''; P.kbLast = ''; inp.focus();
+}
+function onKbInput(e) {
+    const v = e.target.value;
+    if (P.kind === 'cw') {
+        // The CW bar's CHR mode: what was just typed goes to the rig now.
+        if (v.length > P.kbLast.length && v.startsWith(P.kbLast)) P.cw.typed(v.slice(P.kbLast.length));
+        P.kbLast = v;
+        return;
+    }
+    P.kbLast = v;
+    P.keyer.kbInput(v);
+}
+function promptRepeat() {
+    const cur = P.keyer.getConfig().repeatMs / 1000;
+    const v = window.prompt('Repeat CQ interval, seconds after the CQ ends:', String(cur));
+    if (v === null) return;
+    const s = parseFloat(v); if (isFinite(s) && s > 0) P.keyer.setRepeatMs(Math.round(s * 1000));
+    persist(P.keyer.getConfig());
+    focusField();
+}
+
+// ---- open / close --------------------------------------------------------------------
+function open() {
+    if (P.visible) return;
+    armTxCtx();                                   // FUNC > CONTEST is a click: the context is born running
+    const close = host('closeOtherModes'); if (close) close('contest');
+    P.bar.classList.remove('hidden');
+    document.body.classList.add('contest-open');
+    P.visible = true;
+    P.kind = keyerForMode(window.currentMode);
+    const rc = host('resizeCanvases'); if (rc) rc();
+    render(P.keyer.getState());
+    focusField('call');
+    if (P.modeTimer) clearInterval(P.modeTimer);
+    P.modeTimer = setInterval(checkMode, 300);    // the rig's mode arrives from the host's status stream
+    if (P.kind === 'voice') ensureTts().then(prewarm).catch(() => {});   // start the voice download now, not on the first F-key
+}
+function close() {
+    if (!P.visible) return;
+    P.keyer.stop();
+    P.keyer.kbClose();
+    P.bar.classList.add('hidden');
+    document.body.classList.remove('contest-open');
+    P.visible = false;
+    if (P.modeTimer) { clearInterval(P.modeTimer); P.modeTimer = null; }
+    const rc = host('resizeCanvases'); if (rc) rc();
+    if (document.activeElement && P.bar.contains(document.activeElement)) document.activeElement.blur();
+}
+
+// ---- init ----------------------------------------------------------------------------
+function init() {
+    const scope = document.getElementById('scopeArea') || document.body;
+    scope.insertAdjacentHTML('beforeend', MARKUP);
+    // The editor lives in #radio like the CW macro editor: the page's panels
+    // stack inside it, so an overlay outside it can end up underneath them.
+    (document.getElementById('radio') || document.body).insertAdjacentHTML('beforeend', EDITOR_MARKUP);
+    P.bar = $('contestBar');
+    P.serverStore = !!host('contestKeyerPersist');
+    P.setStatus = setStatus; P.warn = warn;
+
+    P.tx = new VoiceTx(P);
+    P.tx.gain = loadLevel();
+    P.cw = new CwSender(P);
+    // The clip library: on the server (server build) or in this browser.
+    P.store = P.serverStore ? createServerStore() : createIdbStore();
+    P.store._lastIndex = {};
+    P.store.onChange((ix) => { P.store._lastIndex = ix || {}; P.clipCache.clear(); renderClipGrid(); });
+    const keyer = new ContestKeyer({
+        keyer: () => keyerForMode(window.currentMode),
+        synth, tx: P.tx, cw: P.cw,
+        station: { call: myCall, grid: myGrid },
+        isDupe, log: logEntry, onState: render, onConfig: persist, warn
+    });
+    P.keyer = keyer;
+    // Server build: the configuration is the server's; it may have arrived
+    // in rigInfo before this module ran.  Standalone: localStorage.
+    if (P.serverStore) { if (window.pendingContestKeyer) { keyer.configure(window.pendingContestKeyer, true); window.pendingContestKeyer = null; } }
+    else { const local = loadLocal(); if (local) keyer.configure(local, true); }
+    buildKeys();
+
+    // header
+    $('contestRunBtn').addEventListener('click', () => { keyer.toggleRun(); focusField(); });
+    $('contestEsmBtn').addEventListener('click', () => { keyer.toggleEsm(); focusField(); });
+    $('contestRepeatBtn').addEventListener('click', () => { keyer.toggleRepeat(); focusField(); });
+    $('contestRepeatBtn').addEventListener('contextmenu', (e) => { e.preventDefault(); promptRepeat(); });
+    $('contestRateDown').addEventListener('click', () => { keyer.speedStep(-1, false); if (P.kind !== 'cw') persist(keyer.getConfig()); focusField(); });
+    $('contestRateUp').addEventListener('click', () => { keyer.speedStep(1, false); if (P.kind !== 'cw') persist(keyer.getConfig()); focusField(); });
+    $('contestKbBtn').addEventListener('click', toggleKb);
+    $('contestEditBtn').addEventListener('click', openEditor);
+    $('contestStopBtn').addEventListener('click', () => { keyer.stop(); focusField(); });
+    $('contestCloseBtn').addEventListener('click', close);
+    $('contestLogBtn').addEventListener('click', () => { keyer.logQso({ force: true }); focusField(); });
+    $('contestWipeBtn').addEventListener('click', () => { keyer.wipe(); focusField(); });
+    // entry fields
+    for (const name of ['call', 'snt', 'rcvd', 'exch']) {
+        const el = fieldEl(name);
+        el.addEventListener('input', () => keyer.setField(name, el.value));
+        el.addEventListener('focus', () => keyer.setFocus(name));
+    }
+    $('contestKbInput').addEventListener('input', onKbInput);
+    // editor
+    $('contestEdSave').addEventListener('click', () => saveEditor(false));
+    $('contestEdCancel').addEventListener('click', closeEditor);
+    $('contestEdDefaults').addEventListener('click', () => { $('contestEdMc').value = keyer.defaultMessagesMc(P.edTab); });
+    $('contestEdTabCw').addEventListener('click', () => showEdTab('cw'));
+    $('contestEdTabVoice').addEventListener('click', () => showEdTab('voice'));
+    $('contestEdTabClips').addEventListener('click', () => showEdTab('clips'));
+    $('contestEdRecordAll').addEventListener('click', () => { P.recAll = true; startRecord(CLIP_KEYS[0]).catch(e => { clipsStatus('microphone: ' + e.message); P.recAll = null; }); });
+    $('contestEdRecStop').addEventListener('click', stopRecordAll);
+    $('contestEdRegen').addEventListener('click', () => { P.clipCache.clear(); generateAll(true).then(renderClipGrid); });
+    $('contestEdClipsOn').addEventListener('change', (e) => { keyer.configure({ clips: e.target.checked }); persist(keyer.getConfig()); P.clipCache.clear(); });
+    $('contestEdContest').addEventListener('change', (e) => {
+        const p = CONTEST_PRESETS.find(x => x.id === e.target.value) || CONTEST_PRESETS[0];
+        if (p.prefill) $('contestEdExch').value = p.prefill;
+        $('contestEdExchHint').textContent = 'received: ' + p.hint;
+    });
+    $('contestEdVoiceList').addEventListener('click', listVoices);
+    $('contestEdVoiceTest').addEventListener('click', testVoice);
+    $('contestEditor').addEventListener('click', (e) => { if (e.target === $('contestEditor')) closeEditor(); });
+
+    P.bar.addEventListener('pointerdown', armTxCtx, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', () => { if (P.shift) { P.shift = false; if (P.lastState) render(P.lastState); } });
+    if (window.ResizeObserver) { const rc = host('resizeCanvases'); if (rc) new ResizeObserver(() => rc()).observe(P.bar); }
+    // the transport closing or the page hiding must not leave the rig keyed
+    document.addEventListener('visibilitychange', () => { if (document.hidden && P.lastState && P.lastState.sending) keyer.stop(); });
+    window.addEventListener('pagehide', () => { if (P.lastState && P.lastState.sending) keyer.stop(); });
+
+    window.toggleContestBar = () => { if (P.visible) close(); else open(); };
+    window.contestKeyerVisible = () => P.visible;
+    window.contestKeyerAdopt = (cfg) => {
+        if (!cfg) return;
+        keyer.configure(cfg, true);
+        // A server that has never stored messages adopts this page's defaults
+        // (the CW macros do the same), so REST and other browsers see them.
+        const empty = (set) => !set || !Array.isArray(set.run) || (!set.run.some(Boolean) && !(set.sp || []).some(Boolean));
+        if (P.serverStore && empty(cfg.voice) && empty(cfg.cw)) persist(keyer.getConfig());
+        render(keyer.getState());
+        if (P.visible && P.kind === 'voice') ensureTts().then(prewarm).catch(() => {});
+    };
+    window.contestClipsAdopt = (ix) => { if (ix) P.store.adoptIndex(ix); };
+    if (window.pendingContestClips) { P.store.adoptIndex(window.pendingContestClips); window.pendingContestClips = null; }
+    window.contestKeyerHalt = () => keyer.stop();
+    window.contestKeyerState = () => keyer.getState();   // benches and the recorder
+    P.kind = keyerForMode(window.currentMode);
+    render(keyer.getState());
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

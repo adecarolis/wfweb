@@ -2424,6 +2424,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <!-- RTTY bar styles — resources/web-shared/rtty-panel.css, both builds. -->
 <link rel="stylesheet" href="rtty-panel.css">
 <link rel="stylesheet" href="sstv-panel.css">
+<link rel="stylesheet" href="contest-panel.css">
 </head>
 <body>
 <!-- Start screen (CSS: theme.css, "START SCREEN"; the .splash-* intro pieces
@@ -4303,6 +4304,9 @@ function updateMode(mode) {
 // If a non-default panel is open, defer the bar via cwBarSuspended so it
 // reappears when the overlay closes.
 function autoOpenCwBarOnModeEntry() {
+    // The contest keyer owns the bottom of the scope while it is open; it
+    // switches to the rig's CW keyer by itself.
+    if (typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible()) return;
     if (currentPanel === 'default') {
         renderCWOverlay();
     } else {
@@ -6055,6 +6059,14 @@ function renderFuncOverlay() {
             if (send({ cmd: 'setTxBandwidth', value: want }) !== false) updateTxBandwidth(want);
         }));
     }
+    // Contest keyer: the N1MM-style Entry window (resources/web-shared/
+    // contest-panel.mjs) — the rig's CW keyer in CW, a synthetic voice on phone.
+    var contestOn = typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible();
+    grid.appendChild(makeFuncBtn('CONTEST', contestOn ? 'ON' : 'OFF', contestOn, function() {
+        if (window.toggleContestBar) window.toggleContestBar();
+        hideAllOverlays();
+        setPanel('default');
+    }));
 
     // Meter face: follow the radio, or force the tile bar / the needle
     grid.appendChild(makeFuncBtn('METER', meterStyle.toUpperCase(), meterStyle !== 'auto', function() {
@@ -7805,6 +7817,9 @@ function closeOtherModesInner(except) {
     if (except !== 'sstv' && window.SstvPanel && (SstvPanel.visible() || SstvPanel.state.suspended)) {
         SstvPanel.hide();
     }
+    if (except !== 'contest' && typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible()) {
+        window.toggleContestBar();
+    }
 }
 window.closeOtherModes = closeOtherModes;
 
@@ -8754,8 +8769,8 @@ function resizeCanvases() {
     // decoding. The bar caps itself at 65% of the area (CSS), so the scope
     // always keeps at least the top 35%.
     var availH = areaRect.height;
-    // (The RTTY bar docks the same way.)
-    ['cwBar', 'rttyBar'].forEach(function (id) {
+    // (The RTTY bar and the contest keyer dock the same way.)
+    ['cwBar', 'rttyBar', 'contestBar'].forEach(function (id) {
         var dockedBar = document.getElementById(id);
         if (dockedBar && !dockedBar.classList.contains('hidden')) {
             availH = Math.max(areaRect.height * 0.35, areaRect.height - dockedBar.getBoundingClientRect().height);
@@ -12997,6 +13012,10 @@ function addQsoLogEntry(fields) {
         rstSent: fields.rstSent || '',
         rstRcvd: fields.rstRcvd || ''
     };
+    // Contest exchange (contest keyer): serial sent / received, free text.
+    if (fields.stx !== undefined) entry.stx = fields.stx;
+    if (fields.srx !== undefined) entry.srx = fields.srx;
+    if (fields.exch) entry.exch = fields.exch;
     qsoLog.unshift(entry);
     try { localStorage.setItem('qsoLog', JSON.stringify(qsoLog.slice(0, 500))); } catch(e) {}
     renderDigiLog();
@@ -13952,6 +13971,8 @@ window.dispatchEvent(new Event('ft8tsReady'));
 <!-- JS8 messenger panel — markup + state machine live in
      resources/web-shared/js8-panel.mjs so both builds share them. -->
 <script type="module" src="js8-panel.mjs"></script>
+<!-- Contest keyer (N1MM-style Entry window: the rig's CW keyer in CW, a synthetic voice on phone): resources/web-shared/contest-panel.mjs -->
+<script type="module" src="contest-panel.mjs"></script>
 <script src="cw-decoder-stft.js"></script>
 <script src="cw-decoder-utils.js"></script>
 <script src="cw-decoder.js"></script>

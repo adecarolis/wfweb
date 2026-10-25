@@ -1,0 +1,60 @@
+"""Contest keyer core (resources/web-shared/contest-keyer.mjs).
+
+tests/contest_keyer_sim.mjs drives the module under node with a virtual clock,
+a fake synthesizer and a recording TX: the N1MM .mc message file, macros and
+phonetics, the ESM tables for Run and S&P (Big Gun, dupes, corrected call),
+stacking under one PTT, Esc, '=' ';' "'", repeat CQ, wipe/undo, serial
+numbers and the Ctrl+K ad-lib box.
+"""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_contest_keyer_sim():
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    result = subprocess.run(
+        ["node", str(ROOT / "tests" / "contest_keyer_sim.mjs")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_contest_clips_sim():
+    """Clip library: keys, WAV codec, trim/normalise, resampler, marker parser,
+    splicer gaps, server store against a fake fetch (contest-clips.mjs)."""
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    result = subprocess.run(
+        ["node", str(ROOT / "tests" / "contest_clips_sim.mjs")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_both_pages_load_contest_panel():
+    """Both forks load the shared panel module and its stylesheet."""
+    for fork in ("web", "web-standalone"):
+        page = (ROOT / "resources" / fork / "index.html").read_text(encoding="utf-8")
+        assert '<script type="module" src="contest-panel.mjs"></script>' in page, fork
+        assert '<link rel="stylesheet" href="contest-panel.css">' in page, fork
+        assert "window.contestKeyerVisible" in page, fork + " does not close the contest keyer with the other panels"
+
+
+def test_build_plumbing_lists_contest_files():
+    qrc = (ROOT / "resources" / "web.qrc").read_text(encoding="utf-8")
+    static = (ROOT / "tools" / "build-static.sh").read_text(encoding="utf-8")
+    for f in ("contest-keyer.mjs", "contest-clips.mjs", "contest-panel.mjs", "contest-panel.css", "voice-tts.mjs"):
+        assert f'alias="{f}"' in qrc, f
+        assert f in static, f

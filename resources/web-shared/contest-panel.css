@@ -1,0 +1,225 @@
+/*
+ * Contest keyer panel — shared by the server build (resources/web/index.html
+ * via web.qrc) and the standalone build (resources/web-standalone/index.html
+ * via tools/build-static.sh).  The N1MM Logger+ Entry window as a wfweb
+ * panel: message keys, the call / report / exchange boxes, the Ctrl+K box.
+ *
+ * Same overlay slot as the CW bar: pinned to the bottom of #scopeArea, the
+ * spectrum and waterfall stay in the strip above it (resizeCanvases()).
+ * Colours come from .mode-contest in theme.css through the .wf-* kit.
+ */
+.contest-bar {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    max-height: 65%;
+    overflow-y: auto;
+    background: var(--bg-app);
+    font-family: var(--font-ui);
+}
+.contest-bar.hidden { display: none; }
+
+.contest-header { flex-wrap: wrap; row-gap: 4px; }       /* base = .wf-panel-header */
+.contest-header .wf-btn { font-size: var(--fs-xs); padding: 4px 8px; min-height: 26px; }
+.contest-header .spacer { flex: 1; }
+.contest-pill {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+    border: var(--border-w) solid var(--border-col);
+    border-radius: var(--radius);
+    padding: 3px 7px;
+    white-space: nowrap;
+}
+.contest-pill.tx { color: #000; background: var(--state-error); border-color: var(--state-error); font-weight: var(--fw-bold); }
+.contest-pill.busy { color: var(--state-busy); border-color: var(--state-busy); }
+.contest-pill.warn { color: var(--state-warn); border-color: var(--state-warn); }
+.contest-rate { display: flex; align-items: center; gap: 2px; }
+.contest-rate .contest-rate-val { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--mode-accent); min-width: 42px; text-align: center; }
+
+/* Message keys: F1–F12, two rows of six.  The key Enter would send next
+   (ESM) is lit; Shift held shows the other set's labels. */
+.contest-keys {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 4px;
+    padding: 6px 10px 2px;
+}
+.contest-key {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 3px 4px;
+    line-height: 1.15;
+    font-size: var(--fs-sm);
+    overflow: hidden;
+}
+.contest-key .contest-key-f { font-size: var(--fs-xs); color: var(--text-faint); font-family: var(--font-mono); }
+.contest-key .contest-key-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.contest-key.empty .contest-key-label { color: var(--text-faint); }
+.contest-key.next {
+    border-color: var(--mode-accent);
+    box-shadow: 0 0 0 1px var(--mode-accent), 0 0 10px var(--mode-accent-dim);
+}
+.contest-key.next .contest-key-f { color: var(--mode-accent); }
+.contest-key.playing { background: var(--mode-accent-dim); color: var(--on-accent, #000); }
+.contest-bar.other-set .contest-key .contest-key-f::after { content: ' ⇧'; }
+
+/* Entry row: CALL SNT RCVD EXCH, LOG, WIPE */
+.contest-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 10px;
+}
+.contest-entry label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+    letter-spacing: 0.04em;
+}
+.contest-entry input.wf-field { text-transform: uppercase; padding: 5px 7px; }
+#contestCall { width: 11ch; font-size: var(--fs-lg); font-weight: var(--fw-bold); }
+#contestSnt, #contestRcvd { width: 4ch; }
+#contestExch { width: 9ch; }
+.contest-dupe {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    color: #000;
+    background: var(--state-warn);
+    padding: 3px 6px;
+    border-radius: var(--radius);
+}
+.contest-dupe.hidden { display: none; }
+.contest-entry .contest-log-btn.next { border-color: var(--mode-accent); box-shadow: 0 0 0 1px var(--mode-accent); }
+
+/* Editor: CW / VOICE message-set tabs */
+.contest-set-tabs .wf-btn { padding: 6px 12px; }
+
+/* Editor: the clip library (letters files) */
+.contest-clips-pane { display: flex; flex-direction: column; gap: 10px; }
+.contest-clips-pane.hidden, .contest-editor textarea.hidden, .contest-editor .editor-warn.hidden { display: none; }
+.contest-clip-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 6px;
+    max-height: 46vh;
+    overflow-y: auto;
+    padding: 2px;
+}
+.contest-clip {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 6px;
+    align-items: center;
+    padding: 5px 7px;
+    border: var(--border-w) solid var(--border-col);
+    border-radius: var(--radius);
+    background: var(--bg-raised);
+    font-size: var(--fs-xs);
+}
+.contest-clip.voice { border-color: var(--mode-accent-dim); }
+.contest-clip.mic { border-color: var(--state-ok); }
+.contest-clip.stale { border-color: var(--state-warn); }
+.contest-clip.recording { border-color: var(--state-error); box-shadow: 0 0 0 1px var(--state-error); }
+.contest-clip-key { grid-row: 1 / 3; font-family: var(--font-mono); font-size: var(--fs-md); color: var(--mode-accent); min-width: 2ch; }
+.contest-clip-word { color: var(--text); font-weight: var(--fw-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contest-clip-meta { color: var(--text-faint); font-family: var(--font-mono); }
+.contest-clip.mic .contest-clip-meta { color: var(--state-ok); }
+.contest-clip.missing .contest-clip-meta { color: var(--text-faint); font-style: italic; }
+.contest-clip-btns { grid-column: 1 / 3; display: flex; gap: 4px; margin-top: 4px; }
+.contest-clip-btns .wf-btn.sq { min-width: 30px; min-height: 26px; padding: 2px 6px; }
+.contest-clip.recording [data-act="rec"] { background: var(--state-error); color: #000; border-color: var(--state-error); }
+
+/* Ctrl+K ad-lib box */
+.contest-kb { padding: 0 10px 6px; }
+.contest-kb.hidden { display: none; }
+.contest-kb input.wf-field { width: 100%; box-sizing: border-box; font-size: var(--fs-md); }
+
+/* What Enter does next, and what the last key said */
+.contest-hint {
+    padding: 2px 10px 6px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--text-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.contest-hint b { color: var(--text-dim); font-weight: normal; }
+
+/* The key lock padlock sits in the scope strip above the bar, like the CW bar;
+   resizeCanvases() lifts it (host). */
+
+/* Editor overlay: messages (.mc), exchange, serial, options, voice */
+.contest-editor {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 400;               /* above #scopeArea (300 on standalone) and the panels in it */
+    background: rgba(8,8,8,0.96);
+    padding: 20px;
+    align-items: flex-start;
+    justify-content: center;
+    overflow-y: auto;
+    font-family: var(--font-ui);
+}
+.contest-editor.visible { display: flex; }
+.contest-editor .editor-dialog {
+    background: var(--bg);
+    border: 2px solid var(--mode-accent-dim);
+    padding: 16px;
+    width: 640px;
+    max-width: 96%;
+    margin: 20px auto;
+    box-shadow: 0 4px 20px var(--mode-accent-bg);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.contest-editor .editor-title { color: var(--mode-accent); font-size: var(--fs-md); font-weight: var(--fw-bold); text-transform: uppercase; }
+.contest-editor .editor-hint { color: var(--text-faint); font-size: var(--fs-xs); line-height: 1.4; }
+.contest-editor .editor-hint code { color: var(--text-dim); font-family: var(--font-mono); }
+.contest-editor textarea {
+    width: 100%;
+    height: 240px;
+    background: var(--mode-accent-bg);
+    border: 1px solid var(--mode-accent-dim);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    padding: 8px;
+    resize: vertical;
+    box-sizing: border-box;
+}
+.contest-editor .editor-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.contest-editor .editor-row label { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-dim); }
+.contest-editor .editor-row input.wf-field, .contest-editor .editor-row select.wf-field { font-size: var(--fs-sm); padding: 4px 6px; }
+.contest-editor .editor-row input[type=number] { width: 6ch; }
+.contest-editor .editor-row input[type=range] { width: 120px; accent-color: var(--mode-accent); }
+.contest-editor .editor-row input[type=checkbox] { accent-color: var(--mode-accent); }
+#contestEdVoiceUrl { width: 100%; box-sizing: border-box; }
+.contest-editor .editor-warn { color: var(--state-warn); font-size: var(--fs-xs); font-family: var(--font-mono); white-space: pre-wrap; }
+.contest-editor .editor-progress { font-size: var(--fs-xs); color: var(--text-dim); font-family: var(--font-mono); }
+.contest-editor .editor-buttons { display: flex; gap: 8px; }
+.contest-editor .editor-buttons .wf-btn { flex: 1; padding: 10px 6px; }
+
+/* Phones: four columns of keys, compact header */
+@media (max-width: 600px) {
+    .contest-keys { grid-template-columns: repeat(4, 1fr); gap: 3px; padding: 4px 6px 2px; }
+    .contest-key { min-height: 34px; font-size: var(--fs-xs); }
+    .contest-header { gap: 3px; padding: 3px; }
+    .contest-header .wf-badge { display: none; }
+    .contest-header .contest-wide { display: none; }
+    .contest-entry { gap: 4px 8px; padding: 4px 6px; }
+    #contestCall { width: 9ch; font-size: var(--fs-md); }
+    .contest-hint { display: none; }
+}

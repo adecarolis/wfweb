@@ -128,6 +128,14 @@
     --field-text:      #ede;
     --panel-bg:        #0d0814;
 }
+.mode-contest {                         /* contest keyer magenta */
+    --mode-accent:     #f5a;
+    --mode-accent-dim: #a36;
+    --mode-accent-bg:  #1a0a12;
+    --on-accent:       #000;
+    --field-text:      #fde;
+    --panel-bg:        #120810;
+}
 
 /* ============================================================================
    Component kit

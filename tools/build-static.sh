@@ -50,7 +50,8 @@ for f in cw-decoder.js cw-decoder-stft.js cw-decoder-utils.js cw-decoder-worker.
          cw-paddle.js midi.js paddle-panel.js \
          theme.css js8-panel.css js8-panel.mjs js8.mjs \
          digi-msg.js rtty.js rtty-panel.js rtty-panel.css rtty-decoder-worker.js \
-         sstv-panel.js sstv-panel.css sstv-worker.js; do
+         sstv-panel.js sstv-panel.css sstv-worker.js \
+         contest-keyer.mjs contest-clips.mjs contest-panel.mjs contest-panel.css voice-tts.mjs; do
     cp "$SHARED/$f" "$DIST/"
 done
 cp "$SHARED"/transport/*.js "$DIST/transport/"
@@ -72,6 +73,12 @@ cp "$SHARED"/aprs-symbols/*.png "$SHARED"/aprs-symbols/COPYRIGHT.md "$DIST/aprs-
 # Recorder: vendored lamejs MP3 encoder (loaded by recorder.js in a worker).
 mkdir -p "$DIST/lamejs"
 cp "$SHARED"/lamejs/lame.min.js "$SHARED"/lamejs/LICENSE "$DIST/lamejs/"
+
+# Contest keyer voice: vendored Piper TTS runtime (onnxruntime-web + piper_phonemize),
+# loaded by voice-tts.mjs in a worker; voices are fetched at run time.
+mkdir -p "$DIST/piper"
+cp "$SHARED"/piper/*.js "$SHARED"/piper/*.mjs "$SHARED"/piper/*.wasm "$SHARED"/piper/*.data \
+   "$SHARED"/piper/voices.json "$SHARED"/piper/LICENSE.* "$SHARED"/piper/COPYING.* "$DIST/piper/"
 # WASM modem(s) — only included if already built. tools/build-direwolf-wasm.sh
 # is a separate one-off step (requires Emscripten); a missing dist/wasm/* is
 # treated as "this build doesn't include packet" rather than a hard error.
