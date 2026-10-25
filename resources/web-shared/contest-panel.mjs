@@ -27,7 +27,7 @@
 // and exposes:
 //   window.toggleContestBar(), window.contestKeyerVisible(), window.contestKeyerAdopt(cfg)
 import { ContestKeyer, VOICE_KEYS, CONTEST_PRESETS, CUT_STYLES, splitMcLine, plainSpoken, clipWord } from '/contest-keyer.mjs';
-import { CLIP_KEYS, CLIP_RATE, parseSpoken, assemble, conditionClip, resample, createServerStore, createIdbStore, isStale } from '/contest-clips.mjs';
+import { CLIP_KEYS, CLIP_RATE, parseSpoken, assemble, conditionClip, normalize, resample, createServerStore, createIdbStore, isStale } from '/contest-clips.mjs';
 
 const MARKUP = `
         <div id="contestBar" class="contest-bar mode-contest wf-panel hidden">
@@ -484,7 +484,19 @@ async function ensureTts() {
 // clips off, or for a text without groups, the plain words go to Piper as
 // one utterance.  The rate applies to the TTS pieces; a clip plays as
 // recorded.
-async function synth(marked, ratePct) {
+// The keyer prefetches at enqueue and asks again at send time; one
+// in-flight synthesis per phrase serves both (the engine's own cache only
+// holds finished results).
+const inflight = new Map();
+function synth(marked, ratePct) {
+    const cfg = P.keyer.getConfig();
+    const key = (cfg.voiceName || '') + '|' + ratePct + '|' + (cfg.clips === false ? 'plain|' : 'clips|') + marked;
+    if (inflight.has(key)) return inflight.get(key);
+    const job = synthOnce(marked, ratePct).finally(() => inflight.delete(key));
+    inflight.set(key, job);
+    return job;
+}
+async function synthOnce(marked, ratePct) {
     const tts = await ensureTts();
     const cfg = P.keyer.getConfig();
     const rate = ratePct / 100;
@@ -495,8 +507,10 @@ async function synth(marked, ratePct) {
         const cacheKey = cfg.voiceName + '|' + rate + '|' + marked;
         const hit = P.clipCache.get(cacheKey);
         if (hit) return hit;
+        // the text pieces are brought to the clips' level, so a spelled call
+        // does not jump out of the sentence
         const pcm = await assemble(segs, {
-            tts: (t) => tts.synth(t, { rate }),
+            tts: async (t) => normalize(await tts.synth(t, { rate })),
             clip: (k) => clipFor(k)
         });
         if (P.clipCache.size > 48) P.clipCache.delete(P.clipCache.keys().next().value);
