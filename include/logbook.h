@@ -33,6 +33,14 @@ struct QsoRecord {
     // record.  Both empty on a record logged without accounts or imported.
     QString operatorCall;
     QString userId;
+    // Contest exchange (voice keyer, N1MM-style entry).  stx / srx are the
+    // serial numbers sent / received, kept as text so a number or a string
+    // from the browser survives unchanged; exch is the free-text exchange
+    // received.  ADIF: STX, SRX (numeric) and SRX_STRING (exch, or a
+    // non-numeric srx); a non-numeric stx goes out as STX_STRING.
+    QString stx;
+    QString srx;
+    QString exch;
     int     df = -1;    // digi audio offset in Hz, <0 = not set
     // UTC stamp (yyyyMMddTHHmmssZ) of the export that included this record,
     // persisted as APP_WFWEB_EXPORTED.  Empty = not exported yet ("new").

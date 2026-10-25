@@ -176,6 +176,57 @@ in a macro are filled in by the browser when it is sent.
 Over the WebSocket the browser sends `setCWMacros {macros}` and every client
 receives `{"type":"cwMacrosChanged","macros"}`; `rigInfo` carries `cwMacros`.
 
+### Contest keyer
+
+The contest keyer (modelled on N1MM Logger+'s Entry window: the voice in
+phone modes, the rig's CW keyer in CW) is server state too, persisted under
+`[Contest]` in the settings file so every browser shares one set of messages
+and one serial number: `VoiceRun1` … `VoiceRun12`, `VoiceSP1` … `VoiceSP12`,
+`CwRun1` … `CwRun12` and `CwSP1` … `CwSP12` (the function-key messages in
+N1MM `.mc` form, `Label,text`, e.g. `F1 Cq,CQ contest {MYCALL} {MYCALL}
+contest`), `Contest` (preset id, default `generic`), `SentExchange`,
+`SerialNext`, `CutNumbers` (`none`, `T`, `TN` or `ATN`), `Voice` (Piper voice
+key, default `en_US-lessac-low`), `VoiceUrl` (empty = the built-in Hugging
+Face URL), `Rate` (percent), `Esm`, `BigGun`, `WorkDupes`, `RepeatMs` and
+`Numbers` (`digits` or `natural`), `Clips` (splice callsigns and serials from
+the clip library below). The `{...}` macros are filled in by the browser when
+a message is sent.
+
+| Method | Endpoint | Action |
+|---|---|---|
+| `GET` | `/api/v1/contest/keyer` | `{"keyer": {"voice": {"run": [12 strings], "sp": [12 strings]}, "cw": {"run": [12 strings], "sp": [12 strings]}, "contest": "generic", "sentExchange": "", "serialNext": 1, "cutNumbers": "none", "voiceName": "en_US-lessac-low", "voiceUrl": "", "rate": 100, "esm": true, "bigGun": false, "workDupes": true, "clips": true, "repeatMs": 3000, "numbers": "digits"}}` |
+| `PUT` | `/api/v1/contest/keyer` | Merge the body's `keyer` object (or the body itself) over the stored set; keys left out are kept, a partial `voice` / `cw` object replaces only the arrays it carries, and every array is always 12 long (missing entries empty) |
+
+Over the WebSocket the browser sends `setContestKeyer {keyer}` (a partial
+object merges the same way; after each logged QSO it sends the bumped
+`serialNext`) and every client receives
+`{"type":"contestKeyerChanged","keyer"}`; `rigInfo` carries `contestKeyer`.
+
+#### Clip library
+
+Spoken callsigns and serial numbers are spliced from short per-letter and
+per-digit recordings ("letters files"), generated from the Piper voice or
+recorded by the operator in a browser and stored on the server so every
+browser uses the same set: `<data directory>/contest-clips/<name>.wav` plus
+`index.json`. Clip names are `A` … `Z`, `A_alt` … `Z_alt` (a second
+pronunciation, only for some letters), `0` … `9` and `stroke`. A clip is a
+RIFF/WAVE file, PCM, mono, 16-bit, 12000 Hz, at most 2 MB; anything else is
+refused with 400. The index is `{"<name>": {"source": "tts"|"mic", "voice":
+"<piper voice key or empty>", "ms": <length>, "updated": "<ISO 8601 UTC>"}}`,
+rebuilt from the files on every change and at startup (a WAV copied in by
+hand is listed as `mic`).
+
+| Method | Endpoint | Action |
+|---|---|---|
+| `GET` | `/api/v1/contest/clips` | `{"clips": <index>}` |
+| `GET` | `/api/v1/contest/clips/<name>.wav` | The file, `audio/wav`; 404 if missing |
+| `PUT` | `/api/v1/contest/clips/<name>.wav?source=tts\|mic&voice=<key>` | Body = the WAV bytes; stores the file and its metadata (`source` defaults to `mic`); answers `{"clips": <index>}` |
+| `DELETE` | `/api/v1/contest/clips/<name>.wav` | Removes the clip; answers `{"clips": <index>}` |
+
+After every `PUT` / `DELETE` every WebSocket client receives
+`{"type":"contestClipsChanged","clips": <index>}`; `rigInfo` carries
+`contestClips`.
+
 ### Server logbook
 
 The server is the source of truth for the station logbook. It is a plain ADIF
@@ -273,7 +324,11 @@ browsers as a delta:
 Browsers log through the WebSocket with `qsoLogged {qso}`, `updateQso {id,qso}`
 and `deleteQso {id}`, and hand over a pre-server browser log with
 `mergeLogbook {entries}`; the server applies the same validation and emits
-the same deltas (each carrying `count` and `unexported`). `mergeLogbook` is
+the same deltas (each carrying `count` and `unexported`). A record may carry
+a contest exchange: `stx` (serial sent, number or string), `srx` (serial
+received) and `exch` (free-text exchange received). They are stored as given
+and exported as ADIF `STX` and `SRX` when numeric, `SRX_STRING` for `exch`
+(or a non-numeric `srx`) and `STX_STRING` for a non-numeric `stx`. `mergeLogbook` is
 answered with `{"type":"logbookMerged","added":n,"total":N,"unexported":m,"persistent":bool}`.
 Clearing the log is deliberately not offered in the web UI; use the REST
 `DELETE`, which keeps the previous file as a `.bak`.

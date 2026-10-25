@@ -523,6 +523,29 @@ private:
     void loadCwMacros();
     void applyCwMacros(const QJsonObject &macros, const char *who);
     QJsonObject cwMacrosJson() const;
+    // Contest keyer (N1MM-style Entry window: Run / S&P function keys for
+    // the voice in phone modes and for the rig's CW keyer in CW, sent
+    // exchange, serial number, TTS and ESM options): [Contest] in the
+    // settings file, one configuration for every browser, same plumbing as
+    // the CW macros.  applyContestKeyer merges a partial object over the
+    // stored set, persists and broadcasts.
+    void loadContestKeyer();
+    void applyContestKeyer(const QJsonObject &keyer, const char *who);
+    QJsonObject contestKeyerJson() const;
+    // Contest clip library ("letters files"): short 12 kHz mono 16-bit WAV
+    // recordings of letters, digits and "stroke" that the page splices into
+    // spoken callsigns and serials.  Stored under <AppData>/contest-clips/
+    // as <name>.wav plus index.json, shared by every browser.
+    void loadContestClips();
+    QJsonObject contestClipsIndex() const { return contestClips_; }
+    bool putContestClip(const QString &name, const QByteArray &wav, const QString &source,
+                        const QString &voice, QString *error);
+    bool removeContestClip(const QString &name);
+    void rebuildContestClipsIndex();
+    static bool contestClipNameValid(const QString &name);
+    // Validates RIFF/WAVE, PCM 1, mono, 16-bit, 12000 Hz; returns the length
+    // of the data chunk in milliseconds, or -1 with `error` set.
+    static int contestClipWavMs(const QByteArray &wav, QString *error);
     std::unique_ptr<QSettings> openSettings() const;
     // Station logbook (see logbook.h).  These wrap the Logbook mutations
     // with the WebSocket delta events and the WSJT-X emission.
@@ -837,6 +860,33 @@ private:
     QString reporterCallsign;
     QString reporterGrid;
     QMap<int, QString> cwMacros_;       // slot (1..10) -> macro text
+    struct ContestKeyerConfig {
+        QStringList voiceRun, voiceSp;  // 12 voice messages each, N1MM .mc form "Label,text"
+        QStringList cwRun, cwSp;        // 12 CW keyer messages each
+        QString contest = QStringLiteral("generic");   // preset id
+        QString sentExchange;
+        int serialNext = 1;
+        QString cutNumbers = QStringLiteral("none");   // none | T | TN | ATN
+        QString voiceName = QStringLiteral("en_US-lessac-low");   // Piper voice key
+        QString voiceUrl;               // empty = built-in Hugging Face URL
+        int rate = 100;                 // percent
+        bool esm = true;
+        bool bigGun = false;
+        bool workDupes = true;
+        bool clips = true;              // splice callsigns from the clip library
+        int repeatMs = 3000;
+        QString numbers = QStringLiteral("digits");   // digits | natural
+        bool operator==(const ContestKeyerConfig &o) const {
+            return voiceRun == o.voiceRun && voiceSp == o.voiceSp && cwRun == o.cwRun && cwSp == o.cwSp
+                && contest == o.contest && sentExchange == o.sentExchange && serialNext == o.serialNext
+                && cutNumbers == o.cutNumbers && voiceName == o.voiceName && voiceUrl == o.voiceUrl
+                && rate == o.rate && esm == o.esm && bigGun == o.bigGun && workDupes == o.workDupes && clips == o.clips
+                && repeatMs == o.repeatMs && numbers == o.numbers;
+        }
+    };
+    ContestKeyerConfig contestKeyer_;
+    QString contestClipsDir_;
+    QJsonObject contestClips_;          // name -> {source, voice, ms, updated}
     bool reporterEnabled = false;       // FreeDV Reporter toggle
     bool pskReporterEnabled = false;    // pskreporter.info toggle (FT8/FT4)
     bool digiActive = false;            // browser DIGI panel open (FT8/FT4)

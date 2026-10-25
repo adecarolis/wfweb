@@ -63,6 +63,9 @@ QsoRecord QsoRecord::normalized() const
     r.stationCall = qsoToken(stationCall).left(32).toUpper();
     r.operatorCall = qsoToken(operatorCall).left(32).toUpper();
     r.userId    = qsoToken(userId).left(64);
+    r.stx       = qsoToken(stx).left(32);
+    r.srx       = qsoToken(srx).left(32);
+    r.exch      = qsoText(exch).left(128);
     r.freq      = freq > 0 ? freq : 0;
     r.df        = df;
     r.exported  = qsoToken(exported).left(20);
@@ -86,6 +89,11 @@ QsoRecord QsoRecord::fromJson(const QJsonObject &in, const QString &id)
     r.name      = in.value("name").toString();
     r.stationCall = in.value("stationCall").toString();
     r.operatorCall = in.value("operator").toString();
+    // Serial numbers arrive as a number or a string; toVariant().toString()
+    // renders either (42 -> "42") without a float tail.
+    r.stx       = in.value("stx").toVariant().toString();
+    r.srx       = in.value("srx").toVariant().toString();
+    r.exch      = in.value("exch").toString();
     r.freq      = in.value("freq").toVariant().toLongLong();
     r.exported  = in.value("exported").toString();   // round-trips through edits
     if (in.value("df").isDouble())
@@ -115,6 +123,9 @@ QJsonObject QsoRecord::toJson() const
     put("stationCall", stationCall);
     put("operator", operatorCall);
     put("userId", userId);
+    put("stx", stx);
+    put("srx", srx);
+    put("exch", exch);
     put("exported", exported);
     if (df >= 0) o["df"] = df;
     return o;
@@ -149,6 +160,17 @@ QByteArray QsoRecord::toAdif(bool appFields) const
     field("MY_GRIDSQUARE", grid);
     field("STATION_CALLSIGN", stationCall);
     field("OPERATOR", operatorCall);
+    // ADIF keeps numeric serials apart from text exchanges: STX / SRX are
+    // Number fields, STX_STRING / SRX_STRING the free text.
+    static const QRegularExpression digits(QStringLiteral("^\\d+$"));
+    if (digits.match(stx).hasMatch()) field("STX", stx);
+    else                              field("STX_STRING", stx);
+    QString srxString = exch;
+    if (digits.match(srx).hasMatch()) {
+        field("SRX", srx);
+        if (srxString == srx) srxString.clear();   // the voice keyer logs a numeric exchange as both
+    } else if (!srx.isEmpty())        srxString = srxString.isEmpty() ? srx : srx + ' ' + srxString;
+    field("SRX_STRING", srxString);
     field("COMMENT", comment);
     field("NAME", name);
     if (appFields) {
@@ -204,6 +226,9 @@ QList<QsoRecord> Logbook::parseAdif(const QByteArray &data)
             r.stationCall = QString::fromUtf8(fields.value("STATION_CALLSIGN"));
             r.operatorCall = QString::fromUtf8(fields.value("OPERATOR"));
             r.userId    = QString::fromUtf8(fields.value("APP_WFWEB_USER"));
+            r.stx       = QString::fromUtf8(fields.contains("STX") ? fields.value("STX") : fields.value("STX_STRING"));
+            r.srx       = QString::fromUtf8(fields.value("SRX"));
+            r.exch      = QString::fromUtf8(fields.contains("SRX_STRING") ? fields.value("SRX_STRING") : fields.value("SRX"));
             r.freq      = qRound64(fields.value("FREQ").toDouble() * 1e6);
             r.exported  = QString::fromUtf8(fields.value("APP_WFWEB_EXPORTED"));
             if (fields.contains("APP_WFWEB_DF"))
