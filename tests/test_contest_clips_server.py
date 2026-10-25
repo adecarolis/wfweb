@@ -14,7 +14,7 @@ import struct
 import pytest
 import requests
 
-from test_ptt import _ws_connect
+from wsclient import _ws_connect
 
 
 def _wav(ms=300, rate=12000, channels=1, bits=16, fmt=1, freq=700.0):
