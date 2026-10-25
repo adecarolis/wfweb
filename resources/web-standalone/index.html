@@ -9936,12 +9936,14 @@ function midiPtt(on) {
 }
 
 // Paddle / key contacts: only in CW (outside it the rig's keyer sends
-// nothing); the first one opens the CW bar so the transcript shows. A
-// release always goes through so nothing stays latched.
+// nothing); the first one opens the CW bar so the transcript shows -- unless
+// the contest keyer is up, which keys through the same cwKeyer and must stay
+// open mid-QSO. A release always goes through so nothing stays latched.
 function midiCwContact(closed, fn) {
     var isCW = (currentMode === 'CW' || currentMode === 'CW-R');
     if (closed && !isCW) return;
-    if (closed && document.getElementById('cwBar').classList.contains('hidden')) renderCWOverlay();
+    var contestUp = typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible();
+    if (closed && !contestUp && document.getElementById('cwBar').classList.contains('hidden')) renderCWOverlay();
     fn(closed);
 }
 
