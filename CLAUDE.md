@@ -93,7 +93,7 @@ other.** No Direct/Server runtime gates: each `index.html` is single-purpose.
 |-----|---------|----------|
 | `resources/web/` | C++ server build (`wfweb.pro`) | Server-only `index.html`, `transport/websocket-transport.js` |
 | `resources/web-standalone/` | Static bundle (`tools/build-static.sh`) | Standalone `index.html`, `transport/serial-transport.js`, `civ/`, `wasm/` |
-| `resources/web-shared/` | Both | `index.html`-side modules and pure assets: `favicon.svg`, `theme.css` (design tokens + `.wf-*` kit), `packet.js`, `recorder.js` (+ vendored `lamejs/`), `needle-meter.js`, `rx-jitter.js`, `digi-msg.js`, `cw-keyer.js`, `cw-paddle.js`, `midi.js`, `paddle-panel.js`, `transport/rig-transport.js` (base class), CW decoder JS family (+ `ort/` ONNX Runtime Web and `models/deepcw.onnx`), JS8 family (`js8.mjs`, `js8-panel.mjs`, `js8-panel.css`), `models/`, `digits/`, `digits-sprite.png` |
+| `resources/web-shared/` | Both | `index.html`-side modules and pure assets: `favicon.svg`, `theme.css` (design tokens + `.wf-*` kit), `packet.js`, `recorder.js` (+ vendored `lamejs/`), `needle-meter.js`, `rx-jitter.js`, `digi-msg.js`, `cw-keyer.js`, `cw-paddle.js`, `midi.js`, `paddle-panel.js`, `transport/rig-transport.js` (base class), CW decoder JS family (+ `ort/` ONNX Runtime Web and `models/deepcw.onnx`), JS8 family (`js8.mjs`, `js8-panel.mjs`, `js8-panel.css`), contest keyer family (`contest-keyer.mjs`, `contest-clips.mjs`, `contest-panel.mjs`, `contest-panel.css`, `voice-tts.mjs`, `piper/`), `models/`, `digits/`, `digits-sprite.png` |
 
 The CW decoder is the DeepCW neural model (`resources/web-shared/models/deepcw.onnx`
 + `.json` metadata, AGPL-3.0, from e04/deepcw-engine) run by ONNX Runtime Web
@@ -1334,6 +1334,9 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/web-shared/cw-paddle.js` | Paddle / straight key as CW text entry: iambic A/B keyer, element decoder, adaptive straight-key decoder (both builds); `tests/cw_paddle_sim.mjs` |
 | `resources/web-shared/paddle-panel.js` | Paddle settings (keyer A/B, swap, `wfPaddleOpts`), USB keyboard paddle adapter (VBand: left / right Ctrl), the PADDLE window of the CW bar (both builds); `tests/paddle_input_sim.mjs` |
 | `resources/web-shared/midi.js` | Web MIDI controller: CTR2-MIDI presets, MIDI learn, knob-tick tuner, MIDI window body (both builds); `tests/midi_sim.mjs`, `tests/midi_browser.mjs` via `tests/test_midi.py` |
+| `resources/web-shared/contest-keyer.mjs` | Contest keyer core — N1MM `.mc` message sets (CW + voice), macros in CW and voice form, presets, ESM, stacking, repeat CQ (both builds); `tests/contest_keyer_sim.mjs` under node via `tests/test_contest_keyer.py` |
+| `resources/web-shared/contest-panel.mjs` | Contest keyer Entry window, CW sender over `cwKeyer`, voice TX streamer (both builds), with `contest-panel.css` |
+| `resources/web-shared/voice-tts.mjs` | Piper TTS bridge (Worker, onnxruntime-web, voice download + cache); runtime vendored in `resources/web-shared/piper/` |
 | `resources/web-shared/js8-panel.mjs` | JS8 messenger panel — markup + state machine, QSO tabs, RX/TX, CMD palette (both builds) |
 | `resources/web-shared/js8.mjs` | JS8 WASM codec bridge — 8-FSK synth + encode/decode wrapper (both builds) |
 | `resources/web-shared/` | Files shared by both builds (CW + RTTY decoders, DeepCW / DeepRTTY models + ORT, sprites) |
@@ -1857,6 +1860,101 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   tuner), `tests/paddle_input_sim.mjs` (keyboard adapter, settings, a CQ on
   the Ctrl keys), `tests/midi_browser.mjs` (Standalone on `?virtual=1` with a
   fake `requestMIDIAccess` and real key events; never a real radio).
+
+### Contest keyer
+The N1MM Logger+ Entry window with two keyers behind it: the rig's CW keyer
+in CW / CW-R, a Piper voice in LSB / USB / AM / FM, nothing in RTTY or data
+(the panel says so). FUNC > CONTEST. Both builds, browser-side; the server
+only stores the configuration.
+- `resources/web-shared/contest-keyer.mjs` is the behaviour, pure and tested
+  under node (`tests/contest_keyer_sim.mjs` via `tests/test_contest_keyer.py`):
+  two message stores in N1MM `.mc` text (`Label,text`, 12 Run then 12 S&P
+  lines, positional like N1MM; `cw` = the N1MM generic CW file, `voice` =
+  the spoken phrasing), macro expansion in two forms (`ctx.form`: `cw` =
+  text for the rig's keyer, calls and numbers as written, `#` with leading
+  zeros then cut numbers per `cutNumbers` none/T/TN/ATN, `{SENTRSTCUT}` =
+  `5NN`, `~` dropped, `<` `>` warned; `voice` = phonetics: callsigns →
+  NATO with a short pause after each digit and after the whole call
+  ("Kilo one, Foxtrot Mike," — the letters flow, the digit lands, two calls
+  in a row stay apart; `tidySpoken` collapses the commas), a call spoken a
+  second time in the same message switches to the contest alternates
+  (`ALT_PHONETICS`, the user's list: America Florida Germany Honolulu Italy
+  Japan Kilowatt Mexico Ontario Portugal Radio United X-ray Yokohama
+  Zanzibar, other letters stay NATO: "Kilowatt one, Florida Mexico"), digit
+  groups digit by digit or natural, `[brackets]` spell a word,
+  2–3 letter capitals spelled, the CW abbreviations of an N1MM file — `cq tu
+  agn? nr? de 73` — spoken as a phone operator says them, English or Italian
+  from the voice's language), **contest presets** (`CONTEST_PRESETS`: generic,
+  serial, CQ zone, ITU zone, state, grid, power, Field Day — each prefills
+  the sent exchange and validates the received one for the ESM tables), the
+  **ESM tables** (Run: F1 / F5+F2 / F3+Log / F8 / F6 for dupes; S&P: F4 / F8
+  / F2+Log, Big Gun option; the corrected call precedes F3 when the call
+  changed after F5), stacking, `=` resend, `;` = F5+F2, `'` = F3+Log, repeat
+  CQ (pauses while a call is typed), Alt+W wipe with undo, serial numbers
+  reserved on first `#` and bumped on log, the Ctrl+K box (voice: each
+  completed word goes out at once), `speedStep` = voice rate ±10/5 % or the
+  rig's keyer ±2/1 WPM. `deps.keyer()` names the keyer for the rig's mode;
+  the pump sends through `deps.cw` or `deps.tx` + `deps.synth`; a message
+  queued for one keyer is dropped when the mode changes; 59 ↔ 599 defaults
+  follow the mode unless typed. Every dependency is injected, nothing in it
+  touches the DOM or audio.
+- `contest-panel.mjs` / `contest-panel.css` are the Entry window
+  (`#contestBar`, pinned to the bottom of `#scopeArea` like the CW bar;
+  `resizeCanvases()` keeps the scope strip above both; the plain CW bar's
+  auto-open yields while the panel is open and `closeOtherModes` closes one
+  for the other), the keys (F1–F12, Shift shows and sends the other set,
+  Alt+U Run/S&P, Ctrl+M ESM, Alt+R / Ctrl+R repeat, PgUp/PgDn speed, Ctrl+G
+  cut numbers, Alt+K editor with CONTEST / CUT NUMBERS and a CW / VOICE
+  message-set tab, Esc stops; Ctrl+W and F12 cannot be captured in Chromium,
+  so Alt+Shift+W is the hard wipe and WIPE is a button), persistence and the
+  two senders:
+  - **CW**: `CwSender` wraps the page's `cwKeyer` (`WfCwKeyer`, the CW bar's
+    instance, so its Icom dot table, 20-byte frames, sidetone and transcript
+    are reused): `sendText(text + ' ')`, done when the model's clock reaches
+    `base + nextTime`, Esc = `cut()`, `{TX}` = PTT held, WPM through
+    `clampCwSpeed` + `setCWSpeed`. Ctrl+K keys every character as typed, like
+    the CW bar's CHR mode. The rig keys itself (break-in), no PTT or mic.
+  - **Voice**: `VoiceTx`, one persistent pacer worklet per transmission that
+    posts tagged (`byte1 = 0x01`) 0x03 frames through `sendTxAudio`, keeps
+    posting silence between stacked messages so the single-writer rule keeps
+    the live mic muted, sends `enableMic true` first (mod input → USB/LAN, as
+    TUNE and FT8 do), keys PTT after ~100 ms of buffered audio, 200 ms of
+    lead silence, PTT off 300 ms after the last sample, `enableMic false`
+    only if the mic was off. **The TX AudioContext must be born in a user
+    gesture**: the host creates `digiTxCtx` only from the FT8/JS8/TUNE
+    buttons, so the panel calls `initDigiTxCtx()` + `resume()` (`armTxCtx`)
+    from every key press, pointerdown and FUNC > CONTEST; a context created
+    after the asynchronous synthesis stays suspended under Safari's autoplay
+    policy and the pacer never runs (first bench on the IC-7300, 2026-10-24:
+    mod input switched, not one frame). A watchdog stops a transmission that
+    produces no chunk within 1.5 s and shows `AUDIO SUSPENDED` / `NO TX
+    AUDIO`. Both register as `activeDigiTxHalt`, so Esc, the padlock and
+    panel switches stop them. QSOs go through `addQsoLogEntry`, which carries
+    `stx` / `srx` / `exch` for the ADIF export; dupes are same call + band +
+    mode family (CW / phone / digital).
+  - Breadcrumbs: the panel writes `clientLog` lines to the server log
+    (`Web: client <ip> : contest: begin/end/warn ...`) so a phone or Mac on
+    the LAN can be diagnosed from the log.
+- `voice-tts.mjs` + `piper/`: Piper (VITS, ONNX) in a Worker on
+  onnxruntime-web (single-threaded SIMD build — the page is not cross-origin
+  isolated) with the piper-phonemize WASM (espeak-ng inside). The runtime is
+  vendored (`tools/vendor-piper.sh`, pinned); voices are downloaded on first
+  use from Hugging Face (`rhasspy/piper-voices`, overridable `voiceUrl`) and
+  cached in Cache Storage. `synth(text, {rate})` returns Float32 at 12 kHz;
+  a PCM cache makes repeats instant and the panel prewarms F1–F4.
+- Configuration (`voice: {run, sp}`, `cw: {run, sp}`, `contest`,
+  `sentExchange`, `serialNext`, `cutNumbers`, `voiceName`, `voiceUrl`,
+  `rate`, `esm`, `bigGun`, `workDupes`, `repeatMs`, `numbers`): server build
+  in the settings file under `[Contest]`, pushed as `rigInfo.contestKeyer`,
+  changed with `setContestKeyer` and broadcast as `contestKeyerChanged` (the
+  page's `contestKeyerPersist` / `contestKeyerAdopt` hooks; a set that
+  arrives before the module runs waits in `pendingContestKeyer`; twelve
+  empty messages mean "never stored", the page keeps its defaults and pushes
+  them); REST `GET/PUT /api/v1/contest/keyer`. Standalone: `localStorage
+  wfContestKeyer`. The TX level is per browser (`wfContestTxLevel`).
+- Never key the real radio from a test: the benches are the standalone
+  virtual rig (CW through the virtual rig's keyer buffer, voice with
+  `/voice-tts.mjs` stubbed or the real Piper) and the testrig server.
 
 ### Shared station callsign
 - One callsign in the gear dialog feeds CW, FT8/FT4, JS8, FreeDV Reporter, APRS, and
