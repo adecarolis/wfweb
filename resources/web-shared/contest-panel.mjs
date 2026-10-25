@@ -596,7 +596,15 @@ function playLocal(pcm) {
 // ---- recorder: the operator's own letters files ----------------------------------------
 async function startRecord(key) {
     if (P.rec) return;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('the browser gives no microphone on this address (needs https, or localhost)');
+    }
+    P.recArming = key; renderClipGrid();
+    clipsStatus('asking for the microphone…');
+    let stream;
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } finally { P.recArming = null; }
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const src = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(4096, 1, 1);
@@ -629,6 +637,13 @@ async function stopRecord() {
         else { P.recAll = null; renderClipGrid(); }
     }
 }
+function recordFailed(e) {
+    const why = 'microphone: ' + (e && (e.message || e.name) || e);
+    clipsStatus(why);
+    setStatus('NO MIC', 'warn');
+    warn(why + ' (' + navigator.userAgent.slice(0, 80) + ')');
+    renderClipGrid();
+}
 function stopRecordAll() { P.recAll = null; if (P.rec) stopRecord(); renderClipGrid(); }
 
 function renderClipGrid() {
@@ -640,7 +655,7 @@ function renderClipGrid() {
         const meta = ix[key];
         const tile = document.createElement('div');
         const state = !meta ? 'missing' : meta.source === 'mic' ? 'mic' : isStale(meta, voice) ? 'stale' : 'voice';
-        tile.className = 'contest-clip ' + state + (P.rec && P.rec.key === key ? ' recording' : '');
+        tile.className = 'contest-clip ' + state + (P.rec && P.rec.key === key ? ' recording' : '') + (P.recArming === key ? ' arming' : '');
         tile.innerHTML = '<span class="contest-clip-key">' + escapeHtml(key) + '</span>' +
             '<span class="contest-clip-word">' + escapeHtml(clipWord(key, P.keyer.lang)) + '</span>' +
             '<span class="contest-clip-meta">' + (meta ? (meta.source === 'mic' ? 'mic' : 'voice') + ' · ' + (meta.ms || 0) + ' ms' : 'missing') + '</span>' +
@@ -650,7 +665,7 @@ function renderClipGrid() {
             (meta && meta.source === 'mic' ? '<button type="button" class="wf-btn sq" data-act="del" title="Back to the voice clip">✕</button>' : '') +
             '</span>';
         tile.querySelector('[data-act="play"]').addEventListener('click', async () => { try { playLocal(await clipFor(key)); } catch (e) { clipsStatus('play: ' + e.message); } });
-        tile.querySelector('[data-act="rec"]').addEventListener('click', () => { if (P.rec && P.rec.key === key) stopRecord(); else startRecord(key).catch(e => clipsStatus('microphone: ' + e.message)); });
+        tile.querySelector('[data-act="rec"]').addEventListener('click', () => { if (P.rec && P.rec.key === key) stopRecord(); else startRecord(key).catch(recordFailed); });
         const del = tile.querySelector('[data-act="del"]');
         if (del) del.addEventListener('click', async () => { await P.store.remove(key); P.clipCache.clear(); renderClipGrid(); generateClip(key).then(renderClipGrid).catch(() => {}); });
         grid.appendChild(tile);
@@ -1057,7 +1072,7 @@ function init() {
     $('contestEdTabCw').addEventListener('click', () => showEdTab('cw'));
     $('contestEdTabVoice').addEventListener('click', () => showEdTab('voice'));
     $('contestEdTabClips').addEventListener('click', () => showEdTab('clips'));
-    $('contestEdRecordAll').addEventListener('click', () => { P.recAll = true; startRecord(CLIP_KEYS[0]).catch(e => { clipsStatus('microphone: ' + e.message); P.recAll = null; }); });
+    $('contestEdRecordAll').addEventListener('click', () => { P.recAll = true; startRecord(CLIP_KEYS[0]).catch((e) => { P.recAll = null; recordFailed(e); }); });
     $('contestEdRecStop').addEventListener('click', stopRecordAll);
     $('contestEdRegen').addEventListener('click', () => { P.clipCache.clear(); generateAll(true).then(renderClipGrid); });
     $('contestEdClipsOn').addEventListener('change', (e) => { keyer.configure({ clips: e.target.checked }); persist(keyer.getConfig()); P.clipCache.clear(); });

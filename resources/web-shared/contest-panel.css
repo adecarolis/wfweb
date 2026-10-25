@@ -130,6 +130,8 @@
 .contest-clip.mic { border-color: var(--state-ok); }
 .contest-clip.stale { border-color: var(--state-warn); }
 .contest-clip.recording { border-color: var(--state-error); box-shadow: 0 0 0 1px var(--state-error); }
+.contest-clip.arming { border-color: var(--state-warn); box-shadow: 0 0 0 1px var(--state-warn); }
+.editor-progress#contestEdClipsStatus { color: var(--state-warn); font-weight: var(--fw-bold); }
 .contest-clip-key { grid-row: 1 / 3; font-family: var(--font-mono); font-size: var(--fs-md); color: var(--mode-accent); min-width: 2ch; }
 .contest-clip-word { color: var(--text); font-weight: var(--fw-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .contest-clip-meta { color: var(--text-faint); font-family: var(--font-mono); }
