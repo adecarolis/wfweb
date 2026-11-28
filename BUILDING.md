@@ -281,7 +281,15 @@ make -j$(sysctl -n hw.ncpu)
 qmake auto-detects both `codec2` (via `pkg-config`) and RADE (via the built
 submodule) and prints which features are enabled.
 
-This produces the `wfweb` binary in the project root.
+This produces the `wfweb` binary in the project root. It links Homebrew's
+libraries by their install paths, so it only runs on a Mac with the same
+Homebrew packages. To make the self-contained folder the release zip ships
+(Qt, OpenSSL, portaudio, opus and codec2 inside a `wfweb.app` bundle, started
+by a `wfweb` script next to it):
+
+```bash
+tools/package-macos.sh wfweb-macos-arm64
+```
 
 ### Run
 
