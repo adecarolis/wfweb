@@ -11,12 +11,16 @@
 # Mac that has openssl@3. macdeployqt copies every non-system library and the
 # Qt plugins (CoreAudio for QtMultimedia) into an app bundle and points the
 # binary at them; a `wfweb` script at the top keeps `./wfweb [flags]` working.
+# The bundle is then renamed to lib/: as wfweb.app Finder offers it as an app,
+# and a double-click would start a server with no window. Without the .app
+# suffix it is a plain folder, and CFBundle still finds Contents/Resources/
+# qt.conf, so Qt loads the bundled plugins.
 #
 # Output layout:
-#   <out>/wfweb                         launcher script (exec's the binary)
-#   <out>/wfweb.app/Contents/MacOS/     wfweb binary, rigs -> ../Resources/rigs
-#   <out>/wfweb.app/Contents/Frameworks bundled Qt frameworks and dylibs
-#   <out>/wfweb.app/Contents/PlugIns    Qt plugins
+#   <out>/wfweb                    launcher script (exec's the binary)
+#   <out>/lib/Contents/MacOS/      wfweb binary, rigs -> ../Resources/rigs
+#   <out>/lib/Contents/Frameworks  bundled Qt frameworks and dylibs
+#   <out>/lib/Contents/PlugIns     Qt plugins
 set -euo pipefail
 
 OUT=${1:-wfweb-macos-arm64}
@@ -107,6 +111,10 @@ while IFS= read -r f; do
 done < <(machos)
 [ "$leaks" -eq 0 ] || exit 1
 
+# macdeployqt only takes a .app; the zip ships it as a plain folder.
+mv "$APP" "$OUT/lib"
+APP="$OUT/lib"
+
 # install_name_tool invalidated the signatures; Apple Silicon kills an
 # unsigned binary at exec, so re-sign everything ad hoc.
 codesign --force --deep --sign - "$APP"
@@ -114,9 +122,9 @@ codesign --verify --deep --strict "$APP"
 
 cat > "$OUT/wfweb" <<'EOF'
 #!/bin/sh
-# Runs the wfweb server from the bundle next to this script; flags pass through.
+# Runs the wfweb server from lib/ next to this script; flags pass through.
 here=$(cd "$(dirname "$0")" && pwd)
-exec "$here/wfweb.app/Contents/MacOS/wfweb" "$@"
+exec "$here/lib/Contents/MacOS/wfweb" "$@"
 EOF
 chmod +x "$OUT/wfweb"
 
