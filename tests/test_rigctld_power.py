@@ -131,9 +131,11 @@ def _off_and_on(mock, port):
 
     # Polling is back: the server reads the rig again, and get_freq follows
     # the dial.
+    # Waits for the count rather than counting a fixed 3 s: a slow macOS
+    # runner polled 7-9 frames in 3 s. Off, the probe makes at most ~6 in 8 s.
     mark_on = len(mock.civ_log)
-    time.sleep(3.0)
-    assert _frames_since(mock, mark_on) > 10, f"only {_frames_since(mock, mark_on)} frames in 3 s after power-on"
+    assert _wait(lambda: _frames_since(mock, mark_on) > 10, 8), \
+        f"only {_frames_since(mock, mark_on)} frames in 8 s after power-on"
     mock.set_frequency(7_074_000)
     assert _wait(lambda: _rigctl(port, "f") == ["7074000"], 10), _rigctl(port, "f")
 
