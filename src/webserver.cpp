@@ -3130,14 +3130,25 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             QMetaObject::invokeMethod(radeProcessor, "sendEoo", Qt::BlockingQueuedConnection);
             pttClient = nullptr;   // the key is on its way up: nobody's to release any more
             qInfo() << "Web: queued RADE EOO frame, delaying unkey" << unkeyMs << "ms";
-            QTimer::singleShot(unkeyMs, this, [this]() {
+            const int keyDowns = modemLanTxKeyDowns;
+            QTimer::singleShot(unkeyMs, this, [this, keyDowns]() {
                 queue->add(priorityImmediate, queueItem(funcTransceiverStatus, QVariant::fromValue<bool>(false), false, uchar(0)));
                 queue->del(funcALCMeter, 0);
                 releaseCompressorHold();
                 qInfo() << "Web: RADE delayed unkey sent";
+                // The mic streams across overs, so the LAN pacer's clock
+                // never stops and the EOO frame went into it on top of the
+                // voice: 144 ms more delay every over, until the backlog
+                // cap dropped audio (#167).  What it holds now is speech
+                // from after PTT-off, which the rig does not send: empty it,
+                // and the next over starts a cushion behind like the first.
+                // Not if the operator keyed again meanwhile.
+                if (keyDowns == modemLanTxKeyDowns)
+                    modemLanTxReset();
             });
             return;
         }
+        if (on) modemLanTxKeyDowns++;
         queue->add(priorityImmediate, queueItem(funcTransceiverStatus, QVariant::fromValue<bool>(on), false, uchar(0)));
         if (!on) releaseCompressorHold();
         // Remember who keyed the rig so onWsDisconnected can unkey it if that

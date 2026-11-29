@@ -812,9 +812,10 @@ private:
     QTimer *modemLanTxTimer = nullptr;
     QElapsedTimer modemLanTxClock;
     qint64 modemLanTxSent = 0;      // bytes sent since the clock started
-    bool modemLanTxLogged = false;  // one line per mic session
-    int modemLanTxSlices = 0;       // sent this session, for the closing log line
+    bool modemLanTxLogged = false;  // one line per over (or mic session)
+    int modemLanTxSlices = 0;       // sent this over, for the closing log line
     int modemLanTxStarts = 0;       // clock starts: 1 + the times it ran dry
+    int modemLanTxKeyDowns = 0;     // PTT-ons: a delayed unkey resets only its own over
     int lanTxChunkBytes() const;    // 20 ms of mono PCM at the rig rate
     void modemLanTxQueue(const QByteArray &pcm);
     void modemLanTxReset();
