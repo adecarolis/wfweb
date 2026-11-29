@@ -436,6 +436,7 @@ void icomUdpHandler::dataReceived()
                 qInfo(logUdp()) << "Got Connection status for:" << in->name << "Busy:" << in->busy << "Computer" << in->computer << "IP" << ip.toString();
 
                 // First we need to find this radio in our capabilities packet, there aren't many so just step through
+                bool ours = false;
                 for (quint8 f = 0; f < radios.size(); f++)
                 {
 
@@ -456,10 +457,28 @@ void icomUdpHandler::dataReceived()
                         qDebug(logUdp()) << "Is the user an admin? " << admin;
                         emit setRadioUsage(f, admin, in->busy, QString(in->computer), ip.toString());
                         qDebug(logUdp()) << "Set radio usage num:" << f << in->name << "Busy:" << in->busy << "Computer" << in->computer << "IP" << ip.toString();
+                        if (f == currentRadio)
+                            ours = true;
                     }
                 }
 
-                if (!streamOpened && radios.size()==1) {
+                if (streamOpened && ours && in->busy)
+                {
+                    streamsConfirmed = true;
+                }
+                else if (streamOpened && ours && streamsConfirmed)
+                {
+                    // The rig says nobody has the radio, and we do: it has
+                    // dropped our CI-V and audio streams and kept the control
+                    // channel (an IC-705 after a minute of heavy packet loss
+                    // on its WLAN, 2026-11-28).  Left alone the session stays
+                    // up and dead: nothing reaches the rig, nothing comes
+                    // back.  Ask for the streams again.
+                    qWarning(logUdp()) << this->metaObject()->className()
+                                       << ": the rig released our CI-V and audio streams, requesting them again";
+                    setCurrentRadio(currentRadio);
+                }
+                else if (!streamOpened && radios.size()==1) {
 
                     qDebug(logUdp()) << "Single radio available, can I connect to it?";
 
@@ -544,6 +563,8 @@ void icomUdpHandler::setCurrentRadio(quint8 radio) {
     }
 
     streamOpened = false;
+    currentRadio = radio;
+    streamsConfirmed = false;
 
     qInfo(logUdp()) << "Got Radio" << radio;
     qInfo(logUdp()) << "Find available local ports";

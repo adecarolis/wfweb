@@ -119,6 +119,10 @@ private:
 	QTimer* areYouThereTimer = Q_NULLPTR;
 
 	bool highBandwidthConnection = false;
+	// The radio our streams are on, and whether the rig has reported it in
+	// use since they opened: "free" after that means it dropped them.
+	quint8 currentRadio = 0;
+	bool streamsConfirmed = false;
 	quint8 civId = 0;
 	quint16 rxSampleRates = 0;
 	quint16 txSampleRates = 0;
