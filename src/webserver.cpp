@@ -61,6 +61,10 @@ static constexpr int RADE_EOO_MS = 144;
 // mic stream before the oldest audio is dropped.
 static constexpr int MODEM_LAN_CUSHION_MS = 60;
 static constexpr int MODEM_LAN_MAX_MS = 1000;
+// Slices one drain tick may send to catch up with the clock: 120 ms, one
+// RADE frame, which the IC-705 took in one go (2026-11-19).  At two a tick
+// the drain kept up only while the ticks came at most 40 ms apart (#167).
+static constexpr int MODEM_LAN_CATCHUP_SLICES = 6;
 
 // Repeater duplex direction on the wire. The browser and the REST clients
 // speak these three names; the parser only ever caches simplex / DUP- / DUP+,
@@ -7174,18 +7178,30 @@ int webServer::modemLanTxPendingMs() const
     return modemLanTxBuffer.size() * 20 / lanTxChunkBytes();
 }
 
+int webServer::modemLanTxLagMs() const
+{
+    if (!modemLanTxClock.isValid()) return 0;
+    return int(qMax<qint64>(0, modemLanTxClock.elapsed() - modemLanTxSent * 20 / lanTxChunkBytes()));
+}
+
 void webServer::modemLanTxReset()
 {
     if (modemLanTxTimer) modemLanTxTimer->stop();
     if (modemLanTxSlices > 0)
-        qInfo().noquote() << QStringLiteral("Web: LAN modem TX - %1 s sent in %2 slices, encoder ran dry %3 time(s)")
+        qInfo().noquote() << QStringLiteral("Web: LAN modem TX - %1 s sent in %2 slices, encoder ran dry %3 time(s), "
+                                            "longest tick gap %4 ms, at most %5 ms behind the clock, %6 slow tick(s)")
                                  .arg(modemLanTxSlices * 0.02, 0, 'f', 1).arg(modemLanTxSlices)
-                                 .arg(qMax(0, modemLanTxStarts - 1));
+                                 .arg(qMax(0, modemLanTxStarts - 1))
+                                 .arg(modemLanTxMaxGapMs).arg(modemLanTxMaxLagMs).arg(modemLanTxSlowTicks);
     modemLanTxBuffer.clear();
     modemLanTxSent = 0;
     modemLanTxSlices = 0;
     modemLanTxStarts = 0;
     modemLanTxLogged = false;
+    modemLanTxLastTick = -1;
+    modemLanTxMaxGapMs = 0;
+    modemLanTxMaxLagMs = 0;
+    modemLanTxSlowTicks = 0;
 }
 
 // FreeDV / RADE modem audio for a LAN rig.  The encoder emits a whole modem
@@ -7208,8 +7224,13 @@ void webServer::modemLanTxQueue(const QByteArray &pcm)
     const int maxBytes = chunk * (MODEM_LAN_MAX_MS / 20);
     if (modemLanTxBuffer.size() > maxBytes) {
         const int keep = chunk * ((MODEM_LAN_CUSHION_MS + 120) / 20);
-        qInfo() << "Web: LAN modem TX backlog" << modemLanTxPendingMs()
-                << "ms, dropping the oldest audio";
+        // Behind the clock: the drain did not get the slices out in time.
+        // Not behind: more audio came in than real time.
+        qInfo().noquote() << QStringLiteral("Web: LAN modem TX backlog %1 ms, dropping the oldest audio "
+                                            "(drain %2 ms behind the clock, longest tick gap %3 ms)")
+                                 .arg(modemLanTxPendingMs())
+                                 .arg(modemLanTxTimer && modemLanTxTimer->isActive() ? modemLanTxLagMs() : 0)
+                                 .arg(modemLanTxMaxGapMs);
         modemLanTxBuffer.remove(0, modemLanTxBuffer.size() - keep);
     }
 
@@ -7224,6 +7245,7 @@ void webServer::modemLanTxQueue(const QByteArray &pcm)
         modemLanTxClock.start();
         modemLanTxSent = (qint64)chunk * MODEM_LAN_CUSHION_MS / 20;
         modemLanTxStarts++;
+        modemLanTxLastTick = -1;     // a gap across a restart is no tick gap
         modemLanTxTimer->start(10);
         if (!modemLanTxLogged) {
             modemLanTxLogged = true;
@@ -7236,6 +7258,13 @@ void webServer::modemLanTxQueue(const QByteArray &pcm)
 void webServer::modemLanTxDrain()
 {
     const int chunk = lanTxChunkBytes();
+    const qint64 now = modemLanTxClock.elapsed();
+    if (modemLanTxLastTick >= 0) {
+        const int gap = int(now - modemLanTxLastTick);
+        modemLanTxMaxGapMs = qMax(modemLanTxMaxGapMs, gap);
+        if (gap > 20 * MODEM_LAN_CATCHUP_SLICES) modemLanTxSlowTicks++;
+    }
+    modemLanTxLastTick = now;
     // Bytes due by the wall clock, not one slice per tick: a timer that
     // fires late must not stretch the audio.
     if (modemLanTxClock.elapsed() * chunk / 20 - modemLanTxSent < chunk) return;
@@ -7247,10 +7276,11 @@ void webServer::modemLanTxDrain()
         return;
     }
 
-    // At most two slices a tick: enough to catch up after a late timer,
-    // not enough to be a burst.  A buffer shorter than a slice is the tail
-    // of what the encoder gave and goes out as it is.
-    for (int n = 0; n < 2 && !modemLanTxBuffer.isEmpty()
+    // A few slices a tick at most: enough to catch up after a late timer
+    // (a busy web thread, a laptop's power saving), not a long burst.  A
+    // buffer shorter than a slice is the tail of what the encoder gave and
+    // goes out as it is.
+    for (int n = 0; n < MODEM_LAN_CATCHUP_SLICES && !modemLanTxBuffer.isEmpty()
                     && modemLanTxClock.elapsed() * chunk / 20 - modemLanTxSent >= chunk; n++) {
         const int take = qMin(chunk, modemLanTxBuffer.size());
         audioPacket pkt;
@@ -7263,6 +7293,10 @@ void webServer::modemLanTxDrain()
         modemLanTxSlices++;
         emit sendToTxConverter(pkt);
     }
+    // Audio left waiting while the clock says it is due: the drain is late.
+    // (Nothing left is the encoder being late, which starts a new clock.)
+    if (!modemLanTxBuffer.isEmpty())
+        modemLanTxMaxLagMs = qMax(modemLanTxMaxLagMs, modemLanTxLagMs());
 }
 
 void webServer::onRadeStats(float snr, bool sync, float freqOffset)

@@ -64,7 +64,10 @@ def _unkey_delays(proc):
     with open(proc.output_path, encoding="utf-8", errors="replace") as f:
         text = f.read()
     return ([int(m) for m in re.findall(r"delaying unkey (\d+) ms", text)],
-            text.count("dropping the oldest audio"))
+            text.count("dropping the oldest audio"),
+            re.findall(r"LAN modem TX - [\d.]+ s sent in \d+ slices, encoder ran dry \d+ time\(s\), "
+                       r"longest tick gap (\d+) ms, at most (\d+) ms behind the clock, (\d+) slow tick\(s\)",
+                       text))
 
 
 def test_mic_left_on_across_overs_keeps_the_delay(lan_server):
@@ -115,10 +118,14 @@ def test_mic_left_on_across_overs_keeps_the_delay(lan_server):
         time.sleep(0.5)
         stop.set()
 
-    delays, drops = _unkey_delays(proc)
+    delays, drops, pacer = _unkey_delays(proc)
     assert len(delays) == OVERS, f"expected {OVERS} RADE unkeys, log has {delays}"
     # Within an over the backlog moves by up to a modem frame (120 ms); the
     # bug added a whole EOO frame per over, 4 x 144 ms across five overs.
     assert max(delays) - min(delays) < 2 * EOO_MS, \
         f"the pacer's delay grows from over to over: unkey delays {delays} ms"
     assert drops == 0, f"the pacer dropped audio {drops} time(s); unkey delays {delays} ms"
+    # Each over ends with the pacer's own timing (#167), what a report from
+    # a slow machine is read by, and so does the mic going off (one more).
+    # Values are the runner's, so not asserted.
+    assert len(pacer) == OVERS + 1, f"expected {OVERS + 1} pacer summaries with timing, got {pacer}"

@@ -816,6 +816,14 @@ private:
     int modemLanTxSlices = 0;       // sent this over, for the closing log line
     int modemLanTxStarts = 0;       // clock starts: 1 + the times it ran dry
     int modemLanTxKeyDowns = 0;     // PTT-ons: a delayed unkey resets only its own over
+    // The drain's own timing, per over, for the log (#167): the longest gap
+    // between two ticks, the furthest it fell behind the wall clock, and the
+    // ticks that came later than the catch-up can make up in one go.
+    qint64 modemLanTxLastTick = -1;
+    int modemLanTxMaxGapMs = 0;
+    int modemLanTxMaxLagMs = 0;
+    int modemLanTxSlowTicks = 0;
+    int modemLanTxLagMs() const;    // how far the slices sent trail the clock
     int lanTxChunkBytes() const;    // 20 ms of mono PCM at the rig rate
     void modemLanTxQueue(const QByteArray &pcm);
     void modemLanTxReset();

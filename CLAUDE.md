@@ -1462,7 +1462,8 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   coalesced), the packet modem (`drainPacketLanTxBuffer`) and now the voice
   modems: `modemLanTxQueue` / `modemLanTxDrain` in
   `webserver.cpp`, a 10 ms timer that sends what the **wall clock** says is
-  due (at most two slices a tick), starting `MODEM_LAN_CUSHION_MS` (60)
+  due (at most `MODEM_LAN_CATCHUP_SLICES`, six, a tick: at two the drain
+  kept up only while ticks came at most 40 ms apart, #167), starting `MODEM_LAN_CUSHION_MS` (60)
   behind so the next frame is in before the last slice has gone, dropping
   the oldest audio past `MODEM_LAN_MAX_MS`. **A new TX source on the LAN
   path must reach the rig as 20 ms slices**, never as whole computed frames.
@@ -1471,9 +1472,15 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   every 120 ms (keyed test, 2026-11-19): the timing of the slices is not
   it. What is left is the shape of the packets, one 120 ms block cut into
   1364-byte UDP packets against 20 ms blocks cut 1364 + 556; untested.
-  The log says so once per mic session ("LAN modem TX - first frame from the
+  The log says so once per over ("LAN modem TX - first frame from the
   encoder ... pacing in 1920 byte slices") and sums up at its end ("15.0 s
-  sent in 751 slices, encoder ran dry 0 time(s)").
+  sent in 751 slices, encoder ran dry 0 time(s), longest tick gap 12 ms, at
+  most 0 ms behind the clock, 0 slow tick(s)"); a backlog drop says how far
+  the drain was behind the clock. **Read a backlog report by those**: behind
+  the clock = the drain did not get the slices out (a slow or busy machine);
+  not behind = more audio came in than real time. DM1FL's 0.9.6 log (#167,
+  Windows 10) hit the 1 s cap two seconds into the first over with the mic
+  arriving at real time; not reproduced on the operator's IC-705.
 - `tests/rade_lan_bench.py` (two-rig bench, by hand): a RADE over with real
   speech as the mic, the modem signal whole at the other rig, the EOO
   callsign decoded. The virtual rig takes TX audio in any shape, so the
