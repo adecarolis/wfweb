@@ -225,6 +225,17 @@ Pre-built binaries are published on [GitHub Releases](../../releases):
 > from a console with the flags below whenever you prefer. Details in
 > [`launcher/README.md`](launcher/README.md).
 
+> **macOS:** unzip, then in Terminal run `./wfweb` from the unzipped folder
+> (with the flags below). It needs no Homebrew: Qt, OpenSSL and the other
+> libraries ship in its `lib/` folder. The build is not signed with an Apple
+> Developer ID, so macOS blocks the files of a downloaded copy ("cannot be
+> opened", or `library load disallowed by system policy`). Clear the download
+> flag on the folder once before the first start:
+>
+> ```bash
+> xattr -dr com.apple.quarantine ~/Downloads/wfweb-macos-arm64
+> ```
+
 ---
 
 ## FreeDV and RADE digital voice
