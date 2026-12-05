@@ -936,6 +936,24 @@ void rigCtlClient::genCrc(unsigned long crcTable[])
 }
 
 /**
+ * The rig is off as get_powerstat sees it: the server found it off (a run of FA,
+ * or the power button) and has not found it on again. A state not known yet
+ * counts as on.
+ *
+ * A set that went into the queue then was answered RPRT 0 and written to the
+ * cache, so the client read back what it asked for; the server sends one item
+ * every 2 s to a rig that is off, and whatever was left went out at full speed
+ * once the rig was switched on again: stale frequencies, and a T 1 with no
+ * T 0 after it keyed the rig. Sets are refused instead, with Hamlib's
+ * RIG_EPOWER ("rig not powered on").
+ */
+bool rigCtlClient::rigIsOff()
+{
+    const cacheItem power = queue->getCache(funcPowerControl, 0);
+    return power.value.isValid() && !power.value.toBool();
+}
+
+/**
  * set_clock as Hamlib's rigctl reads it: "local", "utc", or
  * YYYY-MM-DDTHH:MM[:SS[.sss]] followed by the UTC offset as +HH, +HHMM or +HH:MM
  * (below 24 it is hours, as in Hamlib). Like Hamlib's Icom backend it sets the
@@ -945,6 +963,8 @@ int rigCtlClient::setClock(const QStringList& params)
 {
     if (rigCaps == Q_NULLPTR || params.isEmpty())
         return -RIG_EINVAL;
+    if (rigIsOff())
+        return -RIG_EPOWER;
     if (!rigCaps->commands.contains(funcDate) || !rigCaps->commands.contains(funcTime))
         return -RIG_ENIMPL;
 
@@ -1054,6 +1074,10 @@ int rigCtlClient::getCommand(QStringList& response, bool extended, const command
 
     if (((cmd.flags & ARG_IN) == ARG_IN) && params.size())
     {
+        // set_powerstat 1 is how a client switches the rig back on.
+        if (func != funcPowerControl && func != funcSeparator && rigIsOff())
+            return -RIG_EPOWER;
+
         // We are expecting a second argument to the command as it is a set
         QVariant val;
         ret = RIG_OK;
@@ -1418,6 +1442,8 @@ int rigCtlClient::getSubCommand(QStringList& response, bool extended, const comm
 
                 if (((cmd.flags & ARG_IN) == ARG_IN) && params.size() > 1)
                 {
+                    if (rigIsOff())
+                        return -RIG_EPOWER;
                     // We are expecting a second argument to the command
                     QVariant val;
                     switch (sub[i].type)
