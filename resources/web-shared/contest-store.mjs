@@ -256,10 +256,13 @@ export function createIdbStore(deps) {
         const q = Object.assign({}, qso, { id: newId(), stationCall: s.callsign || qso.stationCall || '' });
         const n = parseInt(q.stx, 10);
         const serialNext = (n >= (s.serialNext || 1)) ? n + 1 : (s.serialNext || 1);
+        // Decided now: _applyAdded below moves s.serialNext before the write runs.
+        const row = serialNext !== s.serialNext ? Object.assign({}, s, { serialNext }) : null;
+        if (row) delete row.count;
         (async () => {
             const t = await tx(['qsos', 'sessions'], 'readwrite');
             t.objectStore('qsos').put({ id: q.id, session: id, qso: q });
-            if (serialNext !== s.serialNext) { const row = Object.assign({}, s, { serialNext }); delete row.count; t.objectStore('sessions').put(row); }
+            if (row) t.objectStore('sessions').put(row);
             await done(t); tell();
         })().catch((e) => console.error('[contest-store] QSO not stored: ' + (e && e.message || e)));
         st._applyAdded(id, q, serialNext);

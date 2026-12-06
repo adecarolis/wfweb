@@ -87,8 +87,8 @@
 }
 .contest-entry input.wf-field { text-transform: uppercase; padding: 5px 7px; }
 #contestCall { width: 11ch; font-size: var(--fs-lg); font-weight: var(--fw-bold); }
-#contestSnt, #contestRcvd { width: 4ch; }
-#contestExch { width: 9ch; }
+#contestSnt, #contestRcvd { width: calc(3ch + 18px); }      /* 599 whole */
+#contestExch { width: 24ch; max-width: 100%; }              /* "123 A 72 CT", and room for the hint */
 .contest-dupe {
     font-size: var(--fs-xs);
     font-weight: var(--fw-bold);
@@ -224,4 +224,64 @@
     .contest-entry { gap: 4px 8px; padding: 4px 6px; }
     #contestCall { width: 9ch; font-size: var(--fs-md); }
     .contest-hint { display: none; }
+}
+
+/* ---- Contest sessions in the LOG window (contest-log.mjs) --------------------
+   One line under the LOG window's title: which log.  With a contest chosen
+   the station log's own list and buttons give way to the contest's. */
+.contest-log-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; flex-wrap: wrap; }
+.contest-log-bar .spacer, .contest-log-actions .spacer { flex: 1; }
+.contest-log-bar select.wf-field { font-size: var(--fs-sm); padding: 4px 6px; max-width: 100%; min-width: 0; }
+.contest-log-info { font-size: var(--fs-xs); color: var(--text-dim); font-family: var(--font-mono); }
+.contest-log-msg { font-size: var(--fs-xs); color: var(--mode-accent); font-family: var(--font-mono); margin: 0 0 6px; }
+.contest-log-msg.warn { color: var(--state-warn); }
+.contest-log-view { display: none; flex-direction: column; min-height: 0; flex: 1; }
+.digi-log-modal.contest-log-on .contest-log-view { display: flex; }
+.digi-log-modal.contest-log-on > .digi-log-scroll,
+.digi-log-modal.contest-log-on > .digi-log-actions,
+.digi-log-modal.contest-log-on > #digiLogWarn,
+.digi-log-modal.contest-log-on #digiLogCount { display: none; }   /* the station log's count, not this log's */
+.contest-log-scroll { overflow-y: auto; min-height: 80px; flex: 1; }
+.contest-log-row {
+    display: grid;
+    grid-template-columns: 78px 44px minmax(70px, 1fr) 46px 44px minmax(70px, 1.2fr) minmax(70px, 1.2fr) 26px 26px;
+    gap: 6px; align-items: center; padding: 2px 4px;
+    font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text);
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+}
+.contest-log-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.contest-log-row .op { display: none; }
+.contest-log-view.has-ops .contest-log-row { grid-template-columns: 78px 44px minmax(70px, 1fr) 46px 44px minmax(70px, 1.2fr) minmax(70px, 1.2fr) 64px 26px 26px; }
+.contest-log-view.has-ops .contest-log-row .op { display: block; color: var(--text-dim); }
+.contest-log-row.header { color: var(--text-faint); text-transform: uppercase; position: sticky; top: 0; background: #000820; }
+.contest-log-row .call { color: var(--mode-accent); font-weight: var(--fw-bold); }
+.contest-log-row .wf-btn.sq { padding: 0 4px; min-width: 22px; height: 20px; font-size: var(--fs-xs); }
+.contest-log-row.editing input.wf-field { width: 100%; box-sizing: border-box; font-size: var(--fs-xs); padding: 1px 3px; text-transform: uppercase; }
+.contest-log-row.editing > span { display: flex; gap: 3px; overflow: visible; }
+.contest-log-row.editing input[size="3"] { flex: 0 0 4ch; }
+.contest-log-empty { padding: 14px 6px; color: var(--text-faint); font-size: var(--fs-xs); text-align: center; }
+.contest-log-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.contest-log-actions .wf-btn, .contest-log-bar .wf-btn { font-size: var(--fs-xs); padding: 5px 8px; }
+[hidden].wf-btn, .contest-log-bar [hidden], .contest-log-actions [hidden] { display: none !important; }
+
+/* The session form: the contest editor's dialog, one step above the LOG window. */
+.contest-session-form { z-index: 420; }
+.contest-sf-list { width: 100%; box-sizing: border-box; font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--mode-accent-bg); color: var(--text); }
+.contest-sf-cab summary { cursor: pointer; color: var(--text-dim); font-size: var(--fs-xs); text-transform: uppercase; margin-bottom: 8px; }
+.contest-sf-cab .editor-row { margin-bottom: 8px; }
+.contest-session-form textarea.wf-field { height: auto; flex: 1; font-size: var(--fs-xs); }
+.contest-session-form [hidden] { display: none !important; }
+
+/* While a contest is on: its tag over the spectrum, its button in the CW bar. */
+.scope-tags > .contest-tag { color: #f5a; cursor: pointer; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-contest-btn[hidden] { display: none !important; }
+.contest-title { cursor: pointer; background: transparent; color: var(--mode-accent); max-width: 36ch; overflow: hidden; text-overflow: ellipsis; }
+.contest-entry label[hidden] { display: none; }
+
+@media (max-width: 600px) {
+    .contest-log-row, .contest-log-view.has-ops .contest-log-row { grid-template-columns: 40px minmax(60px, 1fr) minmax(54px, 1fr) minmax(54px, 1fr) 24px 24px; }
+    .contest-log-row > span:nth-child(1), .contest-log-row > span:nth-child(4), .contest-log-row > span:nth-child(5), .contest-log-row .op,
+    .contest-log-view.has-ops .contest-log-row .op { display: none; }
+    .contest-title { max-width: 18ch; }
+    #contestExch { width: 13ch; }
 }

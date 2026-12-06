@@ -52,7 +52,7 @@ for f in cw-decoder.js cw-decoder-stft.js cw-decoder-utils.js cw-decoder-worker.
          digi-msg.js rtty.js rtty-panel.js rtty-panel.css rtty-decoder-worker.js \
          sstv-panel.js sstv-panel.css sstv-worker.js \
          contest-keyer.mjs contest-clips.mjs contest-catalog.mjs contest-export.mjs contest-store.mjs \
-         contest-panel.mjs contest-panel.css voice-tts.mjs; do
+         contest-panel.mjs contest-log.mjs contest-panel.css voice-tts.mjs; do
     cp "$SHARED/$f" "$DIST/"
 done
 cp "$SHARED"/transport/*.js "$DIST/transport/"

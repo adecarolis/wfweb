@@ -180,12 +180,11 @@ receives `{"type":"cwMacrosChanged","macros"}`; `rigInfo` carries `cwMacros`.
 
 The contest keyer (modelled on N1MM Logger+'s Entry window: the voice in
 phone modes, the rig's CW keyer in CW) is server state too, persisted under
-`[Contest]` in the settings file so every browser shares one set of messages
-and one serial number: `VoiceRun1` … `VoiceRun12`, `VoiceSP1` … `VoiceSP12`,
+`[Contest]` in the settings file so every browser shares one set of messages:
+`VoiceRun1` … `VoiceRun12`, `VoiceSP1` … `VoiceSP12`,
 `CwRun1` … `CwRun12` and `CwSP1` … `CwSP12` (the function-key messages in
 N1MM `.mc` form, `Label,text`, e.g. `F1 Cq,CQ contest {MYCALL} {MYCALL}
-contest`), `Contest` (preset id, default `generic`), `SentExchange`,
-`SerialNext`, `CutNumbers` (`none`, `T`, `TN` or `ATN`), `Voice` (Piper voice
+contest`), `CutNumbers` (`none`, `T`, `TN` or `ATN`), `Voice` (Piper voice
 key, default `en_US-lessac-low`), `VoiceUrl` (empty = the built-in Hugging
 Face URL), `Rate` (percent), `Esm`, `BigGun`, `WorkDupes`, `RepeatMs` and
 `Numbers` (`digits` or `natural`), `Clips` (splice callsigns and serials from
@@ -194,12 +193,11 @@ a message is sent.
 
 | Method | Endpoint | Action |
 |---|---|---|
-| `GET` | `/api/v1/contest/keyer` | `{"keyer": {"voice": {"run": [12 strings], "sp": [12 strings]}, "cw": {"run": [12 strings], "sp": [12 strings]}, "contest": "generic", "sentExchange": "", "serialNext": 1, "cutNumbers": "none", "voiceName": "en_US-lessac-low", "voiceUrl": "", "rate": 100, "esm": true, "bigGun": false, "workDupes": true, "clips": true, "repeatMs": 3000, "numbers": "digits"}}` |
+| `GET` | `/api/v1/contest/keyer` | `{"keyer": {"voice": {"run": [12 strings], "sp": [12 strings]}, "cw": {"run": [12 strings], "sp": [12 strings]}, "cutNumbers": "none", "voiceName": "en_US-lessac-low", "voiceUrl": "", "rate": 100, "esm": true, "bigGun": false, "workDupes": true, "clips": true, "repeatMs": 3000, "numbers": "digits"}}` |
 | `PUT` | `/api/v1/contest/keyer` | Merge the body's `keyer` object (or the body itself) over the stored set; keys left out are kept, a partial `voice` / `cw` object replaces only the arrays it carries, and every array is always 12 long (missing entries empty) |
 
 Over the WebSocket the browser sends `setContestKeyer {keyer}` (a partial
-object merges the same way; after each logged QSO it sends the bumped
-`serialNext`) and every client receives
+object merges the same way) and every client receives
 `{"type":"contestKeyerChanged","keyer"}`; `rigInfo` carries `contestKeyer`.
 
 #### Clip library
@@ -226,6 +224,46 @@ hand is listed as `mic`).
 After every `PUT` / `DELETE` every WebSocket client receives
 `{"type":"contestClipsChanged","clips": <index>}`; `rigInfo` carries
 `contestClips`.
+
+### Contest sessions and their logs
+
+Which contest is being worked is not the keyer's but a **session**: the
+contest (an id of the page's catalogue, `resources/web-shared/contest-catalog.mjs`,
+e.g. `ARRL-160`, `CQ-WW-CW`, or a generic template), the callsign it is
+worked under, the exchange sent, the next serial number, the Cabrillo header,
+and a log of its own, apart from the station log. Sessions live as
+`<id>.json` + `<id>.adi` under `--contest-dir` / `ContestDir=` / `<data
+directory>/contests`. At most one is **active** (`[Contest] Active`): the one
+the Entry window keys for and logs into; `""` is the station log.
+
+| Method | Endpoint | Action |
+|---|---|---|
+| `GET` | `/api/v1/contest/sessions` | `{"sessions": [<session>...], "active": "<id>" or "", "available": true}`, newest first |
+| `POST` | `/api/v1/contest/sessions` | Create: `{"contest": "ARRL-160", "title": "ARRL 160 2026", "callsign": "W1AW", "sent": {"section": "CT"}, "serialNext": 1, "cabrillo": {"operator": "SINGLE-OP", "power": "LOW", ...}}`; only `contest` is required. `201 {"session": <session>}` |
+| `GET` | `/api/v1/contest/sessions/<id>` | `{"session": <session>}` |
+| `PUT` | `/api/v1/contest/sessions/<id>` | Merge the fields given; `409` when `contest` would change in a log that has contacts |
+| `DELETE` | `/api/v1/contest/sessions/<id>` | Remove it; both files are kept as `.bak` |
+| `GET` | `/api/v1/contest/sessions/<id>/log` | `{"session": <session>, "entries": [<qso>...]}`, the whole log |
+| `GET` | `/api/v1/contest/sessions/<id>/adif` | The log as ADIF (`CONTEST_ID`, `STX` / `STX_STRING`, `SRX` / `SRX_STRING`) |
+| `POST` | `/api/v1/contest/sessions/<id>/merge` | Copy its contacts into the station log; `{"added": n, "skipped": m}` |
+| `GET` | `/api/v1/contest/active` | `{"active": "<id>"}` |
+| `PUT` | `/api/v1/contest/active` | `{"id": "<id>"}` opens that contest, `{"id": ""}` goes back to the station log |
+
+A `<session>` is `{id, contest, title, callsign, sent {field: value},
+cabrillo {...}, serialNext, created, count}`. A contact enters a contest's
+log over the WebSocket only: `qsoLogged` / `updateQso` / `deleteQso` with
+`"contest": "<id>"` next to the usual fields; the QSO carries `sentExch` (the
+exchange sent, without the report), `exch` (received), `stx` / `srx`. The
+server stamps it with the session's callsign (`stationCall`) and the
+contest's name (`contestId`) whatever the page sent, moves `serialNext` past
+the serial just used, and answers every client with `contestQsoAdded
+{contest, qso, count, serialNext}`, `contestQsoUpdated {contest, qso}` or
+`contestQsoDeleted {contest, id, count}`. A change to the sessions or to the
+active one is broadcast as `{"type":"contestSessions","sessions","active"}`;
+`rigInfo` carries `contestSessions` and `contestActive`. Cabrillo is written
+by the page (`contest-export.mjs`). `--shared`: a session is the admin's to
+create, change, remove and merge; `/contest/active` and logging are the
+operator's with the seat (SHARED_STATION.md).
 
 ### Server logbook
 

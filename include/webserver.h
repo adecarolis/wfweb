@@ -893,9 +893,6 @@ private:
     struct ContestKeyerConfig {
         QStringList voiceRun, voiceSp;  // 12 voice messages each, N1MM .mc form "Label,text"
         QStringList cwRun, cwSp;        // 12 CW keyer messages each
-        QString contest = QStringLiteral("generic");   // preset id
-        QString sentExchange;
-        int serialNext = 1;
         QString cutNumbers = QStringLiteral("none");   // none | T | TN | ATN
         QString voiceName = QStringLiteral("en_US-lessac-low");   // Piper voice key
         QString voiceUrl;               // empty = built-in Hugging Face URL
@@ -908,7 +905,6 @@ private:
         QString numbers = QStringLiteral("digits");   // digits | natural
         bool operator==(const ContestKeyerConfig &o) const {
             return voiceRun == o.voiceRun && voiceSp == o.voiceSp && cwRun == o.cwRun && cwSp == o.cwSp
-                && contest == o.contest && sentExchange == o.sentExchange && serialNext == o.serialNext
                 && cutNumbers == o.cutNumbers && voiceName == o.voiceName && voiceUrl == o.voiceUrl
                 && rate == o.rate && esm == o.esm && bigGun == o.bigGun && workDupes == o.workDupes && clips == o.clips
                 && repeatMs == o.repeatMs && numbers == o.numbers;

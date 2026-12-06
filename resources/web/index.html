@@ -5418,6 +5418,7 @@ function handleMessage(msg) {
             if (msg.cwMacros !== undefined) adoptCWMacros(msg.cwMacros, true);
             if (msg.contestKeyer !== undefined) adoptContestKeyer(msg.contestKeyer);
             if (msg.contestClips !== undefined) adoptContestClips(msg.contestClips);
+            if (msg.contestSessions !== undefined) adoptContestSessions({ sessions: msg.contestSessions, active: msg.contestActive || '' });
             if (msg.remoteLogTarget !== undefined) {
                 remoteLogStatus = { enabled: !!msg.remoteLogEnabled, target: msg.remoteLogTarget || '', decodes: !!msg.remoteLogDecodes };
                 updateRemoteLogStatus();
@@ -5705,6 +5706,16 @@ function handleMessage(msg) {
         case 'contestClipsChanged':
             // A browser recorded or generated a clip of the spelling library.
             adoptContestClips(msg.clips);
+            break;
+        case 'contestSessions':
+            // The contest sessions or the one being worked changed.
+            adoptContestSessions(msg);
+            break;
+        case 'contestQsoAdded':
+        case 'contestQsoUpdated':
+        case 'contestQsoDeleted':
+            // A contact in a contest's own log (contest-log.mjs keeps it).
+            if (typeof window.contestSessionsMessage === 'function') window.contestSessionsMessage(msg);
             break;
         case 'logbookMerged':
             loadWorkedIndex();
@@ -7667,14 +7678,9 @@ function renderFuncOverlay() {
             if (send({ cmd: 'setTxBandwidth', value: want }) !== false) updateTxBandwidth(want);
         }));
     }
-    // Contest keyer: the N1MM-style Entry window (resources/web-shared/
-    // contest-panel.mjs) — the rig's CW keyer in CW, a synthetic voice on phone.
-    var contestOn = typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible();
-    grid.appendChild(makeFuncBtn('CONTEST', contestOn ? 'ON' : 'OFF', contestOn, function() {
-        if (window.toggleContestBar) window.toggleContestBar();
-        hideAllOverlays();
-        setPanel('default');
-    }));
+    // (No CONTEST tile: a contest is chosen in the LOG window, and while one
+    // is on its Entry window opens from the CONTEST tag over the spectrum or
+    // the CW bar's CONTEST button -- resources/web-shared/contest-log.mjs.)
 
     // Meter face: follow the radio, or force the tile bar / the needle
     grid.appendChild(makeFuncBtn('METER', meterStyle.toUpperCase(), meterStyle !== 'auto', function() {
@@ -11332,6 +11338,12 @@ function adoptContestKeyer(keyer) {
 window.contestKeyerPersist = function(keyer, auto) { (auto ? sendQuiet : send)({ cmd: 'setContestKeyer', keyer: keyer }); };
 // The clip library index (letters files) lives on the server too; the page
 // fetches the clips over REST and learns of changes from this broadcast.
+// Contest sessions (each with a log of its own) and the active one:
+// contest-log.mjs, a module, may load after the first rigInfo.
+function adoptContestSessions(msg) {
+    if (typeof window.contestSessionsAdopt === 'function') window.contestSessionsAdopt(msg);
+    else window.pendingContestSessions = msg;
+}
 function adoptContestClips(clips) {
     if (typeof window.contestClipsAdopt === 'function') window.contestClipsAdopt(clips);
     else window.pendingContestClips = clips;

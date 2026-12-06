@@ -51,6 +51,7 @@
         <file alias="contest-export.mjs">web-shared/contest-export.mjs</file>
         <file alias="contest-store.mjs">web-shared/contest-store.mjs</file>
         <file alias="contest-panel.mjs">web-shared/contest-panel.mjs</file>
+        <file alias="contest-log.mjs">web-shared/contest-log.mjs</file>
         <file alias="contest-panel.css">web-shared/contest-panel.css</file>
         <file alias="voice-tts.mjs">web-shared/voice-tts.mjs</file>
         <file alias="piper/ort.wasm.min.js">web-shared/piper/ort.wasm.min.js</file>

@@ -748,3 +748,30 @@ def test_contest_session_under_shared(srv):
     assert has("contest-open", "mem@", "ARRL 160") and has("contest-close", "mem@", "ARRL 160")
     assert has("qso-edit", "mem@", "DX9ZY", "ARRL 160")
     assert has("contest-merge", "clubadmin@", "1 added of 1") and has("contest-remove", "clubadmin@", "ARRL 160")
+
+
+def test_contest_page_under_shared(srv):
+    """The page's side of it (tests/contest_shared_browser.mjs): the admin
+    makes the contest in the LOG window; an operator finds it on, is offered
+    no way to make, edit or merge one, and works it with the seat."""
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    script = str(Path(__file__).resolve().parent / "contest_shared_browser.mjs")
+    probe = subprocess.run(["node", script, "--probe"], check=False, capture_output=True, text=True, timeout=60)
+    if probe.returncode != 0:
+        pytest.skip("no playwright-core / Chromium: " + probe.stdout.strip())
+    try:
+        result = subprocess.run(["node", script], check=False, capture_output=True, text=True, timeout=600,
+                                env={**os.environ, "WFWEB_CONTEST_URL": srv.https + "/",
+                                     "WFWEB_CONTEST_ADMIN": "clubadmin:" + PASSWORDS["clubadmin"],
+                                     "WFWEB_CONTEST_OP": "mem:" + PASSWORDS["mem"]})
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        # The later tests count the station's sessions and read its on-air call.
+        rest(srv, "PUT", "/api/v1/contest/active", "clubadmin", {"id": ""})
+        for s in rest(srv, "GET", "/api/v1/contest/sessions", "clubadmin").json().get("sessions", []):
+            rest(srv, "DELETE", f"/api/v1/contest/sessions/{s['id']}", "clubadmin")

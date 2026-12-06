@@ -6059,14 +6059,9 @@ function renderFuncOverlay() {
             if (send({ cmd: 'setTxBandwidth', value: want }) !== false) updateTxBandwidth(want);
         }));
     }
-    // Contest keyer: the N1MM-style Entry window (resources/web-shared/
-    // contest-panel.mjs) — the rig's CW keyer in CW, a synthetic voice on phone.
-    var contestOn = typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible();
-    grid.appendChild(makeFuncBtn('CONTEST', contestOn ? 'ON' : 'OFF', contestOn, function() {
-        if (window.toggleContestBar) window.toggleContestBar();
-        hideAllOverlays();
-        setPanel('default');
-    }));
+    // (No CONTEST tile: a contest is chosen in the LOG window, and while one
+    // is on its Entry window opens from the CONTEST tag over the spectrum or
+    // the CW bar's CONTEST button -- resources/web-shared/contest-log.mjs.)
 
     // Meter face: follow the radio, or force the tile bar / the needle
     grid.appendChild(makeFuncBtn('METER', meterStyle.toUpperCase(), meterStyle !== 'auto', function() {
@@ -13230,6 +13225,30 @@ function deleteDigiQso(idx) {
     try { localStorage.setItem('qsoLog', JSON.stringify(qsoLog.slice(0, 500))); } catch(e) {}
     renderDigiLog();
 }
+
+// A contest's contacts copied into the station log (contest-log.mjs, COPY TO
+// STATION LOG): the ones already here (same date, time and call) are skipped.
+window.contestMergeStation = function(entries) {
+    var have = {}, added = 0, i;
+    for (i = 0; i < qsoLog.length; i++) have[qsoLog[i].date + '|' + qsoLog[i].time + '|' + qsoLog[i].call] = true;
+    for (i = 0; i < (entries || []).length; i++) {
+        var q = entries[i], key = q.date + '|' + q.time + '|' + q.call;
+        if (!q.call || have[key]) continue;
+        have[key] = true;
+        var e = { date: q.date, time: q.time, call: q.call, freq: q.freq, band: q.band, mode: q.mode, df: 0, grid: '', theirGrid: '',
+                  rstSent: q.rstSent || '', rstRcvd: q.rstRcvd || '' };
+        if (q.stx !== undefined && q.stx !== '') e.stx = q.stx;
+        if (q.srx !== undefined && q.srx !== '') e.srx = q.srx;
+        if (q.exch) e.exch = q.exch;
+        qsoLog.push(e);
+        added++;
+    }
+    qsoLog.sort(function(a, b) { return (String(b.date) + String(b.time)).localeCompare(String(a.date) + String(a.time)); });
+    try { localStorage.setItem('qsoLog', JSON.stringify(qsoLog.slice(0, 500))); } catch(e) {}
+    renderDigiLog();
+    return { added: added, skipped: (entries || []).length - added,
+             note: qsoLog.length > 500 ? 'The station log keeps its newest 500 contacts in this browser; the contest log keeps them all.' : '' };
+};
 
 function downloadAdif() {
     function adifField(tag, val) {

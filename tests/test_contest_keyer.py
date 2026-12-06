@@ -69,7 +69,37 @@ def test_both_pages_load_contest_panel():
 def test_build_plumbing_lists_contest_files():
     qrc = (ROOT / "resources" / "web.qrc").read_text(encoding="utf-8")
     static = (ROOT / "tools" / "build-static.sh").read_text(encoding="utf-8")
-    for f in ("contest-keyer.mjs", "contest-clips.mjs", "contest-catalog.mjs", "contest-export.mjs", "contest-store.mjs",
+    for f in ("contest-keyer.mjs", "contest-clips.mjs", "contest-catalog.mjs", "contest-export.mjs", "contest-store.mjs", "contest-log.mjs",
               "contest-panel.mjs", "contest-panel.css", "voice-tts.mjs"):
         assert f'alias="{f}"' in qrc, f
         assert f in static, f
+
+
+def test_contest_store_sim():
+    """Contest session stores: the Server store against an imitation of the
+    server's contract and the Standalone store on an in-memory IndexedDB
+    (contest-store.mjs)."""
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    result = subprocess.run(
+        ["node", str(ROOT / "tests" / "contest_store_sim.mjs")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_contest_browser():
+    """Contest sessions in a real browser on the Standalone virtual rig: the
+    way in through the LOG window, a contest callsign, the contest's own
+    log, dupes, Cabrillo, the copy into the station log (contest_browser.mjs).
+    Needs playwright-core and a Chromium; skipped without them."""
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    script = str(ROOT / "tests" / "contest_browser.mjs")
+    probe = subprocess.run(["node", script, "--probe"], check=False, capture_output=True, text=True, timeout=60)
+    if probe.returncode != 0:
+        pytest.skip("no playwright-core / Chromium: " + probe.stdout.strip())
+    result = subprocess.run(["node", script], check=False, capture_output=True, text=True, timeout=600)
+    assert result.returncode == 0, result.stdout + result.stderr

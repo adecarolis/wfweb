@@ -16,13 +16,13 @@ import requests
 from conftest import ws_connect as _ws_connect
 
 
-KEYS = ["voice", "cw", "contest", "sentExchange", "serialNext", "cutNumbers", "voiceName",
+KEYS = ["voice", "cw", "cutNumbers", "voiceName",
         "voiceUrl", "rate", "esm", "bigGun", "workDupes", "clips", "repeatMs", "numbers"]
 
 EMPTY_SET = {"run": [""] * 12, "sp": [""] * 12}
 
-DEFAULTS = {"voice": EMPTY_SET, "cw": EMPTY_SET, "contest": "generic", "sentExchange": "",
-            "serialNext": 1, "cutNumbers": "none", "voiceName": "en_US-lessac-low", "voiceUrl": "",
+DEFAULTS = {"voice": EMPTY_SET, "cw": EMPTY_SET,
+            "cutNumbers": "none", "voiceName": "en_US-lessac-low", "voiceUrl": "",
             "rate": 100, "esm": True, "bigGun": False, "workDupes": True, "clips": True, "repeatMs": 3000,
             "numbers": "digits"}
 
@@ -66,11 +66,12 @@ def test_contest_keyer_defaults_and_shape(rest_url):
         assert sorted(k[group]) == ["run", "sp"]
         assert len(k[group]["run"]) == 12 and len(k[group]["sp"]) == 12
         assert all(isinstance(m, str) for m in k[group]["run"] + k[group]["sp"])
-    assert isinstance(k["serialNext"], int) and k["serialNext"] >= 1
+    assert isinstance(k["repeatMs"], int) and k["repeatMs"] >= 500
+    assert "serialNext" not in k and "contest" not in k, "the contest itself is a session, not the keyer's"
     for key in ("esm", "bigGun", "workDupes"):
         assert isinstance(k[key], bool), key
 
-    k = _put(rest_url, {**DEFAULTS, "voiceName": "", "contest": "", "cutNumbers": ""})
+    k = _put(rest_url, {**DEFAULTS, "voiceName": "", "cutNumbers": ""})
     assert k == DEFAULTS
     assert _get(rest_url) == DEFAULTS
 
@@ -80,7 +81,7 @@ def test_contest_keyer_put_get_round_trip(rest_url):
     cw_sp = ["", "F2 Exch,5NN {EXCH}", "", "F4 Mycall,{MYCALL}"]
     body = {"voice": {"run": voice_run, "sp": ["", "F2 Exch,{EXCH}"]},
             "cw": {"sp": cw_sp},
-            "contest": "cqww", "sentExchange": "5nn 05", "serialNext": 17, "cutNumbers": "tn",
+            "cutNumbers": "tn",
             "voiceName": "en_GB-alan-medium", "voiceUrl": "https://example.test/voices/",
             "rate": 110, "esm": False, "bigGun": True, "workDupes": False, "clips": False, "repeatMs": 2500,
             "numbers": "natural"}
@@ -98,17 +99,17 @@ def test_contest_keyer_put_get_round_trip(rest_url):
 
     # A partial PUT merges: only the keys sent change, and a partial message
     # set replaces only the arrays it carries.
-    k2 = _put(rest_url, {"serialNext": 18, "numbers": "bogus", "cutNumbers": "x",
+    k2 = _put(rest_url, {"repeatMs": 4000, "numbers": "bogus", "cutNumbers": "x",
                          "cw": {"run": ["F1 Cq,CQ TEST {MYCALL}"]}})
-    assert k2["serialNext"] == 18
+    assert k2["repeatMs"] == 4000
     assert k2["numbers"] == "digits" and k2["cutNumbers"] == "none"   # unknown styles fall back
     assert k2["cw"]["run"] == ["F1 Cq,CQ TEST {MYCALL}"] + [""] * 11
     assert k2["cw"]["sp"] == k["cw"]["sp"] and k2["voice"] == k["voice"]
-    assert k2["sentExchange"] == "5nn 05" and k2["voiceName"] == "en_GB-alan-medium" and k2["contest"] == "cqww"
+    assert k2["voiceName"] == "en_GB-alan-medium" and k2["rate"] == 110
 
     # Out-of-range numbers are clamped, wrong types ignored.
-    k3 = _put(rest_url, {"serialNext": 0, "rate": 10000, "esm": "yes", "voice": "nonsense"})
-    assert k3["serialNext"] == 1 and k3["rate"] == 400 and k3["esm"] is False
+    k3 = _put(rest_url, {"serialNext": 5, "rate": 10000, "esm": "yes", "voice": "nonsense"})
+    assert "serialNext" not in k3 and k3["rate"] == 400 and k3["esm"] is False
     assert k3["voice"] == k2["voice"]
 
     info = requests.get(rest_url + "/info", timeout=5).json()
@@ -129,11 +130,11 @@ def test_contest_keyer_ws_set_broadcasts(wfweb_instance, rest_url):
 
         before = _get(rest_url)
         editor.send(json.dumps({"cmd": "setContestKeyer",
-                                "keyer": {"serialNext": before["serialNext"] + 1,
+                                "keyer": {"rate": 100 if before["rate"] != 100 else 120,
                                           "voice": {"sp": ["F1 Mycall,{MYCALL}"]}}}))
         changed = _recv_type(listener, "contestKeyerChanged")
         k = changed["keyer"]
-        assert k["serialNext"] == before["serialNext"] + 1
+        assert k["rate"] != before["rate"]
         assert k["voice"]["sp"][0] == "F1 Mycall,{MYCALL}" and len(k["voice"]["sp"]) == 12
         assert k["voice"]["run"] == before["voice"]["run"]   # untouched arrays kept
         assert k["cw"] == before["cw"]
@@ -151,7 +152,7 @@ def test_contest_keyer_survives_in_settings_file(rest_url):
     marker = "F4 Mycall,{MYCALL} persisted"
     cw_marker = "F7 Agn,AGN?"
     _put(rest_url, {"voice": {"run": [""] * 3 + [marker]}, "cw": {"sp": [""] * 6 + [cw_marker]},
-                    "serialNext": 123, "cutNumbers": "ATN"})
+                    "repeatMs": 12300, "cutNumbers": "ATN"})
     # The test server runs with HOME=/tmp/wfweb-test (conftest) and the default
     # settings location; find the one file carrying the [Contest] group.
     home = Path("/tmp/wfweb-test")
@@ -162,7 +163,7 @@ def test_contest_keyer_survives_in_settings_file(rest_url):
     cfg.read(files[0])
     assert cfg.get("Contest", "VoiceRun4").strip('"') == marker
     assert cfg.get("Contest", "CwSP7").strip('"') == cw_marker
-    assert cfg.get("Contest", "SerialNext") == "123"
+    assert cfg.get("Contest", "RepeatMs") == "12300"
     assert cfg.get("Contest", "CutNumbers") == "ATN"
     assert cfg.get("Contest", "Voice")
 

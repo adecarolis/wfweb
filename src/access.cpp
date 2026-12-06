@@ -75,9 +75,9 @@ const char *const kTxCommands[] = {
     "termFileSend", "termFileAbort", "termXferAccept", "termXferReject",
     // The log is what an operator writes after a QSO.
     "qsoLogged", "updateQso", "deleteQso",
-    // The contest keyer's messages, exchange and next serial number: the
-    // serial moves on with every QSO, so they are the operator's, with the
-    // seat, not station configuration like the CW macros.
+    // The contest keyer's messages, speed and voice: the operator working the
+    // contest sets them as the contest goes, with the seat; they are not
+    // station configuration like the CW macros.
     "setContestKeyer",
 };
 const char *const kAdminCommands[] = {

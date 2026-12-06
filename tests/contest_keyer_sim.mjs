@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const M = await import(path.join(here, '../resources/web-shared/contest-keyer.mjs'));
-const { ContestKeyer, parseMc, formatMc, numberWords, isCallsign, cutNumber, contestPreset, plainSpoken, WORD_GAP_MS } = M;
+const { ContestKeyer, parseMc, formatMc, numberWords, isCallsign, cutNumber, plainSpoken, WORD_GAP_MS } = M;
 // The voice form carries spelled elements as clip groups (⁅K 1 F M⁆); the
 // checks below read them as the words the TTS fallback would say.
 const plain = (t, lang) => plainSpoken(t, lang || 'en');
@@ -211,7 +211,7 @@ console.log('--- ESM, Run mode');
 console.log('--- serial numbers and corrected call');
 {
     const clock = new Clock(), rig = makeRig(clock), k = makeKeyer(clock, rig);
-    k.configure({ sentExchange: '#', serialNext: 41 });
+    k.setSession({ id: 's1', contest: 'serial', callsign: '', sent: {}, serialNext: 41 });
     k.setField('call', 'W1AW'); k.enter(); await clock.advance(5000);
     check(rig.texts()[1] === 'five nine zero four one' && k.getState().serialReserved, '# gives this QSO its number and reserves it');
     k.setField('call', 'W1AWX');            // heard it wrong the first time
@@ -221,7 +221,13 @@ console.log('--- serial numbers and corrected call');
     rig.reset(); k.enter(); await clock.advance(5000);
     check(rig.texts()[0].startsWith('Whiskey one, Alfa Whiskey X-ray, thanks'), 'the corrected call is spoken before TU: ' + rig.texts()[0]);
     check(k._logged[0].stx === 41 && k._logged[0].call === 'W1AWX' && k.getState().serialNext === 42, 'logged with STX 41, next serial 42');
-    check(k._cfgs.length && k._cfgs[k._cfgs.length - 1].serialNext === 42, 'serial bump is persisted through onConfig');
+    check(k._logged[0].sentExch === '41' && k._logged[0].srx === 12 && k._logged[0].exch === '12', 'the log entry carries the exchange sent and received');
+    // The store echoes the session back: an older value on its way never takes the number back, an edit does.
+    k.setSession({ id: 's1', contest: 'serial', callsign: '', sent: {}, serialNext: 41 });
+    check(k.getState().serialNext === 42, 'a stale echo of the session leaves the next serial alone');
+    k.setSession({ id: 's1', contest: 'serial', callsign: '', sent: {}, serialNext: 7 }, { reset: true });
+    check(k.getState().serialNext === 7, 'the operator setting it does');
+    k.setSession({ id: 's1', contest: 'serial', callsign: '', sent: {}, serialNext: 42 }, { reset: true });
     // '#' with an empty Call box repeats the previous QSO's number
     rig.reset(); k.sendKey(2); await clock.advance(5000);
     check(rig.texts()[0] === 'five nine zero four one' && !k.getState().serialReserved, 'F2 with no call speaks the previous number and reserves nothing');
@@ -391,7 +397,8 @@ console.log('--- rate, config, warnings');
     check(w.length === 2 && k.keyLabel(1) === 'F1 Cq' && k.keyLabel(3) === 'F3', 'editor reports unsupported/unknown macros, missing keys get plain labels: ' + w.join(' | '));
     check(k.keyPreview(1) === 'C Q Kilo uno, Foxtrot Mike', 'tooltip preview (Italian voice): ' + k.keyPreview(1));
     const cfg = k.getConfig();
-    check(cfg.voice.run.length === 12 && cfg.cw.sp.length === 12 && cfg.voiceName === 'it_IT-paola-medium' && cfg.contest === 'generic', 'getConfig is the persisted shape');
+    check(cfg.voice.run.length === 12 && cfg.cw.sp.length === 12 && cfg.voiceName === 'it_IT-paola-medium' && cfg.contest === undefined && cfg.serialNext === undefined,
+          'getConfig is the persisted shape: the keys and the voice, nothing of the contest');
     // a server that never stored messages sends twelve empty strings: not a wish for a silent keyer
     const k2 = makeKeyer(clock, rig);
     k2.configure({ voice: { run: Array(12).fill(''), sp: Array(12).fill('') }, rate: 90 });
@@ -422,7 +429,8 @@ console.log('--- CW keyer behind the window');
 {
     const clock = new Clock(), rig = makeRig(clock); rig.kind = 'cw';
     const k = makeKeyer(clock, rig);
-    k.configure({ sentExchange: '#', cutNumbers: 'TN' });
+    k.setSession({ id: 's1', contest: 'serial', callsign: '', sent: {}, serialNext: 1 });
+    k.configure({ cutNumbers: 'TN' });
     check(k.getState().keyer === 'cw' && k.getState().fields.snt === '599' && k.keyLabel(1) === 'F1 Cq', 'CW mode: the CW set, 599 reports');
     k.enter(); await clock.advance(5000);
     check(eq(rig.cw.sent, ['CQ TEST K1FM K1FM TEST']) && rig.begins === 0, 'Enter → CQ keyed through the CW keyer, no voice PTT');
@@ -457,26 +465,54 @@ console.log('--- CW keyer behind the window');
     check(k.cycleCutNumbers() === 'ATN' && k.cycleCutNumbers() === 'none', 'Ctrl+G cycles the cut-number style');
 }
 
-console.log('--- contest presets');
+console.log('--- contest sessions');
 {
     const clock = new Clock(), rig = makeRig(clock), k = makeKeyer(clock, rig);
-    const p = k.setContest('cqzone');
-    check(p.name.startsWith('CQ zone') && k.getConfig().sentExchange === '05', 'preset prefills the sent exchange');
+    k.setSession({ id: 'z', contest: 'CQ-WW-SSB', title: 'CQ WW 2026', callsign: '', sent: { cqzone: '05' }, serialNext: 1 });
+    check(k.getState().contestName === 'CQ WW 2026' && k.sentExchange() === '05', 'the session names the contest and the exchange sent');
     k.setField('call', 'W1AW'); k.enter(); await clock.advance(5000);
     k.setField('exch', '41');
     check(k.getState().highlight === 8 && !k.getState().exchValid, 'zone 41 is not valid → F8');
     k.setField('exch', '5');
     check(k.getState().highlight === 3 && k.getState().willLog, 'zone 5 is valid → F3 + log');
-    k.setContest('serial');
-    check(k.getConfig().sentExchange === '#' && !k.validExch('5A') && k.validExch('123'), 'serial: digits only');
-    k.setContest('grid');
-    check(k.validExch('FN42') && k.validExch('JN45xk') && !k.validExch('FN4'), 'grid: 4 or 6 characters');
-    k.setContest('fieldday');
-    check(k.validExch('1D ENY') && !k.validExch('ENY'), 'Field Day: class and section');
-    k.setContest('generic', { keepExchange: true });
-    check(k.getConfig().sentExchange === '1D ENY' && k.validExch('anything'), 'generic keeps the typed exchange, accepts anything');
-    k.configure({ contest: 'nope' });
-    check(k.getConfig().contest === 'generic', 'unknown preset falls back to generic');
+    k.enter(); await clock.advance(5000);
+    check(k._logged[0].exch === '05' && k._logged[0].sentExch === '05' && k._logged[0].stx === undefined && k._logged[0].contest === 'CQ-WW-SSB',
+          'logged with the zone as the contest writes it, no serial: ' + JSON.stringify(k._logged[0]));
+    k.setSession({ id: 'g', contest: 'grid', sent: { grid: 'FN42' } });
+    check(k.validExch('FN42') && k.validExch('jn45xk') && !k.validExch('FN4'), 'grid: 4 or 6 characters');
+    k.setSession({ id: 'f', contest: 'ARRL-FD', sent: { fdclass: '1D', section: 'ENY' } });
+    check(k.validExch('1D ENY') && !k.validExch('ENY') && k.sentExchange() === '1D ENY', 'Field Day: class and section');
+    check(k.getState().rst === false && k.getState().fields.snt === '', 'Field Day has no report');
+    k.setSession({ id: 'x', contest: 'no-such-contest', sent: { text: 'HELLO' } });
+    check(k.getState().contest === 'generic' && k.validExch('anything'), 'an unknown contest is worked as a generic one');
+    k.setSession(null);
+    check(k.getState().session === '' && k.getState().contest === 'generic', 'no session: nothing set');
+}
+
+console.log('--- a contest callsign, ARRL 160');
+{
+    const clock = new Clock(), rig = makeRig(clock); rig.kind = 'cw';
+    const k = makeKeyer(clock, rig);
+    k.setSession({ id: 'a', contest: 'ARRL-160', title: 'ARRL 160', callsign: 'w1aw/1', sent: { section: 'CT' }, serialNext: 1 });
+    check(k.getState().myCall === 'W1AW/1', 'the session call, not MY CALL');
+    k.enter(); await clock.advance(5000);
+    check(eq(rig.cw.sent, ['CQ TEST W1AW/1 W1AW/1 TEST']), 'F1 keys the contest call: ' + rig.cw.sent[0]);
+    // A W/VE station: report and section.
+    k.setField('call', 'K1ZZ'); k.enter(); await clock.advance(5000);
+    check(rig.cw.sent[1] === 'K1ZZ' && rig.cw.sent[2] === '5NN CT', 'the exchange sent is the report and the section: ' + rig.cw.sent[2]);
+    k.setField('exch', 'XX');
+    check(!k.getState().exchValid, 'XX is no section');
+    k.setField('exch', 'ema');
+    check(k.getState().exchValid && k.getState().willLog, 'EMA is');
+    k.enter(); await clock.advance(5000);
+    check(k._logged[0].exch === 'EMA' && k._logged[0].sentExch === 'CT' && k._logged[0].rstSent === '599', 'logged: ' + JSON.stringify(k._logged[0]));
+    // A DX station sends the report alone: it is logged as section DX.
+    k.setField('call', 'DL1ABC'); k.enter(); await clock.advance(5000);
+    check(!k.getState().willLog, 'an empty box is not an exchange here');
+    k.setField('exch', 'dx');
+    check(k.getState().exchValid && k.getState().willLog, 'DX is');
+    k.enter(); await clock.advance(5000);
+    check(k._logged.length === 2 && k._logged[1].call === 'DL1ABC' && k._logged[1].exch === 'DX', 'DX logged');
 }
 
 console.log('--- {TX} hold');

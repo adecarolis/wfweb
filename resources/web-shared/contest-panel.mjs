@@ -18,21 +18,26 @@
 //                             the tagged 0x03 TX audio path FT8/JS8 use
 //   activeDigiTxHalt          the host's "abort the TX in flight" slot (Esc,
 //                             padlock, panel switches call haltDigiTx())
-//   micEnabled, currentMode, currentFreq, vfoAFreq, qsoLog
-//   freqToBand(), defaultLogMode(), addQsoLogEntry(fields)
+//   micEnabled, currentMode, currentFreq, vfoAFreq
+//   freqToBand(), defaultLogMode(), openLogModal()
 //   App.callsign.get(), getMyGrid()
+// The contest being worked (its exchange, its callsign, its own log) is the
+// active SESSION of contest-log.mjs: the window opens only while there is
+// one, keys its callsign and logs into its log, never the station log.
 //   closeOtherModes('contest'), resizeCanvases(), tuneUp()/tuneDown()
 //   contestKeyerPersist(cfg)  server build only: store the configuration on
 //                             the server; without it localStorage is used
 // and exposes:
 //   window.toggleContestBar(), window.contestKeyerVisible(), window.contestKeyerAdopt(cfg)
-import { ContestKeyer, VOICE_KEYS, CONTEST_PRESETS, CUT_STYLES, splitMcLine, plainSpoken, clipWord } from '/contest-keyer.mjs';
+import { ContestKeyer, VOICE_KEYS, CUT_STYLES, splitMcLine, plainSpoken, clipWord } from '/contest-keyer.mjs';
+import { sessions, openSessionForm, setEntryWindow, formListeners } from '/contest-log.mjs';
 import { CLIP_KEYS, CLIP_RATE, parseSpoken, assemble, conditionClip, normalize, resample, createServerStore, createIdbStore, isStale } from '/contest-clips.mjs';
 
 const MARKUP = `
         <div id="contestBar" class="contest-bar mode-contest wf-panel hidden">
             <div class="contest-header wf-panel-header">
                 <span class="wf-badge">CONTEST</span>
+                <button id="contestTitle" class="contest-pill contest-title" title="The contest being worked and the callsign it is worked under: click to change them"></button>
                 <span id="contestKeyerPill" class="contest-pill" title="The keyer follows the rig's mode: CW keyer in CW, voice on phone"></span>
                 <button id="contestRunBtn" class="wf-btn" title="Run / Search &amp; Pounce (Alt+U)">RUN</button>
                 <button id="contestEsmBtn" class="wf-btn" title="Enter Sends Message (Ctrl+M)">ESM</button>
@@ -46,7 +51,7 @@ const MARKUP = `
                 <span id="contestStatus" class="contest-pill">IDLE</span>
                 <span class="spacer"></span>
                 <button id="contestKbBtn" class="wf-btn" title="Type to send (Ctrl+K)">KBD</button>
-                <button id="contestEditBtn" class="wf-btn" title="Contest, messages, exchange, voice (Alt+K)">EDIT</button>
+                <button id="contestEditBtn" class="wf-btn" title="Messages, options, voice (Alt+K)">EDIT</button>
                 <button id="contestStopBtn" class="wf-btn danger" title="Stop (Esc)">STOP</button>
                 <button id="contestCloseBtn" class="wf-btn sq">✕</button>
             </div>
@@ -55,10 +60,13 @@ const MARKUP = `
                 <label>CALL <input id="contestCall" class="wf-field" data-field="call" maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
                 <label>SNT <input id="contestSnt" class="wf-field" data-field="snt" maxlength="3" autocomplete="off"></label>
                 <label>RCVD <input id="contestRcvd" class="wf-field" data-field="rcvd" maxlength="3" autocomplete="off"></label>
-                <label>EXCH <input id="contestExch" class="wf-field" data-field="exch" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+                <label>EXCH <input id="contestExch" class="wf-field" data-field="exch" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
                 <span id="contestDupe" class="contest-dupe hidden">DUPE</span>
                 <button id="contestLogBtn" class="wf-btn contest-log-btn" title="Log It (Alt+Enter: log without sending)">LOG</button>
                 <button id="contestWipeBtn" class="wf-btn" title="Wipe (Alt+W; again to undo)">WIPE</button>
+            </div>
+            <div class="contest-kb hidden" id="contestRpt">
+                <label>REPEAT CQ, seconds after it ends <input id="contestRptInput" class="wf-field" type="number" min="0.5" max="60" step="0.5"></label>
             </div>
             <div class="contest-kb hidden" id="contestKb">
                 <input id="contestKbInput" class="wf-field" placeholder="" autocomplete="off" spellcheck="false">
@@ -71,10 +79,8 @@ const EDITOR_MARKUP = `
             <div class="editor-dialog">
                 <div class="editor-title">Contest keyer</div>
                 <div class="editor-row">
-                    <label>CONTEST <select id="contestEdContest" class="wf-field"></select></label>
-                    <label>SENT EXCHANGE <input id="contestEdExch" class="wf-field" placeholder="# or 05 or FN42" size="10"></label>
-                    <label>NEXT SERIAL <input id="contestEdSerial" class="wf-field" type="number" min="1" max="99999"></label>
-                    <span class="editor-progress" id="contestEdExchHint"></span>
+                    <span class="editor-progress" id="contestEdSession"></span>
+                    <button id="contestEdSessionBtn" class="wf-btn" type="button" title="Contest, callsign, sent exchange, next serial, Cabrillo header">EDIT CONTEST</button>
                 </div>
                 <div class="editor-row contest-set-tabs">
                     <button id="contestEdTabCw" class="wf-btn" type="button">CW MESSAGES</button>
@@ -697,17 +703,30 @@ function renderClipGrid() {
 function myCall() { try { return (window.App && window.App.callsign && window.App.callsign.get()) || ''; } catch (e) { return ''; } }
 function myGrid() { const f = host('getMyGrid'); return f ? f() : ''; }
 function currentBand() { const f = host('freqToBand'); const hz = window.vfoAFreq || window.currentFreq || 0; return f ? f(hz) : ''; }
-function modeFamily(m) { m = String(m || ''); return /^CW/.test(m) ? 'cw' : /FT8|FT4|JS8|RTTY|PKT|DIGI|DATA/.test(m) ? 'digi' : 'phone'; }
-function isDupe(call) {
-    const log = window.qsoLog; if (!Array.isArray(log) || !call) return false;
-    const band = currentBand(), fam = modeFamily(window.currentMode);
-    return log.some(q => q && q.call === call && (!band || q.band === band) && modeFamily(q.mode) === fam);
-}
+// Dupes are the contest's: its own log, by its own rule (contest-store.mjs).
+function isDupe(call) { return sessions.isDupe(call, currentBand(), window.currentMode); }
+// A QSO goes into the active session's log and nowhere else.
 function logEntry(e) {
-    const add = host('addQsoLogEntry'), dm = host('defaultLogMode');
-    const fields = Object.assign({ mode: dm ? dm() : 'SSB', grid: '' }, e);
-    if (add) add(fields); else warn('no addQsoLogEntry on the host; QSO not logged: ' + JSON.stringify(fields));
-    flashStatus('LOGGED ' + e.call);
+    const dm = host('defaultLogMode');
+    const iso = new Date().toISOString();
+    const hz = window.vfoAFreq || window.currentFreq || 0;
+    const q = { date: iso.slice(0, 10).replace(/-/g, ''), time: iso.slice(11, 19).replace(/:/g, ''), call: String(e.call).toUpperCase(),
+                freq: hz, band: currentBand(), mode: dm ? dm() : 'SSB', rstSent: e.rstSent || '', rstRcvd: e.rstRcvd || '',
+                sentExch: e.sentExch || '', exch: e.exch || '' };
+    if (e.stx !== undefined) q.stx = String(e.stx);
+    if (e.srx !== undefined) q.srx = String(e.srx);
+    if (sessions.addQso(q)) flashStatus('LOGGED ' + q.call);
+    else { setStatus('NOT LOGGED', 'warn'); warn('QSO not logged (no contest open, or refused): ' + JSON.stringify(q)); }
+}
+// The store says the session changed (another browser, the form, a QSO).
+function adoptSession(opts) {
+    const s = sessions.active();
+    const was = P.sessionId || '';
+    P.sessionId = s ? s.id : '';
+    P.keyer.setSession(s, opts);
+    if (!s && P.visible) close();                     // the contest was closed elsewhere
+    if (s && (was !== s.id || P.sessionCall !== s.callsign)) { P.clipCache.clear(); if (P.visible && P.kind === 'voice') ensureTts().then(prewarm).catch(() => {}); }
+    P.sessionCall = s ? s.callsign : '';
 }
 let flashTimer = null;
 function flashStatus(text) {
@@ -780,6 +799,10 @@ function render(st) {
     $('contestRateVal').textContent = st.kind === 'cw' ? st.wpm + ' WPM' : st.rate + '%';
     $('contestSerial').textContent = 'NR ' + String(st.serialNext).padStart(3, '0') + (st.kind === 'cw' && st.cutNumbers !== 'none' ? ' ' + st.cutNumbers : '');
     $('contestSerial').classList.toggle('busy', st.serialReserved);
+    $('contestSerial').hidden = !st.usesSerial && !st.serialReserved;
+    $('contestTitle').textContent = st.contestName + (st.myCall ? ' \u00b7 ' + st.myCall : '');
+    // A contest without a report has no SNT / RCVD boxes.
+    $('contestSnt').parentNode.hidden = !st.rst; $('contestRcvd').parentNode.hidden = !st.rst;
     $('contestDupe').classList.toggle('hidden', !st.dupe);
     $('contestLogBtn').classList.toggle('next', !!st.willLog);
     for (const name of ['call', 'snt', 'rcvd', 'exch']) {
@@ -790,6 +813,7 @@ function render(st) {
         if (norm !== st.fields[name]) el.value = st.fields[name];
     }
     $('contestExch').placeholder = st.contest === 'generic' ? '' : st.exchHint;
+    $('contestExch').title = 'Received exchange: ' + st.exchHint;
     $('contestKb').classList.toggle('hidden', !st.kbOpen);
     $('contestKbBtn').classList.toggle('active', st.kbOpen);
     $('contestKbInput').placeholder = st.kind === 'cw'
@@ -802,7 +826,6 @@ function render(st) {
         hint = 'ENTER → F' + st.highlight + ' ' + lbl + (st.willLog ? ' + LOG' : '') + ': <b>' + escapeHtml(P.keyer.keyPreview(st.highlight) || '') + '</b>';
     } else if (st.esm) hint = st.running ? '' : 'ENTER → nothing (type a call first)';
     else hint = 'ENTER → LOG IT (ESM off)';
-    if (st.contest !== 'generic') hint = '<b>' + escapeHtml(st.contestName) + '</b> · ' + hint;
     $('contestHint').innerHTML = hint;
     if (!st.sending && P.statusKind === 'tx') setStatus('IDLE');
     // keep the keyboard focus where the keyer put it
@@ -819,13 +842,8 @@ function focusField(name) { const el = fieldEl(name || (P.lastState ? P.lastStat
 // ---- editor ----------------------------------------------------------------------
 function openEditor() {
     const cfg = P.keyer.getConfig();
-    const sel = $('contestEdContest');
-    sel.innerHTML = '';
-    CONTEST_PRESETS.forEach(p => { const o = document.createElement('option'); o.value = p.id; o.textContent = p.name; sel.appendChild(o); });
-    sel.value = cfg.contest;
-    $('contestEdExch').value = cfg.sentExchange;
-    $('contestEdExchHint').textContent = 'received: ' + P.keyer.getState().exchHint;
-    $('contestEdSerial').value = cfg.serialNext;
+    const st = P.keyer.getState();
+    $('contestEdSession').textContent = st.contestName + (st.myCall ? ' \u00b7 ' + st.myCall : '') + ' \u00b7 sent: ' + (P.keyer.sentExchange() || 'report only');
     $('contestEdRepeat').value = (cfg.repeatMs / 1000);
     $('contestEdNumbers').value = cfg.numbers;
     $('contestEdCut').value = cfg.cutNumbers;
@@ -898,10 +916,7 @@ function saveEditor(keepOpen) {
     let warnings = [];
     for (const kind of ['cw', 'voice']) warnings = warnings.concat(P.keyer.setMessagesMc(P.edStash[kind], kind).map(w => kind.toUpperCase() + ' ' + w));
     const voiceName = $('contestEdVoice').value || P.keyer.getConfig().voiceName;
-    P.keyer.setContest($('contestEdContest').value, { keepExchange: true });
     P.keyer.configure({
-        sentExchange: $('contestEdExch').value.trim(),
-        serialNext: parseInt($('contestEdSerial').value, 10) || 1,
         repeatMs: Math.round((parseFloat($('contestEdRepeat').value) || 3) * 1000),
         numbers: $('contestEdNumbers').value, cutNumbers: $('contestEdCut').value,
         esm: $('contestEdEsm').checked, bigGun: $('contestEdBigGun').checked, workDupes: $('contestEdWorkDupes').checked,
@@ -928,6 +943,14 @@ function onKeyDown(e) {
     if (e.key === 'Shift' && !P.shift) { P.shift = true; if (P.lastState) render(P.lastState); return; }
     if (editorOpen) {
         if (e.key === 'Escape') { eat(); closeEditor(); }
+        return;
+    }
+    // The contest form and the LOG window have the keyboard while they are up.
+    const form = $('contestSessionForm'), logWin = $('digiLogModal');
+    if ((form && form.classList.contains('visible')) || (logWin && logWin.classList.contains('visible'))) return;
+    if (t && t.id === 'contestRptInput') {
+        if (e.key === 'Enter') { eat(); closeRepeat(true); }
+        else if (e.key === 'Escape') { eat(); closeRepeat(false); }
         return;
     }
     const k = P.keyer;
@@ -997,19 +1020,31 @@ function onKbInput(e) {
     P.kbLast = v;
     P.keyer.kbInput(v);
 }
+// The repeat interval is typed in a row of the window, never a prompt(): a
+// modal dialog stalls the page, and with it the audio and the keyer.
 function promptRepeat() {
-    const cur = P.keyer.getConfig().repeatMs / 1000;
-    const v = window.prompt('Repeat CQ interval, seconds after the CQ ends:', String(cur));
-    if (v === null) return;
-    const s = parseFloat(v); if (isFinite(s) && s > 0) P.keyer.setRepeatMs(Math.round(s * 1000));
-    persist(P.keyer.getConfig());
+    const row = $('contestRpt'), input = $('contestRptInput');
+    if (!row.classList.contains('hidden')) { closeRepeat(false); return; }
+    input.value = String(P.keyer.getConfig().repeatMs / 1000);
+    row.classList.remove('hidden');
+    input.focus(); input.select();
+}
+function closeRepeat(apply) {
+    const row = $('contestRpt'); if (row.classList.contains('hidden')) return;
+    if (apply) {
+        const s = parseFloat($('contestRptInput').value);
+        if (isFinite(s) && s > 0) { P.keyer.setRepeatMs(Math.round(s * 1000)); persist(P.keyer.getConfig()); }
+    }
+    row.classList.add('hidden');
     focusField();
 }
 
 // ---- open / close --------------------------------------------------------------------
 function open() {
     if (P.visible) return;
-    armTxCtx();                                   // FUNC > CONTEST is a click: the context is born running
+    // No contest open: the LOG window is where one is chosen or set up.
+    if (!sessions.active()) { const lm = host('openLogModal'); if (lm) lm(); return; }
+    armTxCtx();                                   // the way in is a click: the context is born running
     const close = host('closeOtherModes'); if (close) close('contest');
     P.bar.classList.remove('hidden');
     document.body.classList.add('contest-open');
@@ -1026,6 +1061,7 @@ function close() {
     if (!P.visible) return;
     P.keyer.stop();
     P.keyer.kbClose();
+    $('contestRpt').classList.add('hidden');
     P.bar.classList.add('hidden');
     document.body.classList.remove('contest-open');
     P.visible = false;
@@ -1059,6 +1095,10 @@ function init() {
         isDupe, log: logEntry, onState: render, onConfig: persist, warn
     });
     P.keyer = keyer;
+    P.sessionId = ''; P.sessionCall = '';
+    sessions.on(() => adoptSession());
+    formListeners.onSerialSet = () => adoptSession({ reset: true });
+    setEntryWindow(() => { if (!P.visible) open(); });
     // Server build: the configuration is the server's; it may have arrived
     // in rigInfo before this module ran.  Standalone: localStorage.
     if (P.serverStore) { if (window.pendingContestKeyer) { keyer.configure(window.pendingContestKeyer, true); window.pendingContestKeyer = null; } }
@@ -1096,11 +1136,8 @@ function init() {
     $('contestEdRecStop').addEventListener('click', stopRecordAll);
     $('contestEdRegen').addEventListener('click', () => { P.clipCache.clear(); generateAll(true).then(renderClipGrid); });
     $('contestEdClipsOn').addEventListener('change', (e) => { keyer.configure({ clips: e.target.checked }); persist(keyer.getConfig()); P.clipCache.clear(); });
-    $('contestEdContest').addEventListener('change', (e) => {
-        const p = CONTEST_PRESETS.find(x => x.id === e.target.value) || CONTEST_PRESETS[0];
-        if (p.prefill) $('contestEdExch').value = p.prefill;
-        $('contestEdExchHint').textContent = 'received: ' + p.hint;
-    });
+    $('contestEdSessionBtn').addEventListener('click', () => { const s = sessions.active(); closeEditor(); if (s) openSessionForm(s.id); });
+    $('contestTitle').addEventListener('click', () => { const lm = host('openLogModal'); if (lm) lm(); });
     $('contestEdVoiceList').addEventListener('click', listVoices);
     $('contestEdVoiceTest').addEventListener('click', testVoice);
     $('contestEditor').addEventListener('click', (e) => { if (e.target === $('contestEditor')) closeEditor(); });
@@ -1137,6 +1174,7 @@ function init() {
     window.contestKeyerHalt = () => keyer.stop();
     window.contestKeyerState = () => keyer.getState();   // benches and the recorder
     P.kind = keyerForMode(window.currentMode);
+    adoptSession();
     render(keyer.getState());
 }
 

@@ -6,7 +6,9 @@
 // page's WfCwKeyer model (cw-keyer.js), phone modes → a synthetic voice
 // (voice-tts.mjs).  Each has its own message set, as N1MM keeps one .mc file
 // per mode; everything else — the ESM state tables, stacking, repeat CQ,
-// wipe/undo, serial numbers, the Ctrl+K box, contest presets — is one.
+// wipe/undo, serial numbers, the Ctrl+K box — is one.  Which contest is being
+// worked (its exchange, its callsign, its next serial) is the SESSION, set
+// with setSession(); the contests themselves are contest-catalog.mjs.
 //
 // No DOM, no audio, no timers of its own: everything is injected (deps).
 //
@@ -21,6 +23,8 @@
 //   log(entry)                  host adds freq/band/mode and commits
 //   onState(state), onConfig(cfg), warn(msg)
 // }
+
+import { contestById, parseExchange, exchangeHint, sentExchangeText, sentExchangeLogged } from './contest-catalog.mjs';
 
 export const VOICE_KEYS = 12;
 export const WORD_GAP_MS = 250;        // silence between stacked voice messages
@@ -120,23 +124,6 @@ export function formatMc(run, sp) {
     }).join('\n');
     return '# Run\n' + block(run) + '\n# S&P\n' + block(sp) + '\n';
 }
-
-// ---------------------------------------------------------------------------
-// Contest presets: what the sent exchange looks like, when a received one is
-// complete.  Scoring and multipliers are not modelled.
-// ---------------------------------------------------------------------------
-const GRID_RE = /^[A-R]{2}[0-9]{2}([A-X]{2})?$/i;
-export const CONTEST_PRESETS = [
-    { id: 'generic',  name: 'Generic / DX',            prefill: '',       hint: 'anything',               valid: (s) => s.length > 0 },
-    { id: 'serial',   name: 'Serial number',           prefill: '#',      hint: 'digits',                 valid: (s) => /^\d{1,5}$/.test(s) },
-    { id: 'cqzone',   name: 'CQ zone (CQ WW / WPX)',   prefill: '05',     hint: 'zone 1–40',              valid: (s) => /^\d{1,2}$/.test(s) && +s >= 1 && +s <= 40 },
-    { id: 'ituzone',  name: 'ITU zone',                prefill: '28',     hint: 'zone 1–90',              valid: (s) => /^\d{1,2}$/.test(s) && +s >= 1 && +s <= 90 },
-    { id: 'state',    name: 'State / province',        prefill: 'MA',     hint: '2–3 letters',            valid: (s) => /^[A-Z]{2,3}$/i.test(s) },
-    { id: 'grid',     name: 'Grid square (VHF)',       prefill: 'FN42',   hint: '4 or 6 character grid',  valid: (s) => GRID_RE.test(s) },
-    { id: 'power',    name: 'Power (ARRL DX, DX side)', prefill: '100',   hint: 'watts, K or KW',         valid: (s) => /^(\d{1,4}|KW?|K)$/i.test(s) },
-    { id: 'fieldday', name: 'Field Day class + section', prefill: '1D ENY', hint: 'class and section',    valid: (s) => /^\d{1,2}[A-F]\s+[A-Z]{2,4}$/i.test(s) },
-];
-export function contestPreset(id) { return CONTEST_PRESETS.find(p => p.id === id) || CONTEST_PRESETS[0]; }
 
 // CW cut numbers (N1MM styles): T for 0, N for 9, A for 1.
 export function cutNumber(s, style) {
@@ -409,13 +396,13 @@ export function expandMessage(template, ctx, depth) {
 export const DEFAULT_CONFIG = Object.freeze({
     voice: Object.freeze({ run: parseMc(DEFAULT_MC_VOICE).run, sp: parseMc(DEFAULT_MC_VOICE).sp }),
     cw: Object.freeze({ run: parseMc(DEFAULT_MC_CW).run, sp: parseMc(DEFAULT_MC_CW).sp }),
-    contest: 'generic', sentExchange: '', serialNext: 1, cutNumbers: 'none',
+    cutNumbers: 'none',
     voiceName: 'en_US-lessac-low', voiceUrl: '',
     rate: 100, esm: true, bigGun: false, workDupes: true, repeatMs: 3000, numbers: 'digits',
     clips: true                     // spell calls and numbers from the clip library (contest-clips.mjs)
 });
 const SET_KINDS = ['voice', 'cw'];
-const SCALARS = ['contest', 'sentExchange', 'serialNext', 'cutNumbers', 'voiceName', 'voiceUrl', 'rate', 'esm', 'bigGun', 'workDupes', 'repeatMs', 'numbers', 'clips'];
+const SCALARS = ['cutNumbers', 'voiceName', 'voiceUrl', 'rate', 'esm', 'bigGun', 'workDupes', 'repeatMs', 'numbers', 'clips'];
 
 export class ContestKeyer {
     constructor(deps) {
@@ -452,7 +439,9 @@ export class ContestKeyer {
         this.undo = null;
         this.repeatTimer = null;
         this.kb = { open: false, text: '', sent: 0 };
-        this.validExch = contestPreset('generic').valid;
+        this.session = null;         // the contest being worked (setSession)
+        this.k = contestById('generic');
+        this.serialNext = 1;
         this._resetFields();
     }
     _freshConfig() {
@@ -478,7 +467,9 @@ export class ContestKeyer {
     // in a mode without a keyer (labels stay readable).
     kind() { return this.keyerKind() || this.lastKind; }
     defaultRst() { return this.kind() === 'cw' ? '599' : '59'; }
-    _resetFields() { this.fields = { call: '', snt: this.defaultRst(), rcvd: this.defaultRst(), exch: '' }; }
+    // A contest without a report (Sweepstakes, Field Day, NAQP...) has none to send or log.
+    _rst() { return this.k && this.k.rst === false ? '' : this.defaultRst(); }
+    _resetFields() { this.fields = { call: '', snt: this._rst(), rcvd: this._rst(), exch: '' }; }
 
     // ---- configuration ------------------------------------------------------------
     configure(partial, silent) {
@@ -495,10 +486,7 @@ export class ContestKeyer {
         }
         for (const k of SCALARS) if (p[k] !== undefined) this.cfg[k] = p[k];
         this.cfg.rate = Math.min(RATE_MAX, Math.max(RATE_MIN, Number(this.cfg.rate) || 100));
-        this.cfg.serialNext = Math.max(1, Number(this.cfg.serialNext) || 1);
         if (CUT_STYLES.indexOf(this.cfg.cutNumbers) < 0) this.cfg.cutNumbers = 'none';
-        this.cfg.contest = contestPreset(this.cfg.contest).id;
-        this.validExch = contestPreset(this.cfg.contest).valid;
         if (p.lang) this.lang = p.lang;
         else if (p.voiceName) this.lang = String(p.voiceName).slice(0, 2).toLowerCase();
         if (!silent) this._state();
@@ -511,16 +499,25 @@ export class ContestKeyer {
     }
     _persist() { this.d.onConfig(this.getConfig()); }
 
-    // Pick a contest preset: prefill the sent exchange (unless the operator
-    // already typed one for this preset), install its validator.
-    setContest(id, opts) {
-        const preset = contestPreset(id);
-        this.cfg.contest = preset.id;
-        if (!(opts && opts.keepExchange) && preset.prefill) this.cfg.sentExchange = preset.prefill;
-        this.validExch = preset.valid;
-        this._persist(); this._state();
-        return preset;
+    // The contest being worked: { id, contest, title, callsign, sent {field:
+    // value}, serialNext }, or null.  Called again whenever the store says the
+    // session changed; the serial of a QSO in hand is never taken back by a
+    // message that was already on its way (opts.reset: the operator set it).
+    setSession(sess, opts) {
+        const same = !!(sess && this.session && sess.id === this.session.id);
+        const next = Math.max(1, Number(sess && sess.serialNext) || 1);
+        this.serialNext = (same && !(opts && opts.reset)) ? Math.max(this.serialNext, next) : next;
+        if (!same) { this.serialReserved = false; this.lastLoggedCall = ''; }
+        this.session = sess ? { id: sess.id, contest: sess.contest, title: sess.title || '', callsign: String(sess.callsign || '').toUpperCase(),
+                                sent: Object.assign({}, sess.sent) } : null;
+        this.k = contestById(sess ? sess.contest : 'generic');
+        if (!this.k.rst) { this.fields.snt = ''; this.fields.rcvd = ''; }
+        else { if (!this.fields.snt) this.fields.snt = this.defaultRst(); if (!this.fields.rcvd) this.fields.rcvd = this.defaultRst(); }
+        this._state();
     }
+    validExch(text) { return parseExchange(this.k, text).valid; }
+    myCall() { return ((this.session && this.session.callsign) || this.d.station.call() || '').toUpperCase(); }
+    sentExchange() { return sentExchangeText(this.k, this.session ? this.session.sent : {}); }
     cycleCutNumbers() {
         this.cfg.cutNumbers = CUT_STYLES[(CUT_STYLES.indexOf(this.cfg.cutNumbers) + 1) % CUT_STYLES.length];
         this._persist(); this._state();
@@ -581,7 +578,10 @@ export class ContestKeyer {
     // ---- state ------------------------------------------------------------------
     _exchState() {
         const e = this.fields.exch.trim();
-        return !e ? 'empty' : (this.validExch(e) ? 'valid' : 'invalid');
+        // A contest whose other side sends a report and nothing else (ARRL 160
+        // from DX) is complete with the box empty, once there is a call.
+        if (!e) return (this.fields.call.trim() && (this.running ? this.sentHisCall !== null : this.f4Sent) && this.validExch('')) ? 'valid' : 'empty';
+        return this.validExch(e) ? 'valid' : 'invalid';
     }
     isDupe() { const c = this.fields.call.trim(); return !!c && !!this.d.isDupe(c); }
 
@@ -612,11 +612,12 @@ export class ContestKeyer {
         const kind = this.kind();
         return {
             keyer: this.keyerKind(), kind, wpm: this.d.cw.wpm(), cutNumbers: this.cfg.cutNumbers,
-            contest: this.cfg.contest, contestName: contestPreset(this.cfg.contest).name, exchHint: contestPreset(this.cfg.contest).hint,
+            session: this.session ? this.session.id : '', contest: this.k.id, contestName: (this.session && this.session.title) || this.k.name,
+            exchHint: exchangeHint(this.k), rst: this.k.rst !== false, myCall: this.myCall(), usesSerial: this.k.sent.indexOf('serial') >= 0,
             running: this.running, esm: this.cfg.esm, repeat: this.repeat, repeatArmed: !!this.repeatTimer,
             rate: this.cfg.rate, sending: this.pumping || this.txOpen || this.cwBusy, queued: this.queue.length,
             highlight: next.keys.length ? next.keys[0] : null, willLog: !!next.log,
-            dupe: this.isDupe(), serialNext: this.cfg.serialNext, serialReserved: this.serialReserved,
+            dupe: this.isDupe(), serialNext: this.serialNext, serialReserved: this.serialReserved,
             fields: Object.assign({}, this.fields), focus: this.focus, exchValid: this._exchState() === 'valid',
             lastSent: this.lastSent ? this._itemLabel(this.lastSent) : '',
             kbOpen: this.kb.open, holding: this.holding,
@@ -633,12 +634,12 @@ export class ContestKeyer {
         const arr = this.cfg[kind][set];
         return {
             form: kind,
-            myCall: (this.d.station.call() || '').toUpperCase(),
+            myCall: this.myCall(),
             hisCall: this.fields.call.trim(),
             callAtQueue: item ? item.callAtQueue : this.fields.call.trim(),
             lastLoggedCall: this.lastLoggedCall,
             serial: () => this._serialForQso(),
-            sentExchange: this.cfg.sentExchange, sentRst: this.fields.snt || this.defaultRst(),
+            sentExchange: this.sentExchange(), sentRst: this.k.rst === false ? '' : (this.fields.snt || this.defaultRst()),
             grid: this.d.station.grid() || '', numbers: this.cfg.numbers, lang: this.lang, cutNumbers: this.cfg.cutNumbers,
             keyText: (n) => splitMcLine(arr[n - 1]).text
         };
@@ -646,9 +647,9 @@ export class ContestKeyer {
     // '#': this QSO's number (reserved on first use); the previous QSO's when
     // the Call box is empty, as N1MM does.
     _serialForQso() {
-        if (!this.fields.call.trim()) return Math.max(1, this.cfg.serialNext - 1);
+        if (!this.fields.call.trim()) return Math.max(1, this.serialNext - 1);
         this.serialReserved = true;
-        return this.cfg.serialNext;
+        return this.serialNext;
     }
 
     _enqueue(item) {
@@ -880,12 +881,20 @@ export class ContestKeyer {
         if (ex !== 'valid' && !opts.force) {
             if (this.cfg.esm) return false;          // ESM: Enter was a send, not a log
         }
-        const exch = this.fields.exch.trim();
-        const entry = { call, rstSent: this.fields.snt || this.defaultRst(), rstRcvd: this.fields.rcvd || this.defaultRst(), exch };
-        if (/^\d+$/.test(exch)) entry.srx = Number(exch);
-        if (this.serialReserved) entry.stx = this.cfg.serialNext;
+        // The exchange as the contest reads it (zones padded, sections upper
+        // case); one that does not parse is logged as typed (Ctrl+Enter).
+        const parsed = parseExchange(this.k, this.fields.exch);
+        const rst = this.k.rst !== false;
+        const entry = { call, rstSent: rst ? (this.fields.snt || this.defaultRst()) : '', rstRcvd: rst ? (this.fields.rcvd || this.defaultRst()) : '',
+                        exch: parsed.canonical, fields: parsed.fields, contest: this.k.id };
+        if (parsed.valid && parsed.fields.serial) entry.srx = Number(parsed.fields.serial);
+        else if (parsed.valid && /^\d+$/.test(parsed.fields.text || '')) entry.srx = Number(parsed.fields.text);   // a generic contest: a number is a serial
+        // A contest that sends a serial uses one for every QSO, sent by a key or not.
+        const serial = (this.serialReserved || this.k.sent.indexOf('serial') >= 0) ? this.serialNext : 0;
+        if (serial) entry.stx = serial;
+        entry.sentExch = sentExchangeLogged(this.k, this.session ? this.session.sent : {}, serial);
         this.d.log(entry);
-        if (this.serialReserved) { this.cfg.serialNext++; this.serialReserved = false; this._persist(); }
+        if (serial) { this.serialNext++; this.serialReserved = false; }
         this.lastLoggedCall = call;
         this.undo = null;
         this._resetFields();

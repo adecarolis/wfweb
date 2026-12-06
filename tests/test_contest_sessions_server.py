@@ -229,3 +229,23 @@ def test_files_and_removal(api, wfweb_instance):
     assert not (folder / f"{sid}.json").exists() and not (folder / f"{sid}.adi").exists()
     kept = list(folder.glob(f"{sid}.adi.*.bak")) + list(folder.glob(f"{sid}*.bak"))
     assert kept and any(p.read_text().count("<EOR>") == 1 for p in kept), "a removed contest's contacts are kept as a .bak"
+
+
+def test_contest_in_the_server_page(wfweb_7300_instance):
+    """The same story as tests/contest_browser.mjs tells on Standalone, on the
+    Server build's page: the sessions and logs are the server's files, the
+    page learns them from rigInfo and the contest* messages."""
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    script = str(Path(__file__).resolve().parent / "contest_browser.mjs")
+    probe = subprocess.run(["node", script, "--probe"], check=False, capture_output=True, text=True, timeout=60)
+    if probe.returncode != 0:
+        pytest.skip("no playwright-core / Chromium: " + probe.stdout.strip())
+    _, web_port = wfweb_7300_instance
+    result = subprocess.run(["node", script], check=False, capture_output=True, text=True, timeout=600,
+                            env={**os.environ, "WFWEB_CONTEST_URL": f"https://127.0.0.1:{web_port}/"})
+    assert result.returncode == 0, result.stdout + result.stderr

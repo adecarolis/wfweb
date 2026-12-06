@@ -8515,7 +8515,7 @@ void webServer::applyCwMacros(const QJsonObject &macros, const char *who)
 // and the TTS / ESM options.  Like the CW macros it is server state so every
 // browser shares one configuration and a serial number is never handed out
 // twice: [Contest] VoiceRun1..12, VoiceSP1..12, CwRun1..12, CwSP1..12,
-// Contest, SentExchange, SerialNext, CutNumbers, Voice, VoiceUrl, Rate, Esm,
+// CutNumbers, Voice, VoiceUrl, Rate, Esm,
 // BigGun, WorkDupes, RepeatMs, Numbers.
 static const int kContestKeyerSlots = 12;
 
@@ -8563,9 +8563,6 @@ void webServer::loadContestKeyer()
     c.voiceSp      = contestMessageList(*settings, "VoiceSP");
     c.cwRun        = contestMessageList(*settings, "CwRun");
     c.cwSp         = contestMessageList(*settings, "CwSP");
-    c.contest      = settingString(*settings, contestKey("Contest"), c.contest).trimmed();
-    c.sentExchange = settingString(*settings, contestKey("SentExchange")).trimmed();
-    c.serialNext   = settings->value(contestKey("SerialNext"), c.serialNext).toInt();
     c.cutNumbers   = settingString(*settings, contestKey("CutNumbers"), c.cutNumbers).trimmed();
     c.voiceName    = settingString(*settings, contestKey("Voice"), c.voiceName).trimmed();
     c.voiceUrl     = settingString(*settings, contestKey("VoiceUrl")).trimmed();
@@ -8583,7 +8580,7 @@ void webServer::loadContestKeyer()
     const int defined = contestKeyer_.voiceRun.filter(nonBlank).size() + contestKeyer_.voiceSp.filter(nonBlank).size()
                       + contestKeyer_.cwRun.filter(nonBlank).size() + contestKeyer_.cwSp.filter(nonBlank).size();
     if (defined)
-        qInfo().noquote() << "Contest keyer:" << defined << "messages, serial" << contestKeyer_.serialNext << "(from settings)";
+        qInfo().noquote() << "Contest keyer:" << defined << "messages (from settings)";
 }
 
 QJsonObject webServer::contestKeyerJson() const
@@ -8591,9 +8588,6 @@ QJsonObject webServer::contestKeyerJson() const
     QJsonObject out;
     out["voice"]        = messageSetJson(contestKeyer_.voiceRun, contestKeyer_.voiceSp);
     out["cw"]           = messageSetJson(contestKeyer_.cwRun, contestKeyer_.cwSp);
-    out["contest"]      = contestKeyer_.contest;
-    out["sentExchange"] = contestKeyer_.sentExchange;
-    out["serialNext"]   = contestKeyer_.serialNext;
     out["cutNumbers"]   = contestKeyer_.cutNumbers;
     out["voiceName"]    = contestKeyer_.voiceName;
     out["voiceUrl"]     = contestKeyer_.voiceUrl;
@@ -8647,9 +8641,6 @@ void webServer::applyContestKeyer(const QJsonObject &keyer, const char *who)
         const QJsonValue v = keyer.value(QLatin1String(key));
         return v.isBool() ? v.toBool() : current;
     };
-    next.contest      = text("contest", next.contest, 64);
-    next.sentExchange = text("sentExchange", next.sentExchange, 200);
-    next.serialNext   = integer("serialNext", next.serialNext, 1, 99999);
     next.cutNumbers   = text("cutNumbers", next.cutNumbers, 8).toUpper();
     next.voiceName    = text("voiceName", next.voiceName, 64);
     next.voiceUrl     = text("voiceUrl", next.voiceUrl, 1000);
@@ -8663,7 +8654,6 @@ void webServer::applyContestKeyer(const QJsonObject &keyer, const char *who)
     if (next.numbers != QLatin1String("natural")) next.numbers = QStringLiteral("digits");
     static const QStringList cutStyles{QStringLiteral("T"), QStringLiteral("TN"), QStringLiteral("ATN")};
     if (!cutStyles.contains(next.cutNumbers)) next.cutNumbers = QStringLiteral("none");
-    if (next.contest.isEmpty()) next.contest = QStringLiteral("generic");
     if (next.voiceName.isEmpty()) next.voiceName = QStringLiteral("en_US-lessac-low");
 
     if (!who) { contestKeyer_ = next; return; }
@@ -8675,9 +8665,6 @@ void webServer::applyContestKeyer(const QJsonObject &keyer, const char *who)
     saveContestMessageList(*settings, "VoiceSP",  contestKeyer_.voiceSp);
     saveContestMessageList(*settings, "CwRun",    contestKeyer_.cwRun);
     saveContestMessageList(*settings, "CwSP",     contestKeyer_.cwSp);
-    settings->setValue(contestKey("Contest"),      contestKeyer_.contest);
-    settings->setValue(contestKey("SentExchange"), contestKeyer_.sentExchange);
-    settings->setValue(contestKey("SerialNext"),   contestKeyer_.serialNext);
     settings->setValue(contestKey("CutNumbers"),   contestKeyer_.cutNumbers);
     settings->setValue(contestKey("Voice"),        contestKeyer_.voiceName);
     settings->setValue(contestKey("VoiceUrl"),     contestKeyer_.voiceUrl);
@@ -8688,7 +8675,7 @@ void webServer::applyContestKeyer(const QJsonObject &keyer, const char *who)
     settings->setValue(contestKey("Clips"),        contestKeyer_.clips);
     settings->setValue(contestKey("RepeatMs"),     contestKeyer_.repeatMs);
     settings->setValue(contestKey("Numbers"),      contestKeyer_.numbers);
-    qInfo().noquote() << "Contest keyer: serial" << contestKeyer_.serialNext << QString("(saved, from %1)").arg(who);
+    qInfo().noquote() << "Contest keyer:" << QString("saved, from %1").arg(who);
     sendJsonToAll(QJsonObject{{"type", "contestKeyerChanged"}, {"keyer", contestKeyerJson()}});
 }
 
