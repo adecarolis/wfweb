@@ -419,15 +419,6 @@ function renderEntryPoints() {
         tag.style.display = active ? '' : 'none';
         if (was !== tag.style.display) { const f = host('layoutScopeTags'); if (f) f(); }
     }
-    const paddle = $('cwPaddleBtn');
-    let btn = $('cwContestBtn');
-    if (paddle && !btn) {
-        btn = document.createElement('button');
-        btn.id = 'cwContestBtn'; btn.className = 'wf-btn mode-contest cw-contest-btn'; btn.textContent = 'CONTEST'; btn.hidden = true;
-        btn.addEventListener('click', openEntry);
-        paddle.insertAdjacentElement('afterend', btn);
-    }
-    if (btn) { btn.hidden = !active; btn.title = active ? 'Entry window: ' + (active.title || active.contest) : ''; }
     document.body.classList.toggle('contest-on', !!active);
 }
 

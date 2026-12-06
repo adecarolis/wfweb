@@ -1171,6 +1171,16 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     color: #333;
     font-style: italic;
 }
+/* The F key that sends it (slot n is Fn; slot 5 is EDIT/SET). */
+.cw-macro-btn[data-fkey]::before {
+    content: attr(data-fkey);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-style: normal;
+    color: var(--text-faint);
+    margin-right: 5px;
+    flex: none;
+}
 .cw-macro-btn.editable {
     border: 2px solid #ff0;
     animation: pulse-border 1.5s ease-in-out infinite;
@@ -3183,8 +3193,8 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
         <!-- Macro editor popup -->
         <div id="cwMacroEditor" class="overlay" style="display:none;">
             <div class="editor-dialog">
-                <div class="editor-title">Edit Macro Button</div>
-                <div class="editor-hint">Use [CALL] and [QSO] as placeholders</div>
+                <div class="editor-title" id="cwMacroTitle">Edit Macro Button</div>
+                <div class="editor-hint" id="cwMacroHint">Use [CALL] and [QSO] as placeholders</div>
                 <textarea id="cwMacroText"></textarea>
                 <div class="editor-buttons">
                     <button id="cwMacroSave">SAVE</button>
@@ -6012,9 +6022,8 @@ function updateMode(mode) {
 // If a non-default panel is open, defer the bar via cwBarSuspended so it
 // reappears when the overlay closes.
 function autoOpenCwBarOnModeEntry() {
-    // The contest keyer owns the bottom of the scope while it is open; it
-    // switches to the rig's CW keyer by itself.
-    if (typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible()) return;
+    // (In a contest the CW bar opens in its contest layout: contest-panel.mjs
+    // docks the entry line and the F keys in it.)
     if (currentPanel === 'default') {
         renderCWOverlay();
     } else {
@@ -7679,8 +7688,8 @@ function renderFuncOverlay() {
         }));
     }
     // (No CONTEST tile: a contest is chosen in the LOG window, and while one
-    // is on its Entry window opens from the CONTEST tag over the spectrum or
-    // the CW bar's CONTEST button -- resources/web-shared/contest-log.mjs.)
+    // is on the CW bar opens in its contest layout; on phone the Entry window
+    // opens from the CONTEST tag over the spectrum -- contest-log.mjs.)
 
     // Meter face: follow the radio, or force the tile bar / the needle
     grid.appendChild(makeFuncBtn('METER', meterStyle.toUpperCase(), meterStyle !== 'auto', function() {
@@ -9454,7 +9463,9 @@ function closeOtherModesInner(except) {
     if (except !== 'sstv' && window.SstvPanel && (SstvPanel.visible() || SstvPanel.state.suspended)) {
         SstvPanel.hide();
     }
-    if (except !== 'contest' && typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible()) {
+    // Docked in the CW bar, the contest rows are that bar's and stay with it.
+    var contestInCw = (except === 'cw' && typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked());
+    if (except !== 'contest' && !contestInCw && typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible()) {
         window.toggleContestBar();
     }
 }
@@ -10437,6 +10448,7 @@ function resizeCanvases() {
     // (The RTTY bar and the contest keyer dock the same way.)
     ['cwBar', 'rttyBar', 'contestBar'].forEach(function (id) {
         var dockedBar = document.getElementById(id);
+        if (dockedBar && dockedBar.classList.contains('docked')) return;   // inside the CW bar, counted with it
         if (dockedBar && !dockedBar.classList.contains('hidden')) {
             availH = Math.max(areaRect.height * 0.35, areaRect.height - dockedBar.getBoundingClientRect().height);
         }
@@ -11413,15 +11425,34 @@ function updateMacroButtons() {
             btn.textContent = substituteMacro(template);
             btn.classList.remove('empty');
         } else {
-            btn.textContent = 'M' + i;
+            btn.textContent = '';
             btn.classList.add('empty');
         }
     }
 }
 
+// The one message editor.  The CW bar's macros use it, and so does whoever
+// else has a key to edit (the contest F keys, contest-panel.mjs) through
+// openMacroEditor({title, hint, text, upper, onSave(text), onClear()}).
+var cwMacroEditorClient = null;
+function openMacroEditor(opts) {
+    cwMacroEditorClient = opts || null;
+    cwEditingMacro = null;
+    document.getElementById('cwMacroTitle').textContent = opts.title || 'Edit Message';
+    document.getElementById('cwMacroHint').textContent = opts.hint || '';
+    document.getElementById('cwMacroText').value = opts.text || '';
+    showMacroEditorDialog();
+}
+window.openMacroEditor = openMacroEditor;
 function showMacroEditor(index) {
+    cwMacroEditorClient = null;
     cwEditingMacro = index;
+    document.getElementById('cwMacroTitle').textContent = 'Edit Macro Button F' + index;
+    document.getElementById('cwMacroHint').textContent = 'Use [CALL] and [QSO] as placeholders';
     document.getElementById('cwMacroText').value = cwMacros[index] || '';
+    showMacroEditorDialog();
+}
+function showMacroEditorDialog() {
     document.getElementById('cwMacroEditor').style.display = 'flex';
     // Hide CW bar while editing to prevent overlap
     document.getElementById('cwBar').style.opacity = '0';
@@ -11435,6 +11466,7 @@ function hideMacroEditor() {
     document.getElementById('cwBar').style.opacity = '1';
     document.getElementById('cwBar').style.pointerEvents = 'auto';
     cwEditingMacro = null;
+    cwMacroEditorClient = null;
 }
 
 // CW keyer.  The timing model, the pacing of the text to the radio's keyer
@@ -11645,8 +11677,7 @@ function midiPtt(on) {
 function midiCwContact(closed, fn) {
     var isCW = (currentMode === 'CW' || currentMode === 'CW-R');
     if (closed && !isCW) return;
-    var contestUp = typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible();
-    if (closed && !contestUp && document.getElementById('cwBar').classList.contains('hidden')) renderCWOverlay();
+    if (closed && document.getElementById('cwBar').classList.contains('hidden')) renderCWOverlay();
     fn(closed);
 }
 
@@ -11801,6 +11832,8 @@ function toggleCWBar() {
 function focusCwInput() {
     if (startScreenUp()) return;
     if (document.getElementById('cwBar').classList.contains('hidden')) return;
+    // In a contest the keyboard belongs to the entry line.
+    if (typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked()) { window.contestKeyerFocus(); return; }
     document.getElementById('cwInput').focus();
 }
 
@@ -12009,7 +12042,9 @@ function initCWHandlers() {
             btn.addEventListener('click', toggleEditMode);
         } else {
             btn.className = 'cw-macro-btn empty wf-btn';
-            btn.textContent = 'M' + i;
+            btn.textContent = '';
+            btn.dataset.fkey = 'F' + i;
+            btn.title = 'F' + i + ' sends this message';
 
             // Click to edit (if in edit mode) or send (if not in edit mode)
             btn.addEventListener('click', (function(index) {
@@ -12034,6 +12069,27 @@ function initCWHandlers() {
 
     updateMacroButtons();
 
+    // The keyboard's F keys press the macro buttons: slot n is Fn (F1-F4,
+    // F6-F10).  Slot 5 is EDIT/SET, which leaves F5 to the browser's reload:
+    // a reload reflex must not put a message on the air.  Only while the CW
+    // bar is up in its own layout (in a contest the F keys are the contest
+    // keyer's) and the keyboard is the bar's or nobody's.
+    document.addEventListener('keydown', function(e) {
+        var m = /^F([1-46-9]|10)$/.exec(e.key);
+        if (!m || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.repeat) return;
+        var bar = document.getElementById('cwBar');
+        if (bar.classList.contains('hidden') || bar.classList.contains('contest-state')) return;
+        if (document.getElementById('cwMacroEditor').style.display !== 'none') return;
+        if (typeof startScreenUp === 'function' && startScreenUp()) return;
+        var t = e.target;
+        if (t !== document.body && !bar.contains(t)) return;
+        var btn = document.getElementById('cwMacro' + m[1]);
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        btn.click();
+    }, true);
+
     // Callsign inputs - update buttons when changed
     document.getElementById('cwCallInput').addEventListener('input', function() {
         updateMacroButtons();
@@ -12053,6 +12109,12 @@ function initCWHandlers() {
     // Macro editor buttons
     document.getElementById('cwMacroSave').addEventListener('click', function() {
         var text = document.getElementById('cwMacroText').value.trim();
+        if (cwMacroEditorClient) {
+            var saved = cwMacroEditorClient.onSave;
+            hideMacroEditor();
+            if (saved) saved(text);
+            return;
+        }
         if (text) {
             cwMacros[cwEditingMacro] = text;
         } else {
@@ -12064,6 +12126,12 @@ function initCWHandlers() {
     });
 
     document.getElementById('cwMacroClear').addEventListener('click', function() {
+        if (cwMacroEditorClient) {
+            var cleared = cwMacroEditorClient.onClear;
+            hideMacroEditor();
+            if (cleared) cleared();
+            return;
+        }
         delete cwMacros[cwEditingMacro];
         saveCWMacros();
         updateMacroButtons();
@@ -12076,6 +12144,7 @@ function initCWHandlers() {
 
     // Force uppercase in macro editor textarea
     document.getElementById('cwMacroText').addEventListener('input', function(e) {
+        if (cwMacroEditorClient && cwMacroEditorClient.upper === false) return;   // a voice message keeps its case
         var start = this.selectionStart;
         var end = this.selectionEnd;
         this.value = this.value.toUpperCase();

@@ -126,7 +126,28 @@ try {
   const tiles = await page.evaluate(() => [...document.querySelectorAll('#funcGrid .btn-label')].map(e => e.textContent));
   check(tiles.length > 5 && tiles.indexOf('CONTEST') < 0, 'FUNC has no CONTEST tile (' + tiles.length + ' tiles)');
   await page.evaluate(() => setPanel('default'));
-  check(!(await visible(page, '#contestTag')) && !(await visible(page, '#cwContestBtn')), 'no CONTEST tag and no CW bar button without a contest');
+  check(!(await visible(page, '#contestTag')) && !(await page.$('#cwContestBtn')), 'no CONTEST tag without a contest, and the CW bar has no CONTEST button');
+
+  // ---- the regular CW bar: the keyboard's F keys press its macros ----------------------
+  await page.evaluate(() => { if (document.getElementById('cwBar').classList.contains('hidden')) renderCWOverlay(); });
+  await settle();
+  check(await visible(page, '#cwMacroGrid1') && !(await page.evaluate(() => document.getElementById('cwBar').classList.contains('contest-state'))), 'CW without a contest: the bar is in its own layout');
+  check((await page.evaluate(() => [1, 2, 3, 4, 6, 7, 8, 9, 10].map(i => document.getElementById('cwMacro' + i).dataset.fkey).join())) === 'F1,F2,F3,F4,F6,F7,F8,F9,F10', 'its macro buttons carry their F key (slot 5 is EDIT/SET, F5 stays the reload)');
+  await page.evaluate(() => { cwMacros[2] = 'TEST DE [CALL]'; cwMacros[6] = 'SIX'; updateMacroButtons();
+    window.__cwf = []; window.__cwfOrig = cwKeyer.sendText; cwKeyer.sendText = (t) => { window.__cwf.push(t); return 0; }; });
+  await page.focus('#cwInput');
+  await page.keyboard.press('F2');
+  await page.keyboard.press('F6');
+  await page.keyboard.press('F11');
+  await settle();
+  check((await page.evaluate(() => window.__cwf.join('|'))) === 'TEST DE K1FM |SIX ', 'F2 and F6 send macros 2 and 6, F11 sends nothing: ' + await page.evaluate(() => window.__cwf.join('|')));
+  await page.click('#cwMacro5');
+  await page.keyboard.press('F2');
+  await settle();
+  check(await visible(page, '#cwMacroEditor') && /F2/.test(await page.textContent('#cwMacroTitle')) && (await page.inputValue('#cwMacroText')) === 'TEST DE [CALL]', 'EDIT/SET then F2 opens the editor on macro 2');
+  await page.click('#cwMacroCancel');
+  await page.click('#cwMacro5');
+  await page.evaluate(() => { cwKeyer.sendText = window.__cwfOrig; delete cwMacros[2]; delete cwMacros[6]; updateMacroButtons(); });
   await page.evaluate(() => window.toggleContestBar());
   await settle();
   check(!(await visible(page, '#contestBar')) && await visible(page, '#digiLogModal'), 'the Entry window does not open without a contest: the LOG window does');
@@ -160,6 +181,18 @@ try {
   await page.click('#contestLogEntryBtn');
   await settle(400);
   check(await visible(page, '#contestBar') && !(await visible(page, '#digiLogModal')), 'ENTRY WINDOW opens it and puts the LOG window away');
+  // In CW the entry line is the CW bar's: same bar, the decoder stays.
+  const dock = await page.evaluate(() => ({ parent: document.getElementById('contestBar').parentNode.id, state: document.getElementById('cwBar').classList.contains('contest-state'),
+    docked: window.contestKeyerDocked(), decoder: !!document.getElementById('cwDecoderToggle') && document.getElementById('cwBar').contains(document.getElementById('cwDecoderToggle')),
+    focus: document.activeElement && document.activeElement.id }));
+  check(dock.parent === 'cwBar' && dock.state && dock.docked && dock.decoder, 'in CW the contest rows are docked in the CW bar, next to the decoder: ' + JSON.stringify(dock));
+  check(dock.focus === 'contestCall', 'the keyboard is in CALL: ' + dock.focus);
+  check(!(await visible(page, '#cwMacroGrid1')) && !(await visible(page, '#cwInput')) && !(await visible(page, '#cwCallInput')) && !(await visible(page, '#cwLogBtn')) && !(await visible(page, '#contestCloseBtn')),
+        'the macro grid, the CALL / QSO row, the type box and LOG QSO make room for them');
+  check(await visible(page, '#cwSpeedInput') && await visible(page, '#cwToneBtn') && await visible(page, '#cwDisplay') && await visible(page, '#cwPaddleBtn') && await visible(page, '#cwCloseBtn'),
+        'WPM, TONE, PADDLE, the transcript and the close button stay');
+  const wfFit = await page.evaluate(() => { const b = document.getElementById('cwBar').getBoundingClientRect(), w = document.getElementById('waterfallCanvas').getBoundingClientRect(); return { bar: Math.round(b.top), wf: Math.round(w.bottom) }; });
+  check(wfFit.wf <= wfFit.bar + 2, 'the waterfall ends where the bar begins: ' + JSON.stringify(wfFit));
   check(/W1AW\/1/.test(await page.textContent('#contestTitle')), 'its header names the contest and the call: ' + await page.textContent('#contestTitle'));
   await page.evaluate(() => { window.__cw = []; const orig = cwKeyer.sendText.bind(cwKeyer); cwKeyer.sendText = (t, o) => { window.__cw.push(t); return orig(t, o); }; });
   await page.focus('#contestCall');
@@ -205,18 +238,46 @@ try {
   await page.click('#contestWipeBtn');
   await shot(page, 'contest-entry');
 
-  // ---- the CW bar's CONTEST button --------------------------------------------------
-  await page.click('#contestCloseBtn');
+  // ---- one editor: EDIT then a key ----------------------------------------------------
+  await page.click('#contestEditBtn');
+  await page.focus('#contestCall');
+  await page.keyboard.press('F4');
   await settle();
-  await page.evaluate(() => { if (document.getElementById('cwBar').classList.contains('hidden')) renderCWOverlay(); });
+  check(await visible(page, '#cwMacroEditor') && /Run F4 . CW/.test(await page.textContent('#cwMacroTitle')), 'EDIT then F4 opens the CW bar\'s editor on that key: ' + await page.textContent('#cwMacroTitle'));
+  const f4 = await page.inputValue('#cwMacroText');
+  await page.fill('#cwMacroText', 'MyCall,* *');
+  await page.click('#cwMacroSave');
   await settle();
-  if (await visible(page, '#cwBar')) {
-    check(await visible(page, '#cwContestBtn'), 'the CW bar has a CONTEST button while a contest is on');
-    await page.click('#cwContestBtn');
-    await settle(400);
-    check(await visible(page, '#contestBar'), 'which opens the Entry window (with the CW bar open)');
-    await page.click('#contestCloseBtn');
-  } else check(false, 'the CW bar did not open');
+  check((await page.textContent('#contestKeys .contest-key:nth-child(4) .contest-key-label')) === 'MYCALL' && (await page.evaluate(() => window.contestKeyerState().labels.run[3])) === 'MYCALL',
+        'SAVE changes that key (was "' + f4 + '")');
+  check((await page.evaluate(() => window.contestKeyerState().labels.run[0])) !== 'MYCALL' && !(await visible(page, '#cwMacroEditor')), 'and only that key');
+  await page.keyboard.press('Escape');
+  check(!(await page.evaluate(() => document.getElementById('contestEditBtn').classList.contains('active'))), 'Escape leaves edit mode');
+  await page.click('#contestSetupBtn');
+  await settle();
+  check(await visible(page, '#contestEditor') && /MYCALL,\* \*/.test(await page.inputValue('#contestEdMc')), 'SETUP has the whole set as text, the edited key in it');
+  await page.click('#contestEdCancel');
+
+  // ---- the CW bar closed and opened: straight into the contest layout ------------------
+  await page.click('#cwCloseBtn');
+  await settle();
+  check(!(await visible(page, '#contestBar')) && !(await page.evaluate(() => window.contestKeyerVisible())), 'closing the CW bar puts the entry line away');
+  await page.click('#contestTag');
+  await settle(400);
+  check(await visible(page, '#cwBar') && await visible(page, '#contestBar') && await visible(page, '#contestCall'), 'the CONTEST tag opens the CW bar in its contest layout');
+
+  // ---- phone: no CW bar, the same rows stand alone ------------------------------------
+  await page.evaluate(() => setMode('LSB'));
+  await page.waitForFunction(() => window.currentMode === 'LSB', null, { timeout: 10000 });
+  await settle(900);
+  const alone = await page.evaluate(() => ({ parent: document.getElementById('contestBar').parentNode.id, docked: window.contestKeyerDocked(), cw: !document.getElementById('cwBar').classList.contains('hidden'),
+    paddle: document.getElementById('cwPaddleBtn').parentNode.className }));
+  check(alone.parent === 'scopeArea' && !alone.docked && !alone.cw && await visible(page, '#contestBar') && await visible(page, '#contestCloseBtn'), 'on LSB the entry line follows and stands alone: ' + JSON.stringify(alone));
+  check(/cw-callsign-row/.test(alone.paddle), 'PADDLE is back in the CW bar\'s own row');
+  await page.evaluate(() => setMode('CW'));
+  await page.waitForFunction(() => window.currentMode === 'CW', null, { timeout: 10000 });
+  await settle(900);
+  check(await page.evaluate(() => window.contestKeyerDocked() && document.getElementById('contestBar').parentNode.id === 'cwBar') && await visible(page, '#contestBar'), 'back in CW it is in the CW bar again, open');
 
   // ---- the contest log in the LOG window: Cabrillo, copy, edit, delete --------------
   await page.click('#contestTag');
@@ -283,7 +344,9 @@ try {
   await page.selectOption('#contestLogSel', '');
   await settle(400);
   check(!(await visible(page, '#contestLogView')) && await visible(page, '#digiAddQsoBtn'), 'Station log: the window is the station log again');
-  check(!(await visible(page, '#contestTag')) && !(await visible(page, '#cwContestBtn')), 'and the tag and the CW bar button are gone');
+  check(!(await visible(page, '#contestTag')), 'and the tag is gone');
+  check(await page.evaluate(() => !window.contestKeyerDocked() && !document.getElementById('cwBar').classList.contains('contest-state') && document.getElementById('contestBar').parentNode.id === 'scopeArea'),
+        'the CW bar is back in its own layout');
   check((await page.locator('#digiLogRows .digi-log-row').count()) >= 3, 'the copied contacts are in the station log');
 
   // ---- a reload finds the session ------------------------------------------------------

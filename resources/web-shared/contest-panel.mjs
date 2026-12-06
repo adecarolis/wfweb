@@ -11,6 +11,19 @@
 // contest-keyer.mjs (pure, tested under node); this module is the markup,
 // the keys, the persistence, the two senders.
 //
+// Where it shows.  In CW it is not a panel of its own: while a contest is on
+// its rows are DOCKED in the CW bar (#cwBar.contest-state), in place of the
+// macro grid, the CALL / QSO row and the type-to-send box, so the decoder,
+// the tuning strip, WPM, BK-IN, TONE, PADDLE and the transcript stay.  The
+// CW bar then opens straight in that layout.  On phone there is no CW bar and
+// the same element stands alone at the bottom of the scope (the CONTEST tag
+// opens it).  sync() moves it as the mode and the session change.
+//
+// Editing.  EDIT then a key (or a right click / long press on one) opens the
+// page's one message editor (openMacroEditor, the CW bar's) on that key of
+// the set on screen; SETUP is the window for what has no key: the voice, the
+// clips, the options, a whole message set as text.
+//
 // What the panel reads off the host page (both index.html provide them):
 //   send(cmd)                 command channel (setPTT, enableMic, setCWSpeed, setContestKeyer)
 //   cwKeyer, cwSpeed, clampCwSpeed()   the CW keyer model and the rig's keyer speed
@@ -29,7 +42,7 @@
 //                             the server; without it localStorage is used
 // and exposes:
 //   window.toggleContestBar(), window.contestKeyerVisible(), window.contestKeyerAdopt(cfg)
-import { ContestKeyer, VOICE_KEYS, CUT_STYLES, splitMcLine, plainSpoken, clipWord } from '/contest-keyer.mjs';
+import { ContestKeyer, VOICE_KEYS, CUT_STYLES, splitMcLine, joinMcLine, parseMc, formatMc, plainSpoken, clipWord } from '/contest-keyer.mjs';
 import { sessions, openSessionForm, setEntryWindow, formListeners } from '/contest-log.mjs';
 import { CLIP_KEYS, CLIP_RATE, parseSpoken, assemble, conditionClip, normalize, resample, createServerStore, createIdbStore, isStale } from '/contest-clips.mjs';
 
@@ -51,7 +64,8 @@ const MARKUP = `
                 <span id="contestStatus" class="contest-pill">IDLE</span>
                 <span class="spacer"></span>
                 <button id="contestKbBtn" class="wf-btn" title="Type to send (Ctrl+K)">KBD</button>
-                <button id="contestEditBtn" class="wf-btn" title="Messages, options, voice (Alt+K)">EDIT</button>
+                <button id="contestEditBtn" class="wf-btn" title="Edit a message: press EDIT, then the key (or right-click the key)">EDIT</button>
+                <button id="contestSetupBtn" class="wf-btn" title="Voice, clips, options, a whole message set as text (Alt+K)">SETUP</button>
                 <button id="contestStopBtn" class="wf-btn danger" title="Stop (Esc)">STOP</button>
                 <button id="contestCloseBtn" class="wf-btn sq">✕</button>
             </div>
@@ -77,7 +91,7 @@ const MARKUP = `
 const EDITOR_MARKUP = `
         <div id="contestEditor" class="contest-editor mode-contest">
             <div class="editor-dialog">
-                <div class="editor-title">Contest keyer</div>
+                <div class="editor-title">Contest keyer setup</div>
                 <div class="editor-row">
                     <span class="editor-progress" id="contestEdSession"></span>
                     <button id="contestEdSessionBtn" class="wf-btn" type="button" title="Contest, callsign, sent exchange, next serial, Cabrillo header">EDIT CONTEST</button>
@@ -99,7 +113,7 @@ const EDITOR_MARKUP = `
                     </div>
                     <div class="contest-clip-grid" id="contestClipGrid"></div>
                 </div>
-                <div class="editor-hint">One message per line, <code>Label,text</code>: twelve Run keys, then twelve S&amp;P keys (N1MM .mc format — paste yours, one file per mode).
+                <div class="editor-hint">A whole message set as text (one key at a time: EDIT in the window, then the key). One message per line, <code>Label,text</code>: twelve Run keys, then twelve S&amp;P keys (N1MM .mc format — paste yours, one file per mode).
                     Macros: <code>*</code>/<code>{MYCALL}</code> my call · <code>!</code> his call · <code>#</code> serial · <code>{EXCH}</code> sent exchange ·
                     <code>{SENTRST}</code> <code>{SENTRSTCUT}</code> · <code>{GRID}</code> · <code>{LOG}</code> <code>{WIPE}</code> <code>{RUN}</code> <code>{S&amp;P}</code> <code>{F1}</code>…<code>{F12}</code> <code>{TX}</code>.
                     Voice: callsigns in phonetics, digit groups digit by digit, <code>[brackets]</code> spell a word, CW abbreviations (<code>cq tu agn? nr?</code>) spoken as phone operators say them.
@@ -433,7 +447,7 @@ class CwSender {
 // Panel
 // ---------------------------------------------------------------------------
 const P = {
-    visible: false, keyer: null, tx: null, cw: null, bar: null,
+    visible: false, docked: false, dockShown: false, editMode: false, keyer: null, tx: null, cw: null, bar: null,
     tts: null, ttsMod: null, loadedVoice: null, loading: null, voiceList: null, cachedList: null,
     shift: false, status: 'IDLE', statusKind: '', longPress: null, lastState: null, serverStore: false,
     kind: null, modeTimer: null, kbLast: '', edTab: 'voice', edStash: {},
@@ -724,6 +738,7 @@ function adoptSession(opts) {
     const was = P.sessionId || '';
     P.sessionId = s ? s.id : '';
     P.keyer.setSession(s, opts);
+    sync();                                           // in or out of the CW bar
     if (!s && P.visible) close();                     // the contest was closed elsewhere
     if (s && (was !== s.id || P.sessionCall !== s.callsign)) { P.clipCache.clear(); if (P.visible && P.kind === 'voice') ensureTts().then(prewarm).catch(() => {}); }
     P.sessionCall = s ? s.callsign : '';
@@ -739,14 +754,72 @@ function flashStatus(text) {
 // ---- rig mode → keyer -----------------------------------------------------------
 function checkMode() {
     const kind = keyerForMode(window.currentMode);
-    if (kind === P.kind) return;
-    const was = P.kind;
-    P.kind = kind;
-    // A change of mode mid-stack: whatever was queued belonged to the other
-    // keyer.  Stop; the core swaps the 59 / 599 defaults itself.
-    if (was !== null && P.keyer && P.lastState && P.lastState.sending) P.keyer.stop();
-    if (P.keyer) render(P.keyer.getState());
-    if (kind === 'voice' && P.visible) ensureTts().then(prewarm).catch(() => {});
+    if (kind !== P.kind) {
+        const was = P.kind;
+        P.kind = kind;
+        // A change of mode mid-stack: whatever was queued belonged to the other
+        // keyer.  Stop; the core swaps the 59 / 599 defaults itself.
+        if (was !== null && P.keyer && P.lastState && P.lastState.sending) P.keyer.stop();
+        if (P.keyer) render(P.keyer.getState());
+        if (kind === 'voice' && P.visible) ensureTts().then(prewarm).catch(() => {});
+    }
+    sync();
+    // What the operator had in front of him one tick ago: a mode change hides
+    // the CW bar before this tick sees the new mode.
+    P.dockShown = P.docked && P.visible;
+}
+
+// ---- in the CW bar, or standing alone ----------------------------------------------
+// CW + a contest on: the rows live in the CW bar, which is then in its
+// contest layout.  Anything else: the element is back in #scopeArea, shown
+// only when opened (phone).  Called on every mode tick, session change and
+// change of the CW bar's visibility.
+function sync() {
+    const cwBar = $('cwBar');
+    if (!cwBar || !P.bar) return;
+    const s = sessions.active();
+    const want = !!s && P.kind === 'cw';
+    if (want && !P.docked) {
+        if (P.visible) { P.visible = false; document.body.classList.remove('contest-open'); }
+        cwBar.insertBefore(P.bar, $('cwMacroGrid1') || null);
+        const paddle = $('cwPaddleBtn'); if (paddle) $('contestKbBtn').insertAdjacentElement('beforebegin', paddle);
+        P.bar.classList.add('docked'); P.bar.classList.remove('hidden');
+        cwBar.classList.add('contest-state');
+        P.docked = true;
+    } else if (!want && P.docked) {
+        const shown = P.dockShown;
+        dockVisible(false);
+        (document.getElementById('scopeArea') || document.body).appendChild(P.bar);
+        const paddle = $('cwPaddleBtn'), row = cwBar.querySelector('.cw-callsign-row'); if (paddle && row) row.appendChild(paddle);
+        P.bar.classList.remove('docked'); P.bar.classList.add('hidden');
+        cwBar.classList.remove('contest-state');
+        P.docked = false;
+        const rc = host('resizeCanvases'); if (rc) rc();
+        // CW to phone in mid-contest: the entry line follows the operator.
+        if (s && P.kind === 'voice' && shown) open();
+    }
+    if (P.docked) dockVisible(!cwBar.classList.contains('hidden'));
+}
+// The contest form or the LOG window is up: the keyboard is theirs.
+function modalUp() {
+    const form = $('contestSessionForm'), logWin = $('digiLogModal');
+    return !!((form && form.classList.contains('visible')) || (logWin && logWin.classList.contains('visible')));
+}
+// Docked, the rows are visible when the CW bar is.
+function dockVisible(v) {
+    if (!P.docked || v === P.visible) return;
+    P.visible = v;
+    if (v) {
+        render(P.keyer.getState());
+        const up = host('startScreenUp');
+        if (!(up && up()) && !modalUp()) focusField('call');
+        const rc = host('resizeCanvases'); if (rc) rc();
+    } else {
+        setEditMode(false);
+        // Hidden under FUNC / GAIN and coming back (cwBarSuspended): the keyer
+        // goes on, as the CW bar's own does.  Closed: it stops.
+        if (!window.cwBarSuspended) { P.keyer.stop(); P.keyer.kbClose(); $('contestRpt').classList.add('hidden'); }
+    }
 }
 
 // ---- rendering -----------------------------------------------------------------
@@ -757,11 +830,15 @@ function buildKeys() {
         const b = document.createElement('button');
         b.className = 'wf-btn contest-key'; b.dataset.n = String(n); b.type = 'button'; b.tabIndex = -1;
         b.innerHTML = '<span class="contest-key-f">F' + n + '</span><span class="contest-key-label"></span>';
-        b.addEventListener('click', (e) => { if (P.longPress === 'fired') { P.longPress = null; return; } P.keyer.sendKey(n, { otherSet: e.shiftKey || P.shift }); focusField(); });
-        b.addEventListener('contextmenu', (e) => { e.preventDefault(); openEditor(); });
+        b.addEventListener('click', (e) => {
+            if (P.longPress === 'fired') { P.longPress = null; return; }
+            if (P.editMode) { editKey(n, e.shiftKey || P.shift); return; }
+            P.keyer.sendKey(n, { otherSet: e.shiftKey || P.shift }); focusField();
+        });
+        b.addEventListener('contextmenu', (e) => { e.preventDefault(); editKey(n, e.shiftKey || P.shift); });
         b.addEventListener('pointerdown', (e) => {
             if (e.pointerType !== 'touch') return;
-            P.longPress = setTimeout(() => { P.longPress = 'fired'; openEditor(); }, 600);
+            P.longPress = setTimeout(() => { P.longPress = 'fired'; editKey(n, P.shift); }, 600);
         });
         const cancel = () => { if (P.longPress && P.longPress !== 'fired') { clearTimeout(P.longPress); P.longPress = null; } };
         b.addEventListener('pointerup', cancel); b.addEventListener('pointerleave', cancel); b.addEventListener('pointercancel', cancel);
@@ -782,8 +859,8 @@ function render(st) {
         b.querySelector('.contest-key-label').textContent = label;
         b.classList.toggle('empty', !text);
         b.classList.toggle('next', !other && st.highlight === n);
-        b.disabled = !st.keyer;
-        b.title = text ? (P.keyer.keyPreview(n, other) || text) : 'empty — right-click to edit';
+        b.disabled = !st.keyer && !P.editMode;
+        b.title = text ? (P.keyer.keyPreview(n, other) || text) : 'empty — EDIT then this key, or right-click';
     }
     // keyer pill: which keyer the rig's mode gives us
     const pill = $('contestKeyerPill');
@@ -831,7 +908,8 @@ function render(st) {
     // keep the keyboard focus where the keyer put it
     const want = fieldEl(st.focus);
     const active = document.activeElement;
-    if (P.visible && want && active !== want && (!active || active === document.body || (active.dataset && active.dataset.field))) {
+    const splash = host('startScreenUp');             // nothing may take the focus under the start screen
+    if (P.visible && want && active !== want && !(splash && splash()) && !modalUp() && (!active || active === document.body || (active.dataset && active.dataset.field))) {
         if (!st.kbOpen) want.focus();
     }
 }
@@ -839,7 +917,45 @@ function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;
 function fieldEl(name) { return { call: $('contestCall'), snt: $('contestSnt'), rcvd: $('contestRcvd'), exch: $('contestExch') }[name] || null; }
 function focusField(name) { const el = fieldEl(name || (P.lastState ? P.lastState.focus : 'call')); if (el) el.focus(); }
 
-// ---- editor ----------------------------------------------------------------------
+// ---- one key at a time: the page's message editor -------------------------------------
+function setEditMode(on) {
+    P.editMode = !!on;
+    if (P.bar) P.bar.classList.toggle('editing', P.editMode);
+    const b = $('contestEditBtn'); if (b) b.classList.toggle('active', P.editMode);
+    if (P.keyer && P.lastState) render(P.lastState);
+}
+// Key n of the set on screen (the other one with Shift), for the keyer the
+// rig's mode gives: one line, Label,text, as in the whole-set text.
+function editKey(n, other) {
+    const kind = P.kind || P.keyer.kind();
+    const running = P.keyer.getState().running !== !!other;
+    const openIt = host('openMacroEditor');
+    if (!openIt) { openEditor(); return; }
+    const put = (line) => {
+        const r = parseMc(P.keyer.getMessagesMc(kind));
+        (running ? r.run : r.sp)[n - 1] = line;
+        const warnings = P.keyer.setMessagesMc(formatMc(r.run, r.sp), kind);
+        const mine = warnings.filter(w => w.indexOf((running ? 'Run' : 'S&P') + ' F' + n + ':') === 0);
+        if (mine.length) { setStatus('CHECK F' + n, 'warn'); warn(mine.join('; ')); }
+        P.clipCache.clear();
+        if (kind === 'voice') prewarm();
+        focusField();
+    };
+    const m = splitMcLine(P.keyer.activeSet(other, kind)[n - 1]);
+    openIt({
+        title: (running ? 'Run' : 'S&P') + ' F' + n + ' \u00b7 ' + (kind === 'cw' ? 'CW' : 'voice') + ' message',
+        hint: 'Label,text.  * my call \u00b7 ! his call \u00b7 # serial \u00b7 {EXCH} sent exchange \u00b7 {SENTRST} {SENTRSTCUT} \u00b7 {LOG} {WIPE} {RUN} {S&P} {F1}\u2026{F12}',
+        text: m.text || (m.label && m.label !== 'F' + n) ? joinMcLine(m.label || ('F' + n), m.text) : '',
+        upper: kind === 'cw',
+        onSave: (text) => {
+            const t = String(text || '').replace(/[\r\n]+/g, ' ').trim();
+            put(t ? (t.indexOf(',') < 0 ? joinMcLine('F' + n, t) : t) : '');
+        },
+        onClear: () => put('')
+    });
+}
+
+// ---- setup window: voice, clips, options, a whole set as text --------------------------
 function openEditor() {
     const cfg = P.keyer.getConfig();
     const st = P.keyer.getState();
@@ -945,9 +1061,11 @@ function onKeyDown(e) {
         if (e.key === 'Escape') { eat(); closeEditor(); }
         return;
     }
+    // The message editor (one key) has the keyboard while it is up.
+    const one = $('cwMacroEditor');
+    if (one && one.style.display && one.style.display !== 'none') return;
     // The contest form and the LOG window have the keyboard while they are up.
-    const form = $('contestSessionForm'), logWin = $('digiLogModal');
-    if ((form && form.classList.contains('visible')) || (logWin && logWin.classList.contains('visible'))) return;
+    if (modalUp()) return;
     if (t && t.id === 'contestRptInput') {
         if (e.key === 'Enter') { eat(); closeRepeat(true); }
         else if (e.key === 'Escape') { eat(); closeRepeat(false); }
@@ -955,8 +1073,13 @@ function onKeyDown(e) {
     }
     const k = P.keyer;
     const fk = /^F([1-9]|1[0-2])$/.exec(e.key);
-    if (fk && !e.ctrlKey && !e.altKey && !e.metaKey) { eat(); k.sendKey(Number(fk[1]), { otherSet: e.shiftKey }); return; }
+    if (fk && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        eat();
+        if (P.editMode) editKey(Number(fk[1]), e.shiftKey); else k.sendKey(Number(fk[1]), { otherSet: e.shiftKey });
+        return;
+    }
     if (e.key === 'Escape') {
+        if (P.editMode) { eat(); setEditMode(false); return; }
         const stopped = k.stop();
         if (stopped) { eat(); return; }
         if (P.lastState && P.lastState.kbOpen) { eat(); k.kbClose(); focusField(); return; }
@@ -1045,6 +1168,15 @@ function open() {
     // No contest open: the LOG window is where one is chosen or set up.
     if (!sessions.active()) { const lm = host('openLogModal'); if (lm) lm(); return; }
     armTxCtx();                                   // the way in is a click: the context is born running
+    P.kind = keyerForMode(window.currentMode);
+    if (P.kind === 'cw' && $('cwBar')) {          // in CW the entry line is the CW bar's
+        sync();
+        const show = host('renderCWOverlay');
+        if ($('cwBar').classList.contains('hidden') && show) show();
+        dockVisible(!$('cwBar').classList.contains('hidden'));
+        focusField('call');
+        return;
+    }
     const close = host('closeOtherModes'); if (close) close('contest');
     P.bar.classList.remove('hidden');
     document.body.classList.add('contest-open');
@@ -1053,19 +1185,23 @@ function open() {
     const rc = host('resizeCanvases'); if (rc) rc();
     render(P.keyer.getState());
     focusField('call');
-    if (P.modeTimer) clearInterval(P.modeTimer);
-    P.modeTimer = setInterval(checkMode, 300);    // the rig's mode arrives from the host's status stream
     if (P.kind === 'voice') ensureTts().then(prewarm).catch(() => {});   // start the voice download now, not on the first F-key
 }
 function close() {
     if (!P.visible) return;
+    setEditMode(false);
+    if (P.docked) {                               // the CW bar closing (another panel opening over it)
+        $('cwBar').classList.add('hidden');
+        window.cwBarSuspended = false;
+        dockVisible(false);
+        return;
+    }
     P.keyer.stop();
     P.keyer.kbClose();
     $('contestRpt').classList.add('hidden');
     P.bar.classList.add('hidden');
     document.body.classList.remove('contest-open');
     P.visible = false;
-    if (P.modeTimer) { clearInterval(P.modeTimer); P.modeTimer = null; }
     const rc = host('resizeCanvases'); if (rc) rc();
     if (document.activeElement && P.bar.contains(document.activeElement)) document.activeElement.blur();
 }
@@ -1098,7 +1234,7 @@ function init() {
     P.sessionId = ''; P.sessionCall = '';
     sessions.on(() => adoptSession());
     formListeners.onSerialSet = () => adoptSession({ reset: true });
-    setEntryWindow(() => { if (!P.visible) open(); });
+    setEntryWindow(() => { if (!P.visible) open(); else { armTxCtx(); focusField('call'); } });
     // Server build: the configuration is the server's; it may have arrived
     // in rigInfo before this module ran.  Standalone: localStorage.
     if (P.serverStore) { if (window.pendingContestKeyer) { keyer.configure(window.pendingContestKeyer, true); window.pendingContestKeyer = null; } }
@@ -1113,7 +1249,8 @@ function init() {
     $('contestRateDown').addEventListener('click', () => { keyer.speedStep(-1, false); if (P.kind !== 'cw') persist(keyer.getConfig()); focusField(); });
     $('contestRateUp').addEventListener('click', () => { keyer.speedStep(1, false); if (P.kind !== 'cw') persist(keyer.getConfig()); focusField(); });
     $('contestKbBtn').addEventListener('click', toggleKb);
-    $('contestEditBtn').addEventListener('click', openEditor);
+    $('contestEditBtn').addEventListener('click', () => { setEditMode(!P.editMode); focusField(); });
+    $('contestSetupBtn').addEventListener('click', () => { setEditMode(false); openEditor(); });
     $('contestStopBtn').addEventListener('click', () => { keyer.stop(); focusField(); });
     $('contestCloseBtn').addEventListener('click', close);
     $('contestLogBtn').addEventListener('click', () => { keyer.logQso({ force: true }); focusField(); });
@@ -1153,6 +1290,8 @@ function init() {
 
     window.toggleContestBar = () => { if (P.visible) close(); else open(); };
     window.contestKeyerVisible = () => P.visible;
+    window.contestKeyerDocked = () => P.docked;                 // its rows are in the CW bar
+    window.contestKeyerFocus = () => { if (P.visible) focusField(); };
     // The server refused our key (TX inhibit, a closed band) or the seat went.
     window.contestKeyerRefused = () => {
         if (!(P.lastState && (P.lastState.sending || P.lastState.holding))) return;
@@ -1176,6 +1315,12 @@ function init() {
     P.kind = keyerForMode(window.currentMode);
     adoptSession();
     render(keyer.getState());
+    // The rig's mode arrives from the host's status stream; the CW bar opens
+    // and closes on its own.  Both decide where the rows are and whether they
+    // are in front of the operator.
+    setInterval(checkMode, 300);
+    const cwBar = $('cwBar');
+    if (cwBar && window.MutationObserver) new MutationObserver(() => sync()).observe(cwBar, { attributes: true, attributeFilter: ['class'] });
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

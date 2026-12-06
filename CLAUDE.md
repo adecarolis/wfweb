@@ -1870,6 +1870,38 @@ in CW / CW-R, a Piper voice in LSB / USB / AM / FM, nothing in RTTY or data
 configuration and, per contest, a session and its log (next section).
 **There is no FUNC tile**: the way in is the LOG window, see "Contest
 sessions".
+**In CW it is not a panel of its own** (the user's decision, 2026-12-06:
+a separate window took the CW bar's slot and with it the decoder). While a
+session is active and the rig is in CW / CW-R, `sync()` in
+`contest-panel.mjs` moves `#contestBar` *inside* `#cwBar`
+(`.contest-bar.docked`, `#cwBar.contest-state`, PADDLE moved into the
+contest row and back): the decoder, tuning strip, WPM, BK-IN, TONE,
+transcript and close button stay, and CSS takes out what the contest
+replaces (macro grid, CALL / QSO row, `#cwInput` with CHR / WRD / LN, LOG
+QSO, the bar's STOP). The CW bar therefore opens straight in the contest
+layout, at page load too; nothing is focused under the start screen
+(`startScreenUp`) or the LOG window (`modalUp`). `P.visible` then means
+"the CW bar is visible" (a MutationObserver on its class); hidden under
+FUNC / GAIN (`cwBarSuspended`) the keyer goes on, closed it stops. On
+phone the same element stands alone at the bottom of `#scopeArea`, opened
+from the CONTEST tag; a mode change in mid-contest carries it across
+(`P.dockShown`, the state one 300 ms tick ago, since `updateMode` hides
+the CW bar before the tick sees the new mode). `closeOtherModes('cw')`
+leaves a docked panel alone (`contestKeyerDocked()`), `resizeCanvases()`
+skips a docked `#contestBar` (it is counted with the CW bar), and
+`focusCwInput()` hands the focus to `contestKeyerFocus()`.
+**One message editor.** `openMacroEditor({title, hint, text, upper,
+onSave, onClear})` in both `index.html` is the CW bar's `#cwMacroEditor`
+opened for another client. In the contest rows EDIT then a key (button or
+F key), a right click or a long press opens it on that key of the set on
+screen as one `Label,text` line (`editKey`; a voice message keeps its
+case). SETUP (Alt+K) is the old editor window: voice, clips, options and a
+whole set as `.mc` text.
+**The regular CW bar's macros answer to the F keys**: slot n is Fn
+(`data-fkey`, F1-F4 and F6-F10). Slot 5 is EDIT/SET, so **F5 stays the
+browser's reload: a reload reflex must not put a message on the air**. The
+handler (capture phase, `initCWHandlers`) acts only while the bar is up
+outside the contest layout and the event's target is the bar or the body.
 - `resources/web-shared/contest-keyer.mjs` is the behaviour, pure and tested
   under node (`tests/contest_keyer_sim.mjs` via `tests/test_contest_keyer.py`):
   two message stores in N1MM `.mc` text (`Label,text`, 12 Run then 12 S&P
@@ -1904,10 +1936,8 @@ sessions".
   follow the mode unless typed. Every dependency is injected, nothing in it
   touches the DOM or audio.
 - `contest-panel.mjs` / `contest-panel.css` are the Entry window
-  (`#contestBar`, pinned to the bottom of `#scopeArea` like the CW bar;
-  `resizeCanvases()` keeps the scope strip above both; the plain CW bar's
-  auto-open yields while the panel is open and `closeOtherModes` closes one
-  for the other), the keys (F1–F12, Shift shows and sends the other set,
+  (`#contestBar`, docked in the CW bar in CW and pinned to the bottom of
+  `#scopeArea` on phone, see above), the keys (F1–F12, Shift shows and sends the other set,
   Alt+U Run/S&P, Ctrl+M ESM, Alt+R / Ctrl+R repeat, PgUp/PgDn speed, Ctrl+G
   cut numbers, Alt+K editor with CONTEST / CUT NUMBERS and a CW / VOICE
   message-set tab, Esc stops; Ctrl+W and F12 cannot be captured in Chromium,
@@ -2023,8 +2053,9 @@ station log, no Cabrillo, no contest call, a FUNC tile every user saw).
   log's list and buttons and shows the contest's (rows with sent / received
   exchange, edit in place, two-press delete, CABRILLO, ADIF, COPY TO STATION
   LOG, EDIT CONTEST, ENTRY WINDOW). While a session is active, and only
-  then, `#contestTag` (`CONTEST · <title>`, inside `#scopeTags`) and
-  `#cwContestBtn` (next to PADDLE in the CW bar) open the Entry window;
+  then, `#contestTag` (`CONTEST · <title>`, inside `#scopeTags`) opens the
+  entry line (the CW bar in its contest layout, or the window on phone;
+  the CW bar has no CONTEST button);
   `toggleContestBar()` with no session opens the LOG window instead;
   `?m=CONTEST` goes through it. The session form (`#contestSessionForm`):
   searchable contest list, name, callsign, one input per sent field, next

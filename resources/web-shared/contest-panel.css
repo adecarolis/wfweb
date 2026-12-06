@@ -274,7 +274,6 @@
 
 /* While a contest is on: its tag over the spectrum, its button in the CW bar. */
 .scope-tags > .contest-tag { color: #f5a; cursor: pointer; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cw-contest-btn[hidden] { display: none !important; }
 .contest-title { cursor: pointer; background: transparent; color: var(--mode-accent); max-width: 36ch; overflow: hidden; text-overflow: ellipsis; }
 .contest-entry label[hidden] { display: none; }
 
@@ -284,4 +283,35 @@
     .contest-log-view.has-ops .contest-log-row .op { display: none; }
     .contest-title { max-width: 18ch; }
     #contestExch { width: 13ch; }
+}
+
+/* ---- docked in the CW bar ---------------------------------------------------------
+ * CW with a contest on: these rows sit inside #cwBar (contest-panel.mjs sync()),
+ * which keeps its decoder, tuning strip, WPM, BK-IN, TONE and transcript and
+ * gives up the rows the contest replaces: the macro grid, the CALL / QSO row,
+ * the type-to-send box with its CHR / WRD / LN keys, LOG QSO (the station
+ * log's) and its STOP (the contest row has the one that also ends a stack). */
+.contest-bar.docked {
+    position: static;
+    z-index: auto;
+    max-height: none;
+    overflow: visible;
+    flex: none;
+}
+.contest-bar.docked .contest-header > .wf-badge,
+.contest-bar.docked #contestKeyerPill,
+.contest-bar.docked .contest-rate,
+.contest-bar.docked #contestCloseBtn { display: none; }
+.cw-bar.contest-state .cw-macro-grid,
+.cw-bar.contest-state .cw-callsign-row,
+.cw-bar.contest-state #cwInput,
+.cw-bar.contest-state .cw-mode-btns,
+.cw-bar.contest-state #cwLogBtn,
+.cw-bar.contest-state #cwStopBtn { display: none; }
+.cw-bar.contest-state { overflow-y: auto; }
+
+/* EDIT pressed: the next key pressed is edited, not sent (as the CW macros). */
+.contest-bar.editing .contest-key {
+    border: 2px solid #ff0;
+    animation: pulse-border 1.5s ease-in-out infinite;
 }
