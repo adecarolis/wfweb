@@ -563,6 +563,9 @@ private:
     QJsonObject contestSessionJson(const ContestSession &s) const;
     QJsonObject contestSessionsJson() const;     // {type, sessions[], active}
     void contestSessionsChanged();               // persist the active id, tell every browser
+    bool contestSees(const AccessPrincipal *who) const;                 // Shared Station: accounts, never a visitor
+    QJsonObject contestSessionsFor(const AccessPrincipal *who) const;   // contestSessionsJson(), or none for a visitor
+    void contestSend(const QJsonObject &obj);    // to the browsers that may see the contests
     bool contestSessionFill(ContestSession &s, const QJsonObject &in, QString *error) const;
     bool contestSessionSave(const ContestSession &s);
     Logbook *contestLog(const QString &id) const;   // opened on first use; nullptr = no such session

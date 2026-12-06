@@ -636,7 +636,10 @@ a QSO, the seat's while somebody else holds it; so is which contest is
 being worked (`/contest/active`), while a contest session itself
 (`/contest/sessions`: its callsign, its Cabrillo header, its removal, its
 log copied into the station log) is `admin`; `/station` and `/cw/macros`
-are `admin`. Short of it: `403 {"error": "needs operate access", "need":
+are `admin`. Contests are for accounts: a visitor without a login is given
+an empty list of contests and `403 {"need": "account"}` for a session, its
+log or its ADIF, and the page of a visitor is sent none of it (a session
+holds the entrant's name, address and e-mail for the Cabrillo header). Short of it: `403 {"error": "needs operate access", "need":
 "operate"}`. Where visitors are admitted, a request with no cookie and no
 token is answered at the visitor's level. A path is the same route with or
 without a trailing slash. `GET /radio/info` gives the path of the logbook

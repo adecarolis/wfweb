@@ -153,6 +153,55 @@ try {
   await admin.waitForFunction(() => window.contestSessions.log().length === 1, null, { timeout: 5000 });
   check((await admin.evaluate(() => window.contestSessions.log().map(r => r.call + ' ' + r.stationCall).join())) === 'K1ZZ W1TEST', 'admin: the contact arrived in the other page');
   await shot(admin, 'contest-shared-admin');
+  // ---- a visitor (no login, let in to tune) has nothing of it ---------------------------
+  const policy = (anonymous) => admin.evaluate(async (a) => (await fetch('/api/v1/shared/policy', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ anonymous: a }) })).status, anonymous);
+  check((await policy('control')) === 200, 'admin: visitors are let in (control)');
+  try {
+    const vctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true });
+    const vis = await vctx.newPage();
+    const seen = [];
+    vis.on('websocket', ws => ws.on('framereceived', f => { if (typeof f.payload === 'string') seen.push(f.payload); }));
+    vis.on('pageerror', e => errs.push('visitor: ' + String(e)));
+    vis.on('dialog', d => { errs.push('visitor: a modal dialog: ' + d.message()); d.dismiss(); });
+    await vis.goto(BASE);
+    await vis.click('#startBtn');
+    await vis.waitForFunction(() => typeof window.toggleContestBar === 'function' && window.currentMode && document.getElementById('contestLogSel')
+                                    && document.body.classList.contains('shared-on'), null, { timeout: 30000 });
+    await vis.waitForTimeout(800);
+    const v = await vis.evaluate(() => ({ mode: window.currentMode, sessions: window.contestSessions.sessions().length, active: !!window.contestSessions.active(),
+      docked: window.contestKeyerDocked(), state: document.getElementById('cwBar').classList.contains('contest-state'),
+      cwBar: !document.getElementById('cwBar').classList.contains('hidden') }));
+    check(v.sessions === 0 && !v.active, 'visitor: the page has no contest: ' + JSON.stringify(v));
+    check(v.mode === 'CW' && v.cwBar && !v.docked && !v.state && await visible(vis, '#cwMacroGrid1') && !(await visible(vis, '#contestBar')),
+          'visitor: the CW bar is in its own layout, no entry line');
+    check(!(await visible(vis, '#contestTag')), 'visitor: no CONTEST tag over the spectrum');
+    // a contact logged and the session edited while the visitor watches
+    await seat(op, true);
+    await op.fill('#contestCall', 'K1VV');
+    await op.fill('#contestExch', 'NH');
+    await op.click('#contestLogBtn');
+    await op.waitForFunction(() => window.contestSessions.log().length === 2, null, { timeout: 5000 });
+    await stop();
+    await seat(op, false);
+    await vis.waitForTimeout(600);
+    await vis.evaluate(() => openLogModal());
+    await vis.waitForTimeout(400);
+    const vopts = await options(vis);
+    check(vopts.join('|') === 'Station log', 'visitor: the LOG window offers the station log only: ' + vopts.join(' | '));
+    check(!(await visible(vis, '#contestLogView')) && !(await visible(vis, '#contestLogCabBtn')), 'visitor: no contest log, no Cabrillo button');
+    await vis.evaluate(() => window.toggleContestBar());
+    await vis.waitForTimeout(300);
+    check(!(await visible(vis, '#contestBar')), 'visitor: asking for the Entry window opens none');
+    const text = await vis.evaluate(() => document.body.innerText);
+    const leaked = ['W1TEST', 'ARRL 160 club', 'K1ZZ', 'K1VV'].filter(x => text.indexOf(x) >= 0 || seen.some(f => f.indexOf(x) >= 0));
+    check(leaked.length === 0, 'visitor: neither the page nor its socket has the contest, its call or its contacts' + (leaked.length ? ': ' + leaked.join() : ''));
+    check(!seen.some(f => /"type":"contest(Qso|Sessions)/.test(f)), 'visitor: no contest message came down the socket (' + seen.length + ' frames)');
+    await shot(vis, 'contest-shared-visitor');
+    await vctx.close();
+  } finally {
+    await policy('none');
+  }
+
   check(errs.length === 0, 'no page errors, no modal dialogs' + (errs.length ? ': ' + errs.join(' ; ') : ''));
 } catch (e) {
   console.log('FAIL exception: ' + (e && e.stack || e)); fails++;

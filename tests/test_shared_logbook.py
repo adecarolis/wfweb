@@ -750,6 +750,93 @@ def test_contest_session_under_shared(srv):
     assert has("contest-merge", "clubadmin@", "1 added of 1") and has("contest-remove", "clubadmin@", "ARRL 160")
 
 
+def test_contests_are_not_for_visitors(srv):
+    """A visitor (no login, let in by the anonymous policy) sees no log, and
+    that goes for the contests: no session (it carries the entrant's name,
+    address and e-mail for the Cabrillo header), no contact, no export.
+    First written 2026-12-06, when all of it went to every socket."""
+    body = {"contest": "ARRL-160", "title": "ARRL 160 private", "callsign": "W1TEST", "sent": {"section": "CT"},
+            "cabrillo": {"name": "Jane Operator", "email": "jane@example.org", "address": "1 Hidden Lane"}}
+    r = rest(srv, "POST", "/api/v1/contest/sessions", "clubadmin", body)
+    assert r.status_code == 201, r.text
+    sid = r.json()["session"]["id"]
+    secrets = ("W1TEST", "Jane Operator", "jane@example.org", "Hidden Lane", "ARRL 160 private", "DX7VIS", sid)
+
+    def clean(text, where):
+        hit = [x for x in secrets if x in text]
+        assert not hit, f"{where} shows a visitor {hit}"
+
+    mem = visitor = None
+    try:
+        assert rest(srv, "PUT", "/api/v1/contest/active", "clubadmin", {"id": sid}).status_code == 200
+        for policy in ("listen", "control"):
+            set_policy(srv, anonymous=policy)
+            # REST without a login
+            r = srv.get("/api/v1/contest/sessions", plain=True)
+            assert r.status_code == 200 and r.json()["sessions"] == [] and r.json()["active"] == "", f"{policy}: {r.text}"
+            assert srv.get("/api/v1/contest/active", plain=True).json() == {"active": ""}
+            for path in (f"/api/v1/contest/sessions/{sid}", f"/api/v1/contest/sessions/{sid}/log", f"/api/v1/contest/sessions/{sid}/adif"):
+                r = srv.get(path, plain=True)
+                assert r.status_code == 403, f"{policy}: GET {path} -> {r.status_code}"
+                clean(r.text, path)
+            for method, path, payload in (("POST", "/api/v1/contest/sessions", body),
+                                          ("PUT", f"/api/v1/contest/sessions/{sid}", {"callsign": "EVIL1"}),
+                                          ("DELETE", f"/api/v1/contest/sessions/{sid}", None),
+                                          ("POST", f"/api/v1/contest/sessions/{sid}/merge", {}),
+                                          ("PUT", "/api/v1/contest/active", {"id": ""})):
+                kw = {"json": payload} if payload is not None else {}
+                assert srv.req(method, path, plain=True, **kw).status_code in (401, 403), f"{policy}: {method} {path}"
+            r = srv.get("/api/v1/radio/info", plain=True)
+            assert r.status_code == 200 and r.json().get("contestSessions") == [] and r.json().get("contestActive") == "", f"{policy}: info"
+            clean(r.text, "/api/v1/radio/info")
+            # an account still reads it, and nothing was changed by the refused writes
+            got = rest(srv, "GET", "/api/v1/contest/sessions", "lis").json()
+            assert got["active"] == sid and got["sessions"][0]["callsign"] == "W1TEST", got
+
+        # The page's socket, as a visitor allowed to tune.
+        visitor = srv.ws()
+        hello = drain(visitor, 1.5)
+        first = {}
+        for m in hello:
+            first.setdefault(m.get("type"), m)
+        assert first["access"]["anonymous"] is True and first["access"]["role"] == "control", first.get("access")
+        assert first["rigInfo"]["contestSessions"] == [] and first["rigInfo"]["contestActive"] == "", "rigInfo lists no contest"
+        clean(json.dumps(hello), "what the server says on connect")
+
+        mem, _ = open_ws(srv, "mem")
+        take_seat(mem)
+        drain(visitor)
+        send(mem, "qsoLogged", contest=sid, qso=qso("DX7VIS", "130000", mode="CW", band="160M", freq=1825000, sentExch="CT", exch="EMA"))
+        added = of_type(mem, "contestQsoAdded")
+        assert added is not None and added["qso"]["call"] == "DX7VIS", "the account that logged it is told"
+        qid = added["qso"]["id"]
+        send(mem, "updateQso", contest=sid, id=qid, qso=qso("DX7VIS", "130000", mode="CW", band="160M", freq=1825000, sentExch="CT", exch="WMA"))
+        assert of_type(mem, "contestQsoUpdated") is not None
+        # an admin edits the session and switches the contest: both are broadcast
+        assert rest(srv, "PUT", f"/api/v1/contest/sessions/{sid}", "clubadmin", {"title": "ARRL 160 private 2"}).status_code == 200
+        send(mem, "deleteQso", contest=sid, id=qid)
+        assert of_type(mem, "contestQsoDeleted") is not None
+        heard = drain(visitor, 1.0)
+        kinds = sorted({m.get("type") for m in heard if str(m.get("type", "")).startswith("contest")})
+        assert not [k for k in kinds if k.startswith("contestQso") or k == "contestSessions"], f"the visitor was sent {kinds}"
+        clean(json.dumps(heard), "what the visitor's socket was sent")
+
+        # and may not write into it
+        for cmd, fields in (("qsoLogged", {"contest": sid, "qso": qso("DX7EVL", "130100")}),
+                            ("updateQso", {"contest": sid, "id": qid, "qso": qso("DX7EVL", "130100")}),
+                            ("deleteQso", {"contest": sid, "id": qid})):
+            assert denied_for(visitor, cmd, **fields) is not None, f"a visitor's {cmd} is refused"
+        release_seat(mem)
+        assert rest(srv, "GET", f"/api/v1/contest/sessions/{sid}/log", "lis").json()["entries"] == [], "nothing of the visitor's got in"
+    finally:
+        for w in (mem, visitor):
+            if w is not None:
+                w.close()
+        set_policy(srv, anonymous="none")
+        rest(srv, "PUT", "/api/v1/contest/active", "clubadmin", {"id": ""})
+        rest(srv, "DELETE", f"/api/v1/contest/sessions/{sid}", "clubadmin")
+
+
 def test_contest_page_under_shared(srv):
     """The page's side of it (tests/contest_shared_browser.mjs): the admin
     makes the contest in the LOG window; an operator finds it on, is offered

@@ -2077,7 +2077,17 @@ station log, no Cabrillo, no contest call, a FUNC tile every user saw).
   account (`operatorCall`, `userId`) and are changed by who logged them or
   an admin; a contest worked under a call that is not the station's is not
   forwarded to the remote logger. Audit: `contest-new` / `-edit` /
-  `-remove` / `-open` / `-close` / `-merge`.
+  `-remove` / `-open` / `-close` / `-merge`. **Contests are the accounts',
+  never a visitor's** (`contestSees`): a visitor let in by the anonymous
+  policy gets an empty session list in `rigInfo`, in `/radio/info` and from
+  `GET /contest/sessions`, 403 `{need: "account"}` on a session, its log
+  and its ADIF, and none of the `contestSessions` / `contestQso*`
+  messages, which go out through `contestSend`, **never `sendJsonToAll`**.
+  Until 2026-12-06 all of it went to every socket: the session with the
+  entrant's name, address and e-mail for the Cabrillo header, and every
+  contact, while the station log was already closed to visitors
+  (`test_contests_are_not_for_visitors`, and the visitor page at the end
+  of `contest_shared_browser.mjs`).
 - Tests: `tests/contest_catalog_sim.mjs`, `contest_store_sim.mjs` (both
   stores, an in-memory IndexedDB), `contest_keyer_sim.mjs`,
   `contest_browser.mjs` (Standalone virtual rig; with `WFWEB_CONTEST_URL`

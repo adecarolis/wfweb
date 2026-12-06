@@ -4712,6 +4712,10 @@ QJsonObject webServer::restInfoJson() const
 {
     QJsonObject info = buildInfoJson();
     if (sharedMode_ && !(restPrincipal_ && restPrincipal_->role == Access::Role::Admin)) info.remove("logbookPath");
+    if (!contestSees(restPrincipal_)) {
+        info["contestSessions"] = QJsonArray();
+        info["contestActive"] = QString();
+    }
     return info;
 }
 
@@ -4939,6 +4943,10 @@ void webServer::sendCurrentState(QWebSocket *client)
     if (sharedMode_) {
         const auto wi = wsInfo.constFind(client);
         if (wi != wsInfo.constEnd()) viewer = &wi->who;
+    }
+    if (!contestSees(viewer)) {
+        info["contestSessions"] = QJsonArray();
+        info["contestActive"] = QString();
     }
     const QJsonObject summary = logbookSummary(viewer);
     info["logbookCount"] = summary.value("count");
@@ -8937,6 +8945,35 @@ QJsonObject webServer::contestSessionsJson() const
                        {"available", !contestDir_.isEmpty()}};
 }
 
+// Shared Station: the contests and their logs are the accounts'.  A visitor
+// (no login, admitted by the anonymous policy) sees no log, as with the
+// station log -- and a session carries the entrant's name, address and e-mail
+// for the Cabrillo header.  nullptr = open mode, rigctld, the server itself.
+bool webServer::contestSees(const AccessPrincipal *who) const
+{
+    return !sharedMode_ || !who || who->authenticated;
+}
+
+QJsonObject webServer::contestSessionsFor(const AccessPrincipal *who) const
+{
+    if (contestSees(who)) return contestSessionsJson();
+    return QJsonObject{{"type", "contestSessions"}, {"sessions", QJsonArray()}, {"active", QString()},
+                       {"available", !contestDir_.isEmpty()}};
+}
+
+void webServer::contestSend(const QJsonObject &obj)
+{
+    if (!sharedMode_) {
+        sendJsonToAll(obj);
+        return;
+    }
+    for (QWebSocket *c : wsClients) {
+        const auto it = wsInfo.constFind(c);
+        if (it == wsInfo.constEnd() || !contestSees(&it->who)) continue;
+        sendJsonTo(c, obj);
+    }
+}
+
 void webServer::contestSessionsChanged()
 {
     auto settings = openSettings();
@@ -8945,7 +8982,7 @@ void webServer::contestSessionsChanged()
         else settings->setValue("Contest/Active", contestActive_);
         settings->sync();
     }
-    sendJsonToAll(contestSessionsJson());
+    contestSend(contestSessionsJson());
 }
 
 bool webServer::contestSessionSave(const ContestSession &s)
@@ -9031,7 +9068,7 @@ bool webServer::contestQsoAdd(const QString &session, QsoRecord &r, const Access
     bool numeric = false;
     const int stx = r.stx.toInt(&numeric);
     if (numeric && stx >= s.serialNext) { s.serialNext = qMin(stx + 1, 99999); contestSessionSave(s); }
-    sendJsonToAll(QJsonObject{{"type", "contestQsoAdded"}, {"contest", session}, {"qso", qsoJson(r)},
+    contestSend(QJsonObject{{"type", "contestQsoAdded"}, {"contest", session}, {"qso", qsoJson(r)},
                               {"count", log->count()}, {"serialNext", s.serialNext}});
     // The remote logger is the station's, as for the station log: on a
     // shared station a contest worked under another call is not forwarded.
@@ -9051,7 +9088,7 @@ bool webServer::contestQsoUpdate(const QString &session, const QString &id, QsoR
     if (r.sentExch.isEmpty()) r.sentExch = stored->sentExch;
     if (!log->update(id, r)) return false;
     const QsoRecord now = *log->find(id);
-    sendJsonToAll(QJsonObject{{"type", "contestQsoUpdated"}, {"contest", session}, {"qso", qsoJson(now)}});
+    contestSend(QJsonObject{{"type", "contestQsoUpdated"}, {"contest", session}, {"qso", qsoJson(now)}});
     if (sharedMode_ && who && access_) access_->audit("qso-edit", logWho(who), id + " " + now.call + " (" + contestSessions_[session].title + ")");
     return true;
 }
@@ -9063,7 +9100,7 @@ bool webServer::contestQsoRemove(const QString &session, const QString &id, cons
     if (!stored) return false;
     const QString call = stored->call;
     if (!log->remove(id)) return false;
-    sendJsonToAll(QJsonObject{{"type", "contestQsoDeleted"}, {"contest", session}, {"id", id}, {"count", log->count()}});
+    contestSend(QJsonObject{{"type", "contestQsoDeleted"}, {"contest", session}, {"id", id}, {"count", log->count()}});
     if (sharedMode_ && who && access_) access_->audit("qso-delete", logWho(who), id + " " + call + " (" + contestSessions_[session].title + ")");
     return true;
 }
@@ -9090,6 +9127,20 @@ void webServer::handleContestSessionsRequest(QTcpSocket *socket, const QString &
     const bool write = method == "PUT" || method == "POST";
     if (write && !bodyOk) {
         sendRestResponse(socket, 400, QJsonObject{{"error", "Body must be a JSON object"}});
+        return;
+    }
+
+    // A visitor: no contest is listed and no log is read.
+    if (!contestSees(who)) {
+        if (method == "GET" && path == "/api/v1/contest/active") {
+            sendRestResponse(socket, 200, QJsonObject{{"active", QString()}});
+        } else if (method == "GET" && path == "/api/v1/contest/sessions") {
+            QJsonObject out = contestSessionsFor(who);
+            out.remove("type");
+            sendRestResponse(socket, 200, out);
+        } else {
+            sendRestResponse(socket, 403, QJsonObject{{"error", "Contest logs are for the station's accounts: log in"}, {"need", "account"}});
+        }
         return;
     }
 
