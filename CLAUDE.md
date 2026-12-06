@@ -1334,7 +1334,9 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/web-shared/cw-paddle.js` | Paddle / straight key as CW text entry: iambic A/B keyer, element decoder, adaptive straight-key decoder (both builds); `tests/cw_paddle_sim.mjs` |
 | `resources/web-shared/paddle-panel.js` | Paddle settings (keyer A/B, swap, `wfPaddleOpts`), USB keyboard paddle adapter (VBand: left / right Ctrl), the PADDLE window of the CW bar (both builds); `tests/paddle_input_sim.mjs` |
 | `resources/web-shared/midi.js` | Web MIDI controller: CTR2-MIDI presets, MIDI learn, knob-tick tuner, MIDI window body (both builds); `tests/midi_sim.mjs`, `tests/midi_browser.mjs` via `tests/test_midi.py` |
-| `resources/web-shared/contest-keyer.mjs` | Contest keyer core — N1MM `.mc` message sets (CW + voice), macros in CW and voice form, presets, ESM, stacking, repeat CQ (both builds); `tests/contest_keyer_sim.mjs` under node via `tests/test_contest_keyer.py` |
+| `resources/web-shared/contest-keyer.mjs` | Contest keyer core — N1MM `.mc` message sets (CW + voice), macros in CW and voice form, ESM, stacking, repeat CQ, the session being worked (both builds); `tests/contest_keyer_sim.mjs` under node via `tests/test_contest_keyer.py` |
+| `resources/web-shared/contest-catalog.mjs` / `contest-export.mjs` | The contests as data (exchange fields, two-sided exchanges, dupe rules) and the Cabrillo / ADIF writers (both builds); `tests/contest_catalog_sim.mjs` |
+| `resources/web-shared/contest-store.mjs` / `contest-log.mjs` | Contest sessions and their own logs: the server / IndexedDB stores, and the LOG window's selector, contest log view, session form, CONTEST tag and CW bar button (both builds); `tests/contest_store_sim.mjs`, `tests/contest_browser.mjs` |
 | `resources/web-shared/contest-panel.mjs` | Contest keyer Entry window, CW sender over `cwKeyer`, voice TX streamer (both builds), with `contest-panel.css` |
 | `resources/web-shared/voice-tts.mjs` | Piper TTS bridge (Worker, onnxruntime-web, voice download + cache); runtime vendored in `resources/web-shared/piper/` |
 | `resources/web-shared/js8-panel.mjs` | JS8 messenger panel — markup + state machine, QSO tabs, RX/TX, CMD palette (both builds) |
@@ -1864,8 +1866,10 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 ### Contest keyer
 The N1MM Logger+ Entry window with two keyers behind it: the rig's CW keyer
 in CW / CW-R, a Piper voice in LSB / USB / AM / FM, nothing in RTTY or data
-(the panel says so). FUNC > CONTEST. Both builds, browser-side; the server
-only stores the configuration.
+(the panel says so). Both builds, browser-side; the server stores the
+configuration and, per contest, a session and its log (next section).
+**There is no FUNC tile**: the way in is the LOG window, see "Contest
+sessions".
 - `resources/web-shared/contest-keyer.mjs` is the behaviour, pure and tested
   under node (`tests/contest_keyer_sim.mjs` via `tests/test_contest_keyer.py`):
   two message stores in N1MM `.mc` text (`Label,text`, 12 Run then 12 S&P
@@ -1884,9 +1888,10 @@ only stores the configuration.
   groups digit by digit or natural, `[brackets]` spell a word,
   2–3 letter capitals spelled, the CW abbreviations of an N1MM file — `cq tu
   agn? nr? de 73` — spoken as a phone operator says them, English or Italian
-  from the voice's language), **contest presets** (`CONTEST_PRESETS`: generic,
-  serial, CQ zone, ITU zone, state, grid, power, Field Day — each prefills
-  the sent exchange and validates the received one for the ESM tables), the
+  from the voice's language), the contest being worked (`setSession()`: the
+  catalogue entry validates the received exchange for the ESM tables,
+  `{EXCH}` is the session's sent fields, `{MYCALL}` its callsign, a contest
+  without a report has empty `{SENTRST}` and no SNT / RCVD boxes), the
   **ESM tables** (Run: F1 / F5+F2 / F3+Log / F8 / F6 for dupes; S&P: F4 / F8
   / F2+Log, Big Gun option; the corrected call precedes F3 when the call
   changed after F5), stacking, `=` resend, `;` = F5+F2, `'` = F3+Log, repeat
@@ -1923,7 +1928,7 @@ only stores the configuration.
     only if the mic was off. **The TX AudioContext must be born in a user
     gesture**: the host creates `digiTxCtx` only from the FT8/JS8/TUNE
     buttons, so the panel calls `initDigiTxCtx()` + `resume()` (`armTxCtx`)
-    from every key press, pointerdown and FUNC > CONTEST; a context created
+    from every key press, pointerdown and on opening the window; a context created
     after the asynchronous synthesis stays suspended under Safari's autoplay
     policy and the pacer never runs (first bench on the IC-7300, 2026-10-24:
     mod input switched, not one frame). A watchdog stops a transmission that
@@ -1942,8 +1947,7 @@ only stores the configuration.
   use from Hugging Face (`rhasspy/piper-voices`, overridable `voiceUrl`) and
   cached in Cache Storage. `synth(text, {rate})` returns Float32 at 12 kHz;
   a PCM cache makes repeats instant and the panel prewarms F1–F4.
-- Configuration (`voice: {run, sp}`, `cw: {run, sp}`, `contest`,
-  `sentExchange`, `serialNext`, `cutNumbers`, `voiceName`, `voiceUrl`,
+- Configuration (`voice: {run, sp}`, `cw: {run, sp}`, `cutNumbers`, `voiceName`, `voiceUrl`,
   `rate`, `esm`, `bigGun`, `workDupes`, `repeatMs`, `numbers`): server build
   in the settings file under `[Contest]`, pushed as `rigInfo.contestKeyer`,
   changed with `setContestKeyer` and broadcast as `contestKeyerChanged` (the
@@ -1955,9 +1959,8 @@ only stores the configuration.
 - Never key the real radio from a test: the benches are the standalone
   virtual rig (CW through the virtual rig's keyer buffer, voice with
   `/voice-tts.mjs` stubbed or the real Piper) and the testrig server.
-- **Shared Station**: the keyer's set is the operator's, not station
-  configuration like the CW macros, because the serial moves on with every
-  QSO: `setContestKeyer` and the REST writes (`/api/v1/contest/keyer`,
+- **Shared Station**: the keyer's set is the operator's, changed as the
+  contest goes, not station configuration like the CW macros: `setContestKeyer` and the REST writes (`/api/v1/contest/keyer`,
   `/contest/clips/`) are Tx level and need the seat; `setContestKeyer` is
   TX-inhibit exempt (it transmits nothing). `clientLog` is Control and
   seat-exempt, sent with `sendQuiet`, its text cleaned to one line. The
@@ -1967,9 +1970,85 @@ only stores the configuration.
   (`txRefused`) before the keyer model runs; what only the server knows (TX
   inhibit, a closed band, the seat lost mid-message) comes back as `denied`
   / `seatLost`, which the page hands to `window.contestKeyerRefused()`.
-  `[CALL]` is `App.callsign.get()`, which under `--shared` is the on-air
-  call. The voice key is **not** `digital: true`: it is speech, COMP and the
+  `{MYCALL}` is the session's callsign (an admin's to set), else
+  `App.callsign.get()`, which under `--shared` is the on-air call. The voice key is **not** `digital: true`: it is speech, COMP and the
   rig's TX filter stay as the operator set them.
+
+### Contest sessions: catalogue, own logs, contest callsign, the way in
+Asked for on 2026-12-06 ("not even close to being ready to ship": eight
+exchange *types* instead of contests, ARRL 160 impossible, QSOs into the
+station log, no Cabrillo, no contest call, a FUNC tile every user saw).
+- **A session is a contest being worked**: `{id, contest, title, callsign,
+  sent {field: value}, serialNext, cabrillo {...}, created, count}` with a
+  log of its own. At most one is **active**; `''` is the station log. Only
+  the Entry window logs into the active session's log; FT8, the CW bar's LOG
+  QSO and the top-bar LOG keep the station log. **Contest QSOs never go to
+  the station log by themselves**: COPY TO STATION LOG (two presses) is the
+  way (`/merge` on the server, `window.contestMergeStation` on Standalone,
+  whose station log still keeps only its newest 500).
+- **Catalogue** `resources/web-shared/contest-catalog.mjs`, data only:
+  `FIELDS` (serial, cqzone, section, state, grid, power, name, check,
+  precedence, fdclass...) each with a validator, a hint and a Cabrillo
+  width, and `CONTESTS` (`sent` fields, `rcvd` as a list of alternatives for
+  the two-sided contests, `rst: false` where no report is sent, `dupe`
+  `band` | `band-mode` | `once`, `cabrillo` = the `CONTEST:` line, empty on
+  the generic templates where the operator types it). `parseExchange`
+  reads the one EXCH box (N1MM style, "123 A 72 CT"); ARRL 160's DX side is
+  typed as section `DX`. **A new contest is one line there**; scoring and
+  multipliers are not modelled. Some Cabrillo names are from memory and say
+  so in the file. `contest-export.mjs` writes Cabrillo 3.0 and ADIF from a
+  session and its QSOs, in the page, for both builds.
+- **Store** `contest-store.mjs`, one interface, two backends (the SSTV
+  gallery pattern): `createServerStore` (REST `/api/v1/contest/sessions`,
+  `/active`, `.../log`, `/adif`, `/merge`; `qsoLogged` / `updateQso` /
+  `deleteQso` with `contest: <id>`; `contestSessions`, `contestQsoAdded` /
+  `Updated` / `Deleted` and `rigInfo.contestSessions` / `contestActive`
+  routed by the page to `window.contestSessionsAdopt` /
+  `contestSessionsMessage`) and `createIdbStore` (IndexedDB
+  `wfweb-contest`, active id in `localStorage wfContestActive[.vN]`,
+  BroadcastChannel). It keeps the active session's whole log and answers
+  the dupe question by the catalogue's rule. Server: `<id>.json` +
+  `<id>.adi` under `--contest-dir` / `ContestDir=` / `<data dir>/contests`
+  (`scripts/testrig.sh` passes `.testrig/contest_<i>`), each log a second
+  `Logbook`, opened on first use; `contestQsoAdd` stamps `stationCall` =
+  the session's callsign and `contestId`, moves `serialNext` past the
+  serial used; a removed session's files are renamed `.bak`. The keyer
+  counts its serial locally and takes the store's value by `max()` (an echo
+  on its way never takes a number back) unless the form set it
+  (`setSession(s, {reset: true})`).
+- **The way in** (`contest-log.mjs`, which owns the store; no markup in the
+  pages, identical in both builds): the LOG window's header gets a log
+  selector, `Station log` + the sessions + `New contest...`. Choosing a
+  session makes it active: `#digiLogModal.contest-log-on` hides the station
+  log's list and buttons and shows the contest's (rows with sent / received
+  exchange, edit in place, two-press delete, CABRILLO, ADIF, COPY TO STATION
+  LOG, EDIT CONTEST, ENTRY WINDOW). While a session is active, and only
+  then, `#contestTag` (`CONTEST · <title>`, inside `#scopeTags`) and
+  `#cwContestBtn` (next to PADDLE in the CW bar) open the Entry window;
+  `toggleContestBar()` with no session opens the LOG window instead;
+  `?m=CONTEST` goes through it. The session form (`#contestSessionForm`):
+  searchable contest list, name, callsign, one input per sent field, next
+  serial, the Cabrillo header; the contest of a log with contacts cannot be
+  changed. No `confirm()` / `prompt()` (the repeat-CQ interval is a row of
+  the Entry window now).
+- **Contest callsign**: the session's, used by the Entry window's keyer and
+  the contest log only; MY CALL and the on-air call are untouched. Under
+  `--shared` creating, editing, removing and merging a session is Admin
+  (its callsign is station identity) and never needs the seat;
+  `PUT /contest/active` and logging are Tx with the seat; QSOs carry the
+  account (`operatorCall`, `userId`) and are changed by who logged them or
+  an admin; a contest worked under a call that is not the station's is not
+  forwarded to the remote logger. Audit: `contest-new` / `-edit` /
+  `-remove` / `-open` / `-close` / `-merge`.
+- Tests: `tests/contest_catalog_sim.mjs`, `contest_store_sim.mjs` (both
+  stores, an in-memory IndexedDB), `contest_keyer_sim.mjs`,
+  `contest_browser.mjs` (Standalone virtual rig; with `WFWEB_CONTEST_URL`
+  the Server page on the IC-7300 mock) via `tests/test_contest_keyer.py`
+  and `tests/test_contest_sessions_server.py`; the shared-mode rules in
+  `tests/test_shared_logbook.py::test_contest_session_under_shared`.
+  **Not tested in a browser under `--shared`** (the page hides the admin
+  entries by `body.access-admin`), and the voice path has not been re-run
+  with the real Piper since October.
 
 ### Shared station callsign
 - One callsign in the gear dialog feeds CW, FT8/FT4, JS8, FreeDV Reporter, APRS, and
