@@ -632,7 +632,10 @@ read-only over REST), a write to the SSTV gallery is `control`,
 the logbook is `operate`
 (clearing it and importing into it: `admin`), the contest keyer's set and
 clips (`/contest/keyer`, `/contest/clips/`) are `operate` and, like logging
-a QSO, the seat's while somebody else holds it, `/station` and `/cw/macros`
+a QSO, the seat's while somebody else holds it; so is which contest is
+being worked (`/contest/active`), while a contest session itself
+(`/contest/sessions`: its callsign, its Cabrillo header, its removal, its
+log copied into the station log) is `admin`; `/station` and `/cw/macros`
 are `admin`. Short of it: `403 {"error": "needs operate access", "need":
 "operate"}`. Where visitors are admitted, a request with no cookie and no
 token is answered at the visitor's level. A path is the same route with or
@@ -745,3 +748,4 @@ One line each: the time in UTC, the event, `who@address`, and a detail.
 | `key-down`, `key-up`, `unkey`, `tx` | the transmitter: a key with its frequency, mode and duration, a key the server released and why, and what went out without a key of its own |
 | `onair` | the call on the air changed |
 | `qso-edit`, `qso-delete`, `log-import`, `log-clear`, `log-merge` | the log |
+| `contest-new`, `contest-edit`, `contest-remove`, `contest-open`, `contest-close`, `contest-merge` | a contest session made, changed or removed by an admin, the contest being worked opened or closed, and its log copied into the station log |

@@ -1604,6 +1604,12 @@ void webServer::handleRestRequest(QTcpSocket *socket, const QString &method,
         return;
     }
 
+    // --- Contest sessions: a contest's callsign, exchange and its own log ---
+    if (p == "/api/v1/contest/sessions" || p.startsWith("/api/v1/contest/sessions/") || p == "/api/v1/contest/active") {
+        handleContestSessionsRequest(socket, method, p, body);
+        return;
+    }
+
     // --- Contest keyer: one configuration for every browser ---
     if (p == "/api/v1/contest/keyer") {
         if (method == "GET") {
@@ -2972,6 +2978,31 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
     if (client && sharedMode_) {
         const auto it = wsInfo.constFind(client);
         if (it != wsInfo.constEnd()) logWhoPtr = &it->who;
+    }
+    // A contest session's log: the same three commands with its id.
+    const QString contestLogId = cmd["contest"].toString();
+    if (!contestLogId.isEmpty() && (type == "qsoLogged" || type == "updateQso" || type == "deleteQso")) {
+        Logbook *log = contestLog(contestLogId);
+        if (!log) {
+            sendJsonTo(client, QJsonObject{{"type", "denied"}, {"cmd", type}, {"need", "contest"}, {"reason", "no such contest"}});
+            return;
+        }
+        if (type == "qsoLogged") {
+            QsoRecord r = QsoRecord::fromJson(cmd["qso"].toObject());
+            if (!contestQsoAdd(contestLogId, r, logWhoPtr))
+                qWarning() << "Web: contest qsoLogged ignored (invalid record or log not writable)";
+            return;
+        }
+        const QString id = cmd["id"].toString();
+        const QsoRecord *stored = log->find(id);
+        if (stored && logWhoPtr && !logMayChange(logWhoPtr, *stored)) {
+            sendJsonTo(client, QJsonObject{{"type", "denied"}, {"cmd", type}, {"need", "owner"},
+                {"reason", "only the operator who logged this QSO, or an admin, changes it"}});
+            return;
+        }
+        if (type == "updateQso") contestQsoUpdate(contestLogId, id, QsoRecord::fromJson(cmd["qso"].toObject(), id), logWhoPtr);
+        else contestQsoRemove(contestLogId, id, logWhoPtr);
+        return;
     }
     if (type == "qsoLogged") {
         QsoRecord r = QsoRecord::fromJson(cmd["qso"].toObject());
@@ -4697,6 +4728,11 @@ QJsonObject webServer::buildInfoJson() const
     info["cwMacros"] = cwMacrosJson();
     info["contestKeyer"] = contestKeyerJson();
     info["contestClips"] = contestClipsIndex();
+    {
+        const QJsonObject cs = contestSessionsJson();
+        info["contestSessions"] = cs.value("sessions");
+        info["contestActive"] = cs.value("active");
+    }
     info["version"] = QString(wfwebVersion());
     // Instance tag from --name; empty means "show the rig model".
     info["name"] = instanceName_;
@@ -8778,6 +8814,424 @@ bool webServer::removeContestClip(const QString &name)
     qInfo().noquote() << "Contest clips:" << name << "(removed)";
     sendJsonToAll(QJsonObject{{"type", "contestClipsChanged"}, {"clips", contestClipsIndex()}});
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// Contest sessions
+// ---------------------------------------------------------------------------
+// One session = one contest being worked: <id>.json (what it is, the call
+// used, the exchange sent, the Cabrillo header) and <id>.adi (its log, a
+// Logbook of its own).  The page's catalogue knows the contests; here a
+// session is stored, its QSOs are stamped and every browser is told.
+
+void webServer::configureContestDir(const QString &contestDirOverride)
+{
+    auto settings = openSettings();
+    QString dir = contestDirOverride.isEmpty() ? settings->value("ContestDir").toString() : contestDirOverride;
+    if (dir.isEmpty())
+        dir = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("contests"));
+    else if (QFileInfo(dir).isRelative() && !packetSettingsFile_.isEmpty())
+        dir = QFileInfo(packetSettingsFile_).dir().filePath(dir);
+    dir = QDir::cleanPath(dir);
+    if (!QDir().mkpath(dir)) {
+        qWarning().noquote() << "Contest logs: cannot create" << dir << "- contest sessions are unavailable";
+        contestDir_.clear();
+        return;
+    }
+    contestDir_ = dir;
+    contestSessions_.clear();
+    contestLogs_.clear();
+    const QDir d(dir);
+    for (const QFileInfo &fi : d.entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+        const QString id = fi.completeBaseName();
+        if (!contestSessionIdValid(id)) continue;
+        QFile f(fi.filePath());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        ContestSession s;
+        s.id = id;
+        s.created = o.value("created").toString();
+        if (!contestSessionFill(s, o, nullptr)) continue;
+        contestSessions_.insert(id, s);
+    }
+    contestActive_ = settings->value("Contest/Active").toString();
+    if (!contestSessions_.contains(contestActive_)) contestActive_.clear();
+    if (!contestSessions_.isEmpty())
+        qInfo().noquote() << "Contest logs:" << dir << QString("(%1 sessions%2)").arg(contestSessions_.size())
+                                 .arg(contestActive_.isEmpty() ? QString() : ", active " + contestSessions_[contestActive_].title);
+    if (!Logbook::isPersistentLocation(dir))
+        qWarning().noquote() << "Contest logs: NOT PERSISTENT -" << dir
+                             << "is inside the container's own filesystem. Mount a volume at /data (see DOCKER.md).";
+}
+
+bool webServer::contestSessionIdValid(const QString &id)
+{
+    static const QRegularExpression re(QStringLiteral("^[a-z0-9]{6,24}$"));
+    return re.match(id).hasMatch();
+}
+
+// One line of text, no control characters, capped.
+static QString contestText(const QJsonValue &v, int max)
+{
+    QString s = v.isDouble() ? QString::number(v.toDouble(), 'g', 12) : v.toString();
+    for (QChar &ch : s) if (ch.unicode() < 0x20 || ch.unicode() == 0x7f) ch = QLatin1Char(' ');
+    return s.trimmed().left(max);
+}
+// ... and the two fields that are several lines (ADDRESS, SOAPBOX).
+static QString contestLines(const QJsonValue &v, int max)
+{
+    QString s = v.toString();
+    for (QChar &ch : s) if ((ch.unicode() < 0x20 && ch != QLatin1Char('\n')) || ch.unicode() == 0x7f) ch = QLatin1Char(' ');
+    return s.trimmed().left(max);
+}
+
+// Merge `in` over the session, every value typed and capped; fields left out
+// are kept.  The catalogue is the page's: a contest id is only checked for
+// its form here.
+bool webServer::contestSessionFill(ContestSession &s, const QJsonObject &in, QString *error) const
+{
+    const auto fail = [error](const char *why) { if (error) *error = QString::fromLatin1(why); return false; };
+    static const QRegularExpression idRe(QStringLiteral("^[A-Za-z0-9-]{1,32}$"));
+    static const QRegularExpression callRe(QStringLiteral("^[A-Z0-9/]{0,16}$"));
+    static const QRegularExpression keyRe(QStringLiteral("^[a-z]{1,16}$"));
+    if (in.contains("contest")) {
+        if (!in.value("contest").isString() || !idRe.match(in.value("contest").toString()).hasMatch()) return fail("contest: not a contest id");
+        s.contest = in.value("contest").toString();
+    }
+    if (in.contains("title")) {
+        if (!in.value("title").isString()) return fail("title: not text");
+        s.title = contestText(in.value("title"), 64);
+    }
+    if (in.contains("callsign")) {
+        const QString c = in.value("callsign").toString().trimmed().toUpper();
+        if (!in.value("callsign").isString() || !callRe.match(c).hasMatch()) return fail("callsign: letters, digits and / only");
+        s.callsign = c;
+    }
+    if (in.contains("serialNext")) {
+        if (!in.value("serialNext").isDouble()) return fail("serialNext: not a number");
+        s.serialNext = qBound(1, in.value("serialNext").toInt(), 99999);
+    }
+    for (const char *group : {"sent", "cabrillo"}) {
+        if (!in.contains(QLatin1String(group))) continue;
+        if (!in.value(QLatin1String(group)).isObject()) return fail("sent / cabrillo: not an object");
+        const QJsonObject src = in.value(QLatin1String(group)).toObject();
+        if (src.size() > 24) return fail("sent / cabrillo: too many fields");
+        QJsonObject out;
+        for (auto it = src.constBegin(); it != src.constEnd(); ++it) {
+            if (!keyRe.match(it.key()).hasMatch()) return fail("sent / cabrillo: bad field name");
+            if (!it.value().isString() && !it.value().isDouble()) return fail("sent / cabrillo: a value is not text");
+            const bool lines = it.key() == QLatin1String("address") || it.key() == QLatin1String("soapbox");
+            const QString v = lines ? contestLines(it.value(), 1024) : contestText(it.value(), group[0] == 's' ? 32 : 128);
+            if (!v.isEmpty()) out[it.key()] = v;
+        }
+        (group[0] == 's' ? s.sent : s.cabrillo) = out;
+    }
+    if (s.contest.isEmpty()) return fail("contest: missing");
+    if (s.title.isEmpty()) s.title = s.contest;
+    return true;
+}
+
+QJsonObject webServer::contestSessionJson(const ContestSession &s) const
+{
+    Logbook *log = contestLog(s.id);
+    return QJsonObject{{"id", s.id}, {"contest", s.contest}, {"title", s.title}, {"callsign", s.callsign},
+                       {"sent", s.sent}, {"cabrillo", s.cabrillo}, {"serialNext", s.serialNext},
+                       {"created", s.created}, {"count", log ? log->count() : 0}};
+}
+
+QJsonObject webServer::contestSessionsJson() const
+{
+    QJsonArray list;
+    // Newest first: the one being worked is at the top of the LOG window's list.
+    QList<ContestSession> sorted = contestSessions_.values();
+    std::sort(sorted.begin(), sorted.end(), [](const ContestSession &a, const ContestSession &b) { return a.created > b.created; });
+    for (const ContestSession &s : sorted) list.append(contestSessionJson(s));
+    return QJsonObject{{"type", "contestSessions"}, {"sessions", list}, {"active", contestActive_},
+                       {"available", !contestDir_.isEmpty()}};
+}
+
+void webServer::contestSessionsChanged()
+{
+    auto settings = openSettings();
+    if (settings->value("Contest/Active").toString() != contestActive_) {
+        if (contestActive_.isEmpty()) settings->remove("Contest/Active");
+        else settings->setValue("Contest/Active", contestActive_);
+        settings->sync();
+    }
+    sendJsonToAll(contestSessionsJson());
+}
+
+bool webServer::contestSessionSave(const ContestSession &s)
+{
+    if (contestDir_.isEmpty() || !contestSessionIdValid(s.id)) return false;
+    QSaveFile out(QDir(contestDir_).filePath(s.id + QLatin1String(".json")));
+    const QJsonObject o{{"contest", s.contest}, {"title", s.title}, {"callsign", s.callsign}, {"sent", s.sent},
+                        {"cabrillo", s.cabrillo}, {"serialNext", s.serialNext}, {"created", s.created}};
+    return out.open(QIODevice::WriteOnly) && out.write(QJsonDocument(o).toJson(QJsonDocument::Indented)) > 0 && out.commit();
+}
+
+Logbook *webServer::contestLog(const QString &id) const
+{
+    if (contestDir_.isEmpty() || !contestSessions_.contains(id)) return nullptr;
+    auto it = contestLogs_.find(id);
+    if (it != contestLogs_.end()) return it->data();
+    QSharedPointer<Logbook> log(new Logbook);
+    if (!log->open(QDir(contestDir_).filePath(id + QLatin1String(".adi")))) {
+        qWarning().noquote() << "Contest logs: cannot open the log of" << id;
+        return nullptr;
+    }
+    contestLogs_.insert(id, log);
+    return log.data();
+}
+
+// ADIF's CONTEST_ID: the catalogue id (the sponsor's Cabrillo name for a real
+// contest), or the name typed in the session for a generic template.
+QString webServer::contestIdFor(const ContestSession &s) const
+{
+    const QString typed = s.cabrillo.value("contest").toString().trimmed();
+    return (typed.isEmpty() ? s.contest : typed).toUpper();
+}
+
+void webServer::contestSetActive(const QString &id, const AccessPrincipal *who)
+{
+    const QString next = contestSessions_.contains(id) ? id : QString();
+    if (next == contestActive_) return;
+    const QString was = contestActive_;
+    contestActive_ = next;
+    if (sharedMode_ && access_) {
+        if (!was.isEmpty() && contestSessions_.contains(was)) access_->audit("contest-close", logWho(who), contestSessions_[was].title);
+        if (!next.isEmpty()) access_->audit("contest-open", logWho(who), contestSessions_[next].title + " as " + contestSessions_[next].callsign);
+    }
+    qInfo().noquote() << "Contest:" << (next.isEmpty() ? QStringLiteral("station log") : contestSessions_[next].title + " (" + contestSessions_[next].callsign + ")");
+    contestSessionsChanged();
+}
+
+// Never discards a log: both files are renamed <name>.<stamp>.bak.
+bool webServer::contestSessionRemove(const QString &id, const AccessPrincipal *who)
+{
+    if (!contestSessions_.contains(id)) return false;
+    const QString title = contestSessions_[id].title;
+    contestLogs_.remove(id);
+    const QDir d(contestDir_);
+    const QString stamp = QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss");
+    for (const char *ext : {".json", ".adi"}) {
+        const QString name = id + QLatin1String(ext);
+        if (d.exists(name)) QFile::rename(d.filePath(name), d.filePath(name + "." + stamp + ".bak"));
+    }
+    contestSessions_.remove(id);
+    if (contestActive_ == id) contestActive_.clear();
+    if (sharedMode_ && access_) access_->audit("contest-remove", logWho(who), title);
+    qInfo().noquote() << "Contest:" << title << "removed (files kept as .bak in" << contestDir_ + ")";
+    contestSessionsChanged();
+    return true;
+}
+
+bool webServer::contestQsoAdd(const QString &session, QsoRecord &r, const AccessPrincipal *who)
+{
+    Logbook *log = contestLog(session);
+    if (!log || !r.isValid()) return false;
+    ContestSession &s = contestSessions_[session];
+    // The call is the contest's, whatever the page sent and whoever holds
+    // the seat; the operator and the account are the server's to say.
+    r.stationCall = s.callsign.isEmpty() ? onAirCall() : s.callsign;
+    r.contestId = contestIdFor(s);
+    if (sharedMode_ && who) {
+        r.operatorCall = who->authenticated ? who->callsign : QString();
+        r.userId = who->authenticated ? who->userId : QString();
+    }
+    if (!log->add(r)) return false;
+    // The serial sent is used: the next one is past it, for every browser.
+    bool numeric = false;
+    const int stx = r.stx.toInt(&numeric);
+    if (numeric && stx >= s.serialNext) { s.serialNext = qMin(stx + 1, 99999); contestSessionSave(s); }
+    sendJsonToAll(QJsonObject{{"type", "contestQsoAdded"}, {"contest", session}, {"qso", qsoJson(r)},
+                              {"count", log->count()}, {"serialNext", s.serialNext}});
+    // The remote logger is the station's, as for the station log: on a
+    // shared station a contest worked under another call is not forwarded.
+    if (!sharedMode_ || isClubCall(r.stationCall)) wsjtxSendQso(r);
+    return true;
+}
+
+bool webServer::contestQsoUpdate(const QString &session, const QString &id, QsoRecord r, const AccessPrincipal *who)
+{
+    Logbook *log = contestLog(session);
+    const QsoRecord *stored = log ? log->find(id) : nullptr;
+    if (!stored) return false;
+    r.userId = stored->userId;
+    r.stationCall = stored->stationCall;
+    r.operatorCall = stored->operatorCall;
+    r.contestId = stored->contestId;
+    if (r.sentExch.isEmpty()) r.sentExch = stored->sentExch;
+    if (!log->update(id, r)) return false;
+    const QsoRecord now = *log->find(id);
+    sendJsonToAll(QJsonObject{{"type", "contestQsoUpdated"}, {"contest", session}, {"qso", qsoJson(now)}});
+    if (sharedMode_ && who && access_) access_->audit("qso-edit", logWho(who), id + " " + now.call + " (" + contestSessions_[session].title + ")");
+    return true;
+}
+
+bool webServer::contestQsoRemove(const QString &session, const QString &id, const AccessPrincipal *who)
+{
+    Logbook *log = contestLog(session);
+    const QsoRecord *stored = log ? log->find(id) : nullptr;
+    if (!stored) return false;
+    const QString call = stored->call;
+    if (!log->remove(id)) return false;
+    sendJsonToAll(QJsonObject{{"type", "contestQsoDeleted"}, {"contest", session}, {"id", id}, {"count", log->count()}});
+    if (sharedMode_ && who && access_) access_->audit("qso-delete", logWho(who), id + " " + call + " (" + contestSessions_[session].title + ")");
+    return true;
+}
+
+// GET/POST /api/v1/contest/sessions, GET/PUT/DELETE .../<id>,
+// GET .../<id>/log, GET .../<id>/adif, POST .../<id>/merge,
+// GET/PUT /api/v1/contest/active.  Levels with --shared: Access::restCapability.
+void webServer::handleContestSessionsRequest(QTcpSocket *socket, const QString &method, const QString &path, const QByteArray &body)
+{
+    const AccessPrincipal *who = restPrincipal_;
+    if (contestDir_.isEmpty()) {
+        sendRestResponse(socket, 503, QJsonObject{{"error", "Contest logs are unavailable (the directory could not be created)"}});
+        return;
+    }
+    // A body that is not a JSON object is refused, not read as "no changes".
+    bool bodyOk = true;
+    QJsonObject in;
+    if (!body.isEmpty()) {
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(body, &err);
+        bodyOk = err.error == QJsonParseError::NoError && doc.isObject();
+        in = doc.object();
+    }
+    const bool write = method == "PUT" || method == "POST";
+    if (write && !bodyOk) {
+        sendRestResponse(socket, 400, QJsonObject{{"error", "Body must be a JSON object"}});
+        return;
+    }
+
+    if (path == "/api/v1/contest/active") {
+        if (method == "GET") {
+            sendRestResponse(socket, 200, QJsonObject{{"active", contestActive_}});
+        } else if (write) {
+            if (!in.value("id").isString() && !in.value("id").isNull()) {
+                sendRestResponse(socket, 400, QJsonObject{{"error", "id: a session id, or \"\" for the station log"}});
+                return;
+            }
+            const QString id = in.value("id").toString();
+            if (!id.isEmpty() && !contestSessions_.contains(id)) {
+                sendRestResponse(socket, 404, QJsonObject{{"error", "No such contest"}});
+                return;
+            }
+            contestSetActive(id, who);
+            sendRestResponse(socket, 200, QJsonObject{{"active", contestActive_}});
+        } else {
+            sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        }
+        return;
+    }
+
+    if (path == "/api/v1/contest/sessions") {
+        if (method == "GET") {
+            QJsonObject out = contestSessionsJson();
+            out.remove("type");
+            sendRestResponse(socket, 200, out);
+        } else if (method == "POST") {
+            if (contestSessions_.size() >= 500) {
+                sendRestResponse(socket, 409, QJsonObject{{"error", "Too many contest sessions: remove some first"}});
+                return;
+            }
+            ContestSession s;
+            QString error;
+            if (!contestSessionFill(s, in.contains("session") ? in.value("session").toObject() : in, &error)) {
+                sendRestResponse(socket, 400, QJsonObject{{"error", error}});
+                return;
+            }
+            do {
+                s.id = QUuid::createUuid().toString(QUuid::Id128).left(12);
+            } while (contestSessions_.contains(s.id));
+            s.created = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+            if (!contestSessionSave(s)) {
+                sendRestResponse(socket, 500, QJsonObject{{"error", "Cannot write the contest session"}});
+                return;
+            }
+            contestSessions_.insert(s.id, s);
+            if (sharedMode_ && access_) access_->audit("contest-new", logWho(who), s.title + " as " + s.callsign);
+            qInfo().noquote() << "Contest:" << s.title << "created (" + s.contest + ", " + s.callsign + ")";
+            contestSessionsChanged();
+            sendRestResponse(socket, 201, QJsonObject{{"session", contestSessionJson(s)}});
+        } else {
+            sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        }
+        return;
+    }
+
+    // /api/v1/contest/sessions/<id>[/log|/adif|/merge]
+    const QStringList parts = path.mid(QStringLiteral("/api/v1/contest/sessions/").size()).split('/');
+    const QString id = parts.value(0);
+    const QString sub = parts.value(1);
+    if (parts.size() > 2 || !contestSessionIdValid(id) || !contestSessions_.contains(id)) {
+        sendRestResponse(socket, 404, QJsonObject{{"error", "No such contest"}});
+        return;
+    }
+    ContestSession &s = contestSessions_[id];
+    Logbook *log = contestLog(id);
+    if (!log) {
+        sendRestResponse(socket, 500, QJsonObject{{"error", "Cannot open the contest log"}});
+        return;
+    }
+    if (sub.isEmpty()) {
+        if (method == "GET") {
+            sendRestResponse(socket, 200, QJsonObject{{"session", contestSessionJson(s)}});
+        } else if (method == "PUT") {
+            ContestSession next = s;
+            QString error;
+            const QJsonObject src = in.contains("session") ? in.value("session").toObject() : in;
+            if (!contestSessionFill(next, src, &error)) {
+                sendRestResponse(socket, 400, QJsonObject{{"error", error}});
+                return;
+            }
+            // The exchange of the contacts already made belongs to the
+            // contest they were made in.
+            if (next.contest != s.contest && log->count() > 0) {
+                sendRestResponse(socket, 409, QJsonObject{{"error", "This log has contacts: its contest cannot be changed"}});
+                return;
+            }
+            if (!contestSessionSave(next)) {
+                sendRestResponse(socket, 500, QJsonObject{{"error", "Cannot write the contest session"}});
+                return;
+            }
+            s = next;
+            if (sharedMode_ && access_) access_->audit("contest-edit", logWho(who), s.title + " as " + s.callsign);
+            contestSessionsChanged();
+            sendRestResponse(socket, 200, QJsonObject{{"session", contestSessionJson(s)}});
+        } else if (method == "DELETE") {
+            contestSessionRemove(id, who);
+            sendRestResponse(socket, 200, QJsonObject{{"status", "removed"}});
+        } else {
+            sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        }
+        return;
+    }
+    if (sub == "log" && method == "GET") {
+        QJsonArray entries;
+        for (const QsoRecord &r : log->all()) entries.append(qsoJson(r));
+        sendRestResponse(socket, 200, QJsonObject{{"session", contestSessionJson(s)}, {"entries", entries}});
+        return;
+    }
+    if (sub == "adif" && method == "GET") {
+        sendHttpResponse(socket, 200, "OK", "text/plain; charset=utf-8", log->toAdif(false, false));
+        return;
+    }
+    if (sub == "merge" && method == "POST") {
+        // Copy the contest's contacts into the station log; those already
+        // there (same date, time, call, frequency, mode) are skipped.
+        const int total = log->count();
+        const int added = logbook_.merge(log->all());
+        if (added) logbookReset();
+        if (sharedMode_ && access_) access_->audit("contest-merge", logWho(who), QString("%1: %2 added of %3").arg(s.title).arg(added).arg(total));
+        qInfo().noquote() << "Contest:" << s.title << "copied to the station log," << added << "added of" << total;
+        sendRestResponse(socket, 200, QJsonObject{{"added", added}, {"skipped", total - added}});
+        return;
+    }
+    sendRestResponse(socket, sub == "log" || sub == "adif" || sub == "merge" ? 405 : 404,
+                     QJsonObject{{"error", sub == "log" || sub == "adif" || sub == "merge" ? "Method not allowed" : "Not found"}});
 }
 
 void webServer::configureLogbook(const QString &logbookOverride,

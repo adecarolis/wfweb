@@ -154,6 +154,10 @@ public slots:
     // Where received SSTV pictures are kept (--sstv-dir, SstvDir= in the
     // settings file, default <data dir>/sstv); runs once on the web thread.
     void configureSstvDir(const QString &sstvDirOverride);
+    // Where contest sessions and their logs are kept (--contest-dir,
+    // ContestDir= in the settings file, default <data dir>/contests); runs
+    // once on the web thread.
+    void configureContestDir(const QString &contestDirOverride);
     // --cert/--key (or Web/CertFile, Web/KeyFile): serve this certificate
     // instead of the generated self-signed one.  Must run before init().
     void configureTls(const QString &certFile, const QString &keyFile);
@@ -543,6 +547,32 @@ private:
     bool removeContestClip(const QString &name);
     void rebuildContestClipsIndex();
     static bool contestClipNameValid(const QString &name);
+    // Contest sessions: a contest being worked, with its own callsign, sent
+    // exchange, Cabrillo header and its own log file (<id>.json + <id>.adi
+    // under contestDir_).  At most one is active: the one the Entry window
+    // keys for and logs into; none = the station log.  What a contest *is*
+    // (exchange, dupes, Cabrillo) lives in the page's contest-catalog.mjs;
+    // the server stores and stamps.
+    struct ContestSession {
+        QString id, contest, title, callsign, created;
+        QJsonObject sent;       // field -> value, as the catalogue names them
+        QJsonObject cabrillo;   // header lines: operator, power, club, name, ...
+        int serialNext = 1;
+    };
+    static bool contestSessionIdValid(const QString &id);
+    QJsonObject contestSessionJson(const ContestSession &s) const;
+    QJsonObject contestSessionsJson() const;     // {type, sessions[], active}
+    void contestSessionsChanged();               // persist the active id, tell every browser
+    bool contestSessionFill(ContestSession &s, const QJsonObject &in, QString *error) const;
+    bool contestSessionSave(const ContestSession &s);
+    Logbook *contestLog(const QString &id) const;   // opened on first use; nullptr = no such session
+    QString contestIdFor(const ContestSession &s) const;   // ADIF CONTEST_ID
+    void contestSetActive(const QString &id, const AccessPrincipal *who);
+    bool contestSessionRemove(const QString &id, const AccessPrincipal *who);
+    bool contestQsoAdd(const QString &session, QsoRecord &r, const AccessPrincipal *who);
+    bool contestQsoUpdate(const QString &session, const QString &id, QsoRecord r, const AccessPrincipal *who);
+    bool contestQsoRemove(const QString &session, const QString &id, const AccessPrincipal *who);
+    void handleContestSessionsRequest(QTcpSocket *socket, const QString &method, const QString &path, const QByteArray &body);
     // Validates RIFF/WAVE, PCM 1, mono, 16-bit, 12000 Hz; returns the length
     // of the data chunk in milliseconds, or -1 with `error` set.
     static int contestClipWavMs(const QByteArray &wav, QString *error);
@@ -887,6 +917,10 @@ private:
     ContestKeyerConfig contestKeyer_;
     QString contestClipsDir_;
     QJsonObject contestClips_;          // name -> {source, voice, ms, updated}
+    QString contestDir_;                // contest sessions and logs; empty = unavailable
+    QMap<QString, ContestSession> contestSessions_;
+    QString contestActive_;             // session id, empty = the station log
+    mutable QHash<QString, QSharedPointer<Logbook>> contestLogs_;   // opened on first use
     bool reporterEnabled = false;       // FreeDV Reporter toggle
     bool pskReporterEnabled = false;    // pskreporter.info toggle (FT8/FT4)
     bool digiActive = false;            // browser DIGI panel open (FT8/FT4)

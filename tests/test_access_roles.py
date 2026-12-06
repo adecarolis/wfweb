@@ -235,6 +235,14 @@ def test_tx_audio_from_a_listener_is_dropped_once(srv):
     ("op", "PUT", "/api/v1/contest/keyer", {"sentExchange": "5NN 05"}, 200),
     ("con", "DELETE", "/api/v1/contest/clips/f1.wav", None, 403),
     ("op", "DELETE", "/api/v1/contest/clips/f1.wav", None, 404),
+    # A contest session is the admin's (its callsign); which one is worked, the operator's.
+    ("lis", "GET", "/api/v1/contest/sessions", None, 200),
+    ("op", "POST", "/api/v1/contest/sessions", {"contest": "ARRL-160"}, 403),
+    ("op", "DELETE", "/api/v1/contest/sessions/abcdef123456", None, 403),
+    ("op", "POST", "/api/v1/contest/sessions/abcdef123456/merge", None, 403),
+    ("con", "PUT", "/api/v1/contest/active", {"id": ""}, 403),
+    ("op", "PUT", "/api/v1/contest/active", {"id": ""}, 200),
+    ("clubadmin", "DELETE", "/api/v1/contest/sessions/abcdef123456", None, 404),
     ("op", "GET", "/api/v1/shared/users", None, 403),
     # Accounts are managed from a logged-in browser, not with a token.
     ("clubadmin", "GET", "/api/v1/shared/users", None, 403),

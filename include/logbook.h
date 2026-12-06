@@ -41,6 +41,11 @@ struct QsoRecord {
     QString stx;
     QString srx;
     QString exch;
+    // A contest session's log (webServer's contest sessions): contestId is
+    // ADIF's CONTEST_ID, sentExch the whole exchange sent without the report
+    // ("CT", "7 A 72 EMA"), written as STX_STRING.  Empty in the station log.
+    QString contestId;
+    QString sentExch;
     int     df = -1;    // digi audio offset in Hz, <0 = not set
     // UTC stamp (yyyyMMddTHHmmssZ) of the export that included this record,
     // persisted as APP_WFWEB_EXPORTED.  Empty = not exported yet ("new").
@@ -118,6 +123,9 @@ public:
     bool open(const QString &path);
     const QString &path() const { return path_; }
     int count() const { return records_.size(); }
+    // Every record, oldest first.  For a contest session's log, which is a
+    // weekend's contacts; the station log is paged (page()), never handed out.
+    const QList<QsoRecord> &all() const { return records_; }
 
     bool add(QsoRecord &r);                       // assigns r.id if empty
     bool update(const QString &id, QsoRecord r);  // r.id is replaced by id

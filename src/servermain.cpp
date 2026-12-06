@@ -109,6 +109,8 @@ servermain::servermain(const QString settingsFile, const cmdLineOverrides& overr
                                   Q_ARG(bool, cliOverrides.remoteLogDecodes));
         QMetaObject::invokeMethod(web, "configureSstvDir", Qt::QueuedConnection,
                                   Q_ARG(QString, cliOverrides.sstvDir));
+        QMetaObject::invokeMethod(web, "configureContestDir", Qt::QueuedConnection,
+                                  Q_ARG(QString, cliOverrides.contestDir));
         // Both before init(): the certificate is loaded there, and the first
         // connection must already be gated.
         QMetaObject::invokeMethod(web, "configureTls", Qt::QueuedConnection,

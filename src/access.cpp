@@ -163,6 +163,11 @@ Access::Cap Access::restCapability(const QString &method, const QString &pathIn)
     // who runs the contest (the seat, in the gate), like setContestKeyer.
     if (path == QLatin1String("/api/v1/contest/keyer") || path.startsWith(QLatin1String("/api/v1/contest/clips/")))
         return Cap::Tx;
+    // Which contest is being worked is the operator's to switch (the seat);
+    // a contest session itself -- its callsign, its log copied into the
+    // station log, its removal -- is the station's: admin, by the default below.
+    if (path == QLatin1String("/api/v1/contest/active"))
+        return Cap::Tx;
     // /api/v1/station, /api/v1/cw/macros, /api/v1/shared/*, anything new
     return Cap::Admin;
 }
@@ -1511,7 +1516,7 @@ static const struct { const char *family; const char *kind; } kAuditFamilies[] =
     {"login", "login"}, {"logout", "login"}, {"connect", "login"}, {"disconnect", "login"},
     {"kick", "login"}, {"password", "login"}, {"token", "login"},
     {"setup", "admin"}, {"recovery", "admin"}, {"user", "admin"}, {"users", "admin"}, {"policy", "admin"},
-    {"qso", "log"}, {"log", "log"},
+    {"qso", "log"}, {"log", "log"}, {"contest", "log"},
 };
 
 QString Access::auditKind(const QString &event)

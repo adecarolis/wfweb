@@ -115,6 +115,14 @@ int main()
             && Access::restCapability("DELETE", "/api/v1/contest/clips/f1.wav") == Cap::Tx
             && Access::restCapability("GET", "/api/v1/contest/clips/f1.wav") == Cap::View
             && Access::restCapability("PUT", "/api/v1/contest/other") == Cap::Admin, "contest keyer over REST is operate");
+    require(Access::restCapability("PUT", "/api/v1/contest/active") == Cap::Tx && Access::restCapability("PUT", "/api/v1/contest/active/") == Cap::Tx
+            && Access::restCapability("GET", "/api/v1/contest/sessions") == Cap::View
+            && Access::restCapability("POST", "/api/v1/contest/sessions") == Cap::Admin
+            && Access::restCapability("PUT", "/api/v1/contest/sessions/abcdef123456") == Cap::Admin
+            && Access::restCapability("DELETE", "/api/v1/contest/sessions/abcdef123456") == Cap::Admin
+            && Access::restCapability("POST", "/api/v1/contest/sessions/abcdef123456/merge") == Cap::Admin,
+            "a contest session is the admin's, which one is worked the operator's");
+    require(Access::auditKind("contest-open") == "log" && Access::auditKind("contest-merge") == "log", "contest events are log events");
     require(Access::restCapability("POST", "/api/v1/new/thing") == Cap::Admin, "unknown write fails closed");
     {
         const QStringList denied = Access::commandsDeniedTo(Access::Role::Listen);

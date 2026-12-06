@@ -683,3 +683,68 @@ def test_audit_lines(srv):
     assert has("qso-delete", "guest@", "DX5EE") and has("qso-delete", "clubadmin@", "OLD1A")
     assert has("log-import", "clubadmin@")
     assert has("user-updated", "guest", "onair=own")
+
+
+def test_contest_session_under_shared(srv):
+    """A contest session is the admin's to make (its callsign is station
+    identity); working it is the operator's with the seat; its QSOs carry
+    the contest's call and the account that logged them."""
+    body = {"contest": "ARRL-160", "title": "ARRL 160", "callsign": "W1TEST", "sent": {"section": "CT"}}
+    for name in ("mem", "guest", "lis"):
+        assert rest(srv, "POST", "/api/v1/contest/sessions", name, body).status_code == 403, name
+    r = rest(srv, "POST", "/api/v1/contest/sessions", "clubadmin", body)
+    assert r.status_code == 201, r.text
+    sid = r.json()["session"]["id"]
+    assert rest(srv, "PUT", f"/api/v1/contest/sessions/{sid}", "mem", {"callsign": "W1MEM"}).status_code == 403
+    assert rest(srv, "DELETE", f"/api/v1/contest/sessions/{sid}", "mem").status_code == 403
+    assert rest(srv, "GET", "/api/v1/contest/sessions", "lis").json()["sessions"][0]["callsign"] == "W1TEST"
+    assert rest(srv, "PUT", "/api/v1/contest/active", "lis", {"id": sid}).status_code == 403
+    assert rest(srv, "PUT", "/api/v1/contest/active", "mem", {"id": sid}).status_code == 200, "the seat is free: an operator opens the contest"
+
+    socks = {n: open_ws(srv, n)[0] for n in ("clubadmin", "mem", "guest", "lis")}
+    try:
+        take_seat(socks["mem"])
+        assert rest(srv, "PUT", "/api/v1/contest/active", "guest", {"id": ""}).status_code == 409, "not while somebody else has the seat"
+        for w in socks.values():
+            drain(w)
+        send(socks["mem"], "qsoLogged", contest=sid, qso=qso("DX9ZZ", "120000", mode="CW", band="160M", freq=1825000,
+                                                             sentExch="CT", exch="EMA", stationCall="EVIL1", operator="EVIL2"))
+        qid = None
+        for name, w in socks.items():
+            added = of_type(w, "contestQsoAdded")
+            assert added is not None, f"{name} sees the contest QSO"
+            q = added["qso"]
+            qid = q["id"]
+            assert q["stationCall"] == "W1TEST" and q["contestId"] == "ARRL-160" and q["exch"] == "EMA", q
+            assert q["userId"] == srv.ids["mem"] and q["operator"] not in ("EVIL2", ""), q
+        assert not any(m.get("type") == "qsoAdded" for w in socks.values() for m in drain(w)), "nothing for the station log"
+
+        assert denied_for(socks["lis"], "qsoLogged", contest=sid, qso=qso("DX9YY", "120100")) is not None
+        d = denied_for(socks["guest"], "updateQso", contest=sid, id=qid, qso=qso("DX9ZX", "120000"))
+        assert d is not None and d["need"] == "owner", "another operator's contest QSO is not theirs to change"
+        send(socks["mem"], "updateQso", contest=sid, id=qid, qso=qso("DX9ZY", "120000", mode="CW", band="160M", freq=1825000,
+                                                                     sentExch="CT", exch="WMA"))
+        upd = of_type(socks["clubadmin"], "contestQsoUpdated")
+        assert upd is not None and upd["qso"]["call"] == "DX9ZY" and upd["qso"]["stationCall"] == "W1TEST"
+        assert upd["qso"]["userId"] == srv.ids["mem"], "an edit keeps who logged it"
+        release_seat(socks["mem"])
+    finally:
+        for w in socks.values():
+            w.close()
+
+    assert not srv.sink.saw(b"DX9ZZ"), "a contest QSO under another call is not the station's to forward"
+    assert rest(srv, "POST", f"/api/v1/contest/sessions/{sid}/merge", "mem").status_code == 403
+    r = rest(srv, "POST", f"/api/v1/contest/sessions/{sid}/merge", "clubadmin")
+    assert r.status_code == 200 and r.json() == {"added": 1, "skipped": 0}, r.text
+    assert rest(srv, "PUT", "/api/v1/contest/active", "mem", {"id": ""}).status_code == 200
+    assert rest(srv, "DELETE", f"/api/v1/contest/sessions/{sid}", "clubadmin").status_code == 200
+
+    lines = (srv.shared_dir / "audit.log").read_text().splitlines()
+
+    def has(event, *needles):
+        return any(f" {event} " in ln and all(n in ln for n in needles) for ln in lines)
+
+    assert has("contest-new", "clubadmin@", "ARRL 160", "W1TEST")
+    assert has("contest-open", "mem@", "ARRL 160") and has("contest-close", "mem@", "ARRL 160")
+    assert has("qso-edit", "mem@", "DX9ZY", "ARRL 160")
+    assert has("contest-merge", "clubadmin@", "1 added of 1") and has("contest-remove", "clubadmin@", "ARRL 160")

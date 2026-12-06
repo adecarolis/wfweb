@@ -158,6 +158,7 @@ cmd_up() {
         local log="$SCRATCH/wfweb_${i}.log"
         local logbook="$SCRATCH/logbook_${i}.adi"
         local sstvdir="$SCRATCH/sstv_${i}"
+        local contestdir="$SCRATCH/contest_${i}"
         local pidfile="$SCRATCH/wfweb_${i}.pid"
         local shared_args=()
         if [[ -n "${TESTRIG_SHARED:-}" ]]; then
@@ -176,6 +177,7 @@ cmd_up() {
                 -l "$log" \
                 --logbook "$logbook" \
                 --sstv-dir "$sstvdir" \
+                --contest-dir "$contestdir" \
                 --no-remote-log \
                 -p "$web" \
                 --lan 127.0.0.1 \

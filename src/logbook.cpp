@@ -66,6 +66,8 @@ QsoRecord QsoRecord::normalized() const
     r.stx       = qsoToken(stx).left(32);
     r.srx       = qsoToken(srx).left(32);
     r.exch      = qsoText(exch).left(128);
+    r.contestId = qsoToken(contestId).left(32).toUpper();
+    r.sentExch  = qsoText(sentExch).left(128);
     r.freq      = freq > 0 ? freq : 0;
     r.df        = df;
     r.exported  = qsoToken(exported).left(20);
@@ -94,6 +96,8 @@ QsoRecord QsoRecord::fromJson(const QJsonObject &in, const QString &id)
     r.stx       = in.value("stx").toVariant().toString();
     r.srx       = in.value("srx").toVariant().toString();
     r.exch      = in.value("exch").toString();
+    r.contestId = in.value("contestId").toString();
+    r.sentExch  = in.value("sentExch").toString();
     r.freq      = in.value("freq").toVariant().toLongLong();
     r.exported  = in.value("exported").toString();   // round-trips through edits
     if (in.value("df").isDouble())
@@ -126,6 +130,8 @@ QJsonObject QsoRecord::toJson() const
     put("stx", stx);
     put("srx", srx);
     put("exch", exch);
+    put("contestId", contestId);
+    put("sentExch", sentExch);
     put("exported", exported);
     if (df >= 0) o["df"] = df;
     return o;
@@ -160,11 +166,13 @@ QByteArray QsoRecord::toAdif(bool appFields) const
     field("MY_GRIDSQUARE", grid);
     field("STATION_CALLSIGN", stationCall);
     field("OPERATOR", operatorCall);
+    field("CONTEST_ID", contestId);
     // ADIF keeps numeric serials apart from text exchanges: STX / SRX are
     // Number fields, STX_STRING / SRX_STRING the free text.
     static const QRegularExpression digits(QStringLiteral("^\\d+$"));
-    if (digits.match(stx).hasMatch()) field("STX", stx);
-    else                              field("STX_STRING", stx);
+    // A contest log carries the whole sent exchange next to the serial.
+    if (digits.match(stx).hasMatch()) { field("STX", stx); field("STX_STRING", sentExch); }
+    else                              field("STX_STRING", sentExch.isEmpty() ? stx : sentExch);
     QString srxString = exch;
     if (digits.match(srx).hasMatch()) {
         field("SRX", srx);
@@ -229,6 +237,8 @@ QList<QsoRecord> Logbook::parseAdif(const QByteArray &data)
             r.stx       = QString::fromUtf8(fields.contains("STX") ? fields.value("STX") : fields.value("STX_STRING"));
             r.srx       = QString::fromUtf8(fields.value("SRX"));
             r.exch      = QString::fromUtf8(fields.contains("SRX_STRING") ? fields.value("SRX_STRING") : fields.value("SRX"));
+            r.contestId = QString::fromUtf8(fields.value("CONTEST_ID"));
+            if (!r.contestId.isEmpty()) r.sentExch = QString::fromUtf8(fields.value("STX_STRING"));
             r.freq      = qRound64(fields.value("FREQ").toDouble() * 1e6);
             r.exported  = QString::fromUtf8(fields.value("APP_WFWEB_EXPORTED"));
             if (fields.contains("APP_WFWEB_DF"))
