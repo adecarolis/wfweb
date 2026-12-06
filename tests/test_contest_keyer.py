@@ -43,6 +43,20 @@ def test_contest_clips_sim():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_contest_catalog_sim():
+    """Contest catalogue and export: the table, received exchanges from both
+    sides, dupe rules, Cabrillo and ADIF (contest-catalog.mjs, contest-export.mjs)."""
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    result = subprocess.run(
+        ["node", str(ROOT / "tests" / "contest_catalog_sim.mjs")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_both_pages_load_contest_panel():
     """Both forks load the shared panel module and its stylesheet."""
     for fork in ("web", "web-standalone"):
@@ -55,6 +69,7 @@ def test_both_pages_load_contest_panel():
 def test_build_plumbing_lists_contest_files():
     qrc = (ROOT / "resources" / "web.qrc").read_text(encoding="utf-8")
     static = (ROOT / "tools" / "build-static.sh").read_text(encoding="utf-8")
-    for f in ("contest-keyer.mjs", "contest-clips.mjs", "contest-panel.mjs", "contest-panel.css", "voice-tts.mjs"):
+    for f in ("contest-keyer.mjs", "contest-clips.mjs", "contest-catalog.mjs", "contest-export.mjs", "contest-store.mjs",
+              "contest-panel.mjs", "contest-panel.css", "voice-tts.mjs"):
         assert f'alias="{f}"' in qrc, f
         assert f in static, f

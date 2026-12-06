@@ -47,6 +47,9 @@
         <file alias="js8-panel.mjs">web-shared/js8-panel.mjs</file>
         <file alias="contest-keyer.mjs">web-shared/contest-keyer.mjs</file>
         <file alias="contest-clips.mjs">web-shared/contest-clips.mjs</file>
+        <file alias="contest-catalog.mjs">web-shared/contest-catalog.mjs</file>
+        <file alias="contest-export.mjs">web-shared/contest-export.mjs</file>
+        <file alias="contest-store.mjs">web-shared/contest-store.mjs</file>
         <file alias="contest-panel.mjs">web-shared/contest-panel.mjs</file>
         <file alias="contest-panel.css">web-shared/contest-panel.css</file>
         <file alias="voice-tts.mjs">web-shared/voice-tts.mjs</file>
