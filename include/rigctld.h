@@ -104,7 +104,10 @@ enum rig_errcode_e {
     RIG_BUSBUSY,		/*!< Collision on the bus */
     RIG_EARG,		/*!< NULL RIG handle or any invalid pointer parameter in get arg */
     RIG_EVFO,		/*!< Invalid VFO */
-    RIG_EDOM		/*!< Argument out of domain of func */
+    RIG_EDOM,		/*!< Argument out of domain of func */
+    RIG_EDEPRECATED,	/*!< Function deprecated */
+    RIG_ESECURITY,		/*!< Security error */
+    RIG_EPOWER		/*!< Rig not powered on */
 };
 
 class rigCtlD : public QTcpServer
@@ -226,6 +229,7 @@ private:
     int getSubCommand(QStringList& response, bool extended, const commandStruct cmd, const subCommandStruct sub[], QStringList params);
     int dumpState(QStringList &response, bool extended);
     int dumpCaps(QStringList &response, bool extended);
+    bool rigIsOff();
     int setClock(const QStringList& params);
     int getClock(QStringList& response);
     QStringList buildPrefixes(commandStruct cmd, bool extended);
