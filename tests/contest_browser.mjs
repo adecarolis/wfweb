@@ -238,6 +238,19 @@ try {
   await page.click('#contestWipeBtn');
   await shot(page, 'contest-entry');
 
+  // ---- a decoded callsign pressed fills CALL -------------------------------------------
+  const drawDecoded = () => { CWDecoder.state.textBuffer = 'CQ TEST DE W1AW/1 K3LR K3LR 599 '; CWDecoder.state.pendingText = 'N2IC/P'; CWDecoder.redraw(); };
+  const linked = await page.evaluate((draw) => { new Function('return (' + draw + ')()')(); return [...document.querySelectorAll('#cwDecoderText .cw-decoded-call')].map(e => e.dataset.call).join(); }, drawDecoded.toString());
+  check(linked === 'K3LR,K3LR,N2IC/P', 'decoded calls are links, the pending one and a /P too, the contest call is not: ' + linked);
+  await page.focus('#contestExch');
+  await page.evaluate((draw) => { new Function('return (' + draw + ')()')();
+    document.querySelector('#cwDecoderText .cw-decoded-call').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true })); }, drawDecoded.toString());
+  await settle();
+  check((await page.inputValue('#contestCall')) === 'K3LR' && (await page.evaluate(() => window.contestKeyerState().fields.call)) === 'K3LR' && (await page.evaluate(() => document.activeElement.id)) === 'contestCall',
+        'a press on K3LR puts it in CALL, with the keyboard');
+  await page.click('#contestWipeBtn');
+  await page.evaluate(() => { CWDecoder.state.textBuffer = ''; CWDecoder.state.pendingText = ''; CWDecoder.redraw(); });
+
   // ---- one editor: EDIT then a key ----------------------------------------------------
   await page.click('#contestEditBtn');
   await page.focus('#contestCall');

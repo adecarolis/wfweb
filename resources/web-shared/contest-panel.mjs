@@ -1292,6 +1292,13 @@ function init() {
     window.contestKeyerVisible = () => P.visible;
     window.contestKeyerDocked = () => P.docked;                 // its rows are in the CW bar
     window.contestKeyerFocus = () => { if (P.visible) focusField(); };
+    // A callsign pressed in the CW decoder's text (cw-decoder.js).
+    window.contestKeyerSetCall = (call) => {
+        if (!P.visible) return false;
+        keyer.setField('call', String(call || '').toUpperCase());
+        focusField('call');
+        return true;
+    };
     // The server refused our key (TX inhibit, a closed band) or the seat went.
     window.contestKeyerRefused = () => {
         if (!(P.lastState && (P.lastState.sending || P.lastState.holding))) return;

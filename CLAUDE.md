@@ -1890,6 +1890,13 @@ the CW bar before the tick sees the new mode). `closeOtherModes('cw')`
 leaves a docked panel alone (`contestKeyerDocked()`), `resizeCanvases()`
 skips a docked `#contestBar` (it is counted with the CW bar), and
 `focusCwInput()` hands the focus to `contestKeyerFocus()`.
+**A decoded callsign pressed fills CALL** (`cw-decoder.js`: the contest
+entry line's through `contestKeyerSetCall` while docked, the QSO field
+otherwise). On `pointerdown`, not `click`: the text line is redrawn on
+every decoder pass and a redraw between press and release leaves a click
+with no span to land on. The pending tail is linked too, and a stroked
+call (`W1AW/1`, `N2IC/P`, `callIn`); the call we are on the air with is
+not (`ownCall`: the contest's while docked).
 **One message editor.** `openMacroEditor({title, hint, text, upper,
 onSave, onClear})` in both `index.html` is the CW bar's `#cwMacroEditor`
 opened for another client. In the contest rows EDIT then a key (button or
