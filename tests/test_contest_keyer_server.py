@@ -13,7 +13,7 @@ import json
 import pytest
 import requests
 
-from wsclient import _ws_connect
+from conftest import ws_connect as _ws_connect
 
 
 KEYS = ["voice", "cw", "contest", "sentExchange", "serialNext", "cutNumbers", "voiceName",

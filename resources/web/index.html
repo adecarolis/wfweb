@@ -5337,7 +5337,7 @@ function sendRefused(cmd) {
     if (accessState.denied[cmd]) return true;
     return !!(seatState.enabled && !seatState.mine && accessState.needsSeat[cmd]);
 }
-window.sendRefused = sendRefused;   // rtty-panel.js asks before its automatic AFSK
+window.sendRefused = sendRefused;   // rtty-panel.js asks before its automatic AFSK; contest-panel.mjs before it keys
 function sendQuiet(obj) {
     if (obj && sendRefused(obj.cmd)) return false;
     return send(obj);
@@ -5785,6 +5785,8 @@ function handleMessage(msg) {
             // button does not go on saying "TX LOCKED" for three minutes.
             if (msg.cmd === 'setPTT') { pttSentHere = false; dropPttLatch(); }
             if (msg.cmd === 'enableMic' && (micEnabled || micStarting)) stopMic();
+            // The contest keyer stops its message instead of playing it to nobody.
+            if (/^(setPTT|enableMic|sendCW|txAudio)$/.test(msg.cmd) && window.contestKeyerRefused) window.contestKeyerRefused();
             break;
         case 'seat':
             seatState = msg;
@@ -5801,6 +5803,7 @@ function handleMessage(msg) {
             pttSentHere = false;
             dropPttLatch();
             if (micEnabled || micStarting) stopMic();
+            if (window.contestKeyerRefused) window.contestKeyerRefused();
             break;
         case 'seatNotice':
             accessToast(msg.text);
@@ -11326,7 +11329,7 @@ function adoptContestKeyer(keyer) {
     if (typeof window.contestKeyerAdopt === 'function') window.contestKeyerAdopt(keyer);
     else window.pendingContestKeyer = keyer;
 }
-window.contestKeyerPersist = function(keyer) { send({ cmd: 'setContestKeyer', keyer: keyer }); };
+window.contestKeyerPersist = function(keyer, auto) { (auto ? sendQuiet : send)({ cmd: 'setContestKeyer', keyer: keyer }); };
 // The clip library index (letters files) lives on the server too; the page
 // fetches the clips over REST and learns of changes from this broadcast.
 function adoptContestClips(clips) {

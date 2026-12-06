@@ -64,6 +64,8 @@ const char *const kControlCommands[] = {
     "setScopeMode", "setScopeEdges", "setCWSpeed", "recallMemory", "setFreeDV", "setFreeDVTxGain",
     "setFreeDVMonitor", "packetEnable", "packetSetMode", "setDigiActive", "reportDigiSpot",
     "aprsClearStations",
+    // Breadcrumbs the contest keyer's TX path writes into the server log.
+    "clientLog",
     // The seat itself: asking for it, giving it up, answering a request.
     "seatTake", "seatRelease", "seatHandover", "seatCancel", "seatAccept", "seatPrivate",
 };
@@ -73,6 +75,10 @@ const char *const kTxCommands[] = {
     "termFileSend", "termFileAbort", "termXferAccept", "termXferReject",
     // The log is what an operator writes after a QSO.
     "qsoLogged", "updateQso", "deleteQso",
+    // The contest keyer's messages, exchange and next serial number: the
+    // serial moves on with every QSO, so they are the operator's, with the
+    // seat, not station configuration like the CW macros.
+    "setContestKeyer",
 };
 const char *const kAdminCommands[] = {
     "setPower", "disconnectLan", "reconnectLan", "writeMemory", "renameMemory", "clearMemory",
@@ -83,7 +89,7 @@ const char *const kAdminCommands[] = {
 };
 // Control / Tx commands that do not need the seat.
 const char *const kSeatExempt[] = {
-    "setDigiActive", "reportDigiSpot", "setTxMeter",
+    "setDigiActive", "reportDigiSpot", "setTxMeter", "clientLog",
     // Correcting or removing a QSO one logged does not act on the radio.
     "updateQso", "deleteQso",
     "seatTake", "seatRelease", "seatHandover", "seatCancel", "seatAccept", "seatPrivate", "seatClear",
@@ -153,6 +159,10 @@ Access::Cap Access::restCapability(const QString &method, const QString &pathIn)
     }
     if (path.startsWith(QLatin1String("/api/v1/sstv/images")))
         return Cap::Control;
+    // The contest keyer's set and its recorded clips go with the operator
+    // who runs the contest (the seat, in the gate), like setContestKeyer.
+    if (path == QLatin1String("/api/v1/contest/keyer") || path.startsWith(QLatin1String("/api/v1/contest/clips/")))
+        return Cap::Tx;
     // /api/v1/station, /api/v1/cw/macros, /api/v1/shared/*, anything new
     return Cap::Admin;
 }
@@ -160,7 +170,8 @@ Access::Cap Access::restCapability(const QString &method, const QString &pathIn)
 bool Access::txInhibitExempt(const QString &cmd)
 {
     static const QSet<QString> set{QStringLiteral("qsoLogged"), QStringLiteral("updateQso"),
-                                   QStringLiteral("deleteQso"), QStringLiteral("stopCW")};
+                                   QStringLiteral("deleteQso"), QStringLiteral("stopCW"),
+                                   QStringLiteral("setContestKeyer")};
     return set.contains(cmd);
 }
 

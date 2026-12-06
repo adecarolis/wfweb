@@ -254,11 +254,16 @@ class VoiceTx {
             this.ctx.resume().catch(() => {});
             if (this.ctx.state !== 'running') { this._fail('TAP TO ARM AUDIO', 'TX AudioContext is ' + this.ctx.state + ' — press a key or tap the panel first'); return; }
         }
+        // Mod input → USB / LAN, like TUNE and FT8.  Not a `digital` key: this
+        // is speech, and the rig's COMP and TX filter are meant for it.
+        // Shared Station: send() answers false when this role, or the seat,
+        // does not allow it (and says why): nothing is streamed then.
+        const send = host('send');
+        if (send && send({ cmd: 'enableMic', value: true }) === false) { this._fail('TX REFUSED'); return; }
         if (this.endTimer) { clearTimeout(this.endTimer); this.endTimer = null; }   // back to back: PTT never dropped
         else { this.micWasOn = !!window.micEnabled; this.chunks = 0; this.pttOn = false; }
         this.open = true;
         this.seq = (window.digiTxSeq | 0);
-        const send = host('send'); if (send) send({ cmd: 'enableMic', value: true });   // mod input → USB / LAN, like TUNE and FT8
         window.activeDigiTxHalt = this.haltFn;
         this.start = this._ensureNode().then(() => this._post(new Float32Array(Math.round(this.ctx.sampleRate * LEAD_SILENCE_MS / 1000))));
         this.start.catch((e) => { this.panel.warn('TX audio: ' + (e && e.message || e)); this.panel.keyer.stop(); });
@@ -381,6 +386,7 @@ class CwSender {
         return new Promise((resolve) => {
             const k = this._keyer();
             if (!k) { this.panel.setStatus('NO CW KEYER', 'warn'); resolve(); return; }
+            if (txRefused('sendCW')) { this.panel.setStatus('TX REFUSED', 'warn'); setTimeout(() => this.panel.keyer.stop(), 0); resolve(); return; }
             const n = k.sendText(text + ' ');
             if (!n) { resolve(); return; }
             // Done when the model's clock reaches the end of what was queued.
@@ -399,8 +405,9 @@ class CwSender {
         this.panel.setStatus('IDLE');
     }
     hold() {
+        const send = host('send');
+        if (send && send({ cmd: 'setPTT', value: true }) === false) { this.panel.setStatus('TX REFUSED', 'warn'); return; }
         this.held = true;
-        const send = host('send'); if (send) send({ cmd: 'setPTT', value: true });
         this.panel.setStatus('TX HOLD', 'tx');
     }
     wpm() { return Number(window.cwSpeed) || 20; }
@@ -412,7 +419,7 @@ class CwSender {
         const send = host('send'); if (send) send({ cmd: 'setCWSpeed', wpm });
     }
     // Ctrl+K in CW: characters go to the rig as typed (the CW bar's CHR mode).
-    typed(chars) { const k = this._keyer(); if (k && chars) k.sendText(chars); }
+    typed(chars) { const k = this._keyer(); if (k && chars && !txRefused('sendCW')) k.sendText(chars); }
     backspace() { const k = this._keyer(); return !!(k && k.backspace()); }
 }
 
@@ -427,12 +434,23 @@ const P = {
     store: null, genBusy: new Map(), genAll: null, rec: null, recAll: null, clipCache: new Map()
 };
 
+// Shared Station (server build): would the page refuse this command for the
+// role or the seat?  Asked before the CW keyer model is started, which would
+// otherwise sound and show a message the rig never keys; the empty command
+// handed to send() is refused there and puts the reason on screen.
+function txRefused(cmd) {
+    const refused = host('sendRefused');
+    if (!refused || !refused(cmd)) return false;
+    const send = host('send'); if (send) send({ cmd, text: '' });
+    return true;
+}
+
 function warn(msg) { console.warn('[CONTEST] ' + msg); clientLog('warn: ' + msg); }
 // Breadcrumbs into the server log (server build only): the operator's
 // browser is often a phone or a Mac on the LAN whose console nobody sees.
 function clientLog(text) {
     if (!P.serverStore) return;
-    const send = host('send'); if (send) send({ cmd: 'clientLog', text: 'contest: ' + text });
+    const send = host('sendQuiet') || host('send'); if (send) send({ cmd: 'clientLog', text: 'contest: ' + text });
 }
 
 function setStatus(text, kind) {
@@ -446,9 +464,11 @@ function setStatus(text, kind) {
 function loadLocal() {
     try { const s = localStorage.getItem('wfContestKeyer'); return s ? JSON.parse(s) : null; } catch (e) { return null; }
 }
-function persist(cfg) {
+// `auto`: not the operator's doing (a server with no set adopting this page's
+// defaults), so a page that may not store it stays silent about it.
+function persist(cfg, auto) {
     const f = host('contestKeyerPersist');
-    if (f) { f(cfg); return; }
+    if (f) { f(cfg, auto === true); return; }
     try { localStorage.setItem('wfContestKeyer', JSON.stringify(cfg)); } catch (e) {}
 }
 function loadLevel() { const v = parseFloat(localStorage.getItem('wfContestTxLevel')); return isFinite(v) ? v : 0.5; }
@@ -1096,13 +1116,19 @@ function init() {
 
     window.toggleContestBar = () => { if (P.visible) close(); else open(); };
     window.contestKeyerVisible = () => P.visible;
+    // The server refused our key (TX inhibit, a closed band) or the seat went.
+    window.contestKeyerRefused = () => {
+        if (!(P.lastState && (P.lastState.sending || P.lastState.holding))) return;
+        keyer.stop();
+        setStatus('TX REFUSED', 'warn');
+    };
     window.contestKeyerAdopt = (cfg) => {
         if (!cfg) return;
         keyer.configure(cfg, true);
         // A server that has never stored messages adopts this page's defaults
         // (the CW macros do the same), so REST and other browsers see them.
         const empty = (set) => !set || !Array.isArray(set.run) || (!set.run.some(Boolean) && !(set.sp || []).some(Boolean));
-        if (P.serverStore && empty(cfg.voice) && empty(cfg.cw)) persist(keyer.getConfig());
+        if (P.serverStore && empty(cfg.voice) && empty(cfg.cw)) persist(keyer.getConfig(), true);
         render(keyer.getState());
         if (P.visible && P.kind === 'voice') ensureTts().then(prewarm).catch(() => {});
     };

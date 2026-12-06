@@ -1955,6 +1955,21 @@ only stores the configuration.
 - Never key the real radio from a test: the benches are the standalone
   virtual rig (CW through the virtual rig's keyer buffer, voice with
   `/voice-tts.mjs` stubbed or the real Piper) and the testrig server.
+- **Shared Station**: the keyer's set is the operator's, not station
+  configuration like the CW macros, because the serial moves on with every
+  QSO: `setContestKeyer` and the REST writes (`/api/v1/contest/keyer`,
+  `/contest/clips/`) are Tx level and need the seat; `setContestKeyer` is
+  TX-inhibit exempt (it transmits nothing). `clientLog` is Control and
+  seat-exempt, sent with `sendQuiet`, its text cleaned to one line. The
+  page's automatic push of defaults goes through `contestKeyerPersist(cfg,
+  auto)` -> `sendQuiet`. The panel asks before it keys: the voice path stops
+  when `send({enableMic})` answers `false`, the CW path asks `sendRefused`
+  (`txRefused`) before the keyer model runs; what only the server knows (TX
+  inhibit, a closed band, the seat lost mid-message) comes back as `denied`
+  / `seatLost`, which the page hands to `window.contestKeyerRefused()`.
+  `[CALL]` is `App.callsign.get()`, which under `--shared` is the on-air
+  call. The voice key is **not** `digital: true`: it is speech, COMP and the
+  rig's TX filter stay as the operator set them.
 
 ### Shared station callsign
 - One callsign in the gear dialog feeds CW, FT8/FT4, JS8, FreeDV Reporter, APRS, and

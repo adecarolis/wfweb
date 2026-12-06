@@ -108,6 +108,13 @@ int main()
     require(Access::commandCapability("updateQso") == Cap::Tx && Access::seatExempt("updateQso") && Access::seatExempt("deleteQso")
             && !Access::seatExempt("qsoLogged"), "correcting the log needs no seat, logging does");
     require(Access::restCapability("PUT", "/api/v1/station") == Cap::Admin, "station identity is admin");
+    require(Access::commandCapability("setContestKeyer") == Cap::Tx && !Access::seatExempt("setContestKeyer")
+            && Access::txInhibitExempt("setContestKeyer"), "the contest keyer's set is the operator's, with the seat, TX inhibit or not");
+    require(Access::commandCapability("clientLog") == Cap::Control && Access::seatExempt("clientLog"), "a page's breadcrumb needs no seat");
+    require(Access::restCapability("PUT", "/api/v1/contest/keyer") == Cap::Tx && Access::restCapability("PUT", "/api/v1/contest/clips/f1.wav") == Cap::Tx
+            && Access::restCapability("DELETE", "/api/v1/contest/clips/f1.wav") == Cap::Tx
+            && Access::restCapability("GET", "/api/v1/contest/clips/f1.wav") == Cap::View
+            && Access::restCapability("PUT", "/api/v1/contest/other") == Cap::Admin, "contest keyer over REST is operate");
     require(Access::restCapability("POST", "/api/v1/new/thing") == Cap::Admin, "unknown write fails closed");
     {
         const QStringList denied = Access::commandsDeniedTo(Access::Role::Listen);

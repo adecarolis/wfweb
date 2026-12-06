@@ -1119,6 +1119,8 @@ void webServer::onHttpReadyRead()
                 else if (p.startsWith("/api/v1/logbook")) limit = 4 * 1024 * 1024;        // /exported: its ids
                 else if (p.startsWith("/api/v1/sstv/images")) limit = 6 * 1024 * 1024;    // a 4 MB picture, in base64
                 else if (p.startsWith("/api/v1/shared/users/import")) limit = 2 * 1024 * 1024;
+                else if (p.startsWith("/api/v1/contest/clips/")) limit = 2 * 1024 * 1024;   // a recorded clip (contestClipWavMs)
+                else if (p == "/api/v1/contest/keyer") limit = 256 * 1024;                // four sets of twelve messages
             }
             const int cl = lowerHeaders.indexOf("content-length:");
             if (cl >= 0) {
@@ -3668,7 +3670,10 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
         // A breadcrumb from the page (voice keyer TX path): the operator's
         // browser is often a phone or a Mac on the LAN whose console nobody
         // sees, so the page writes what it did into this log.
-        qInfo().noquote() << "Web: client" << client->peerAddress().toString() << ":" << cmd["text"].toString().left(300);
+        // One line whatever the page sent: no line break, no control byte.
+        QString text = cmd["text"].toString().left(300);
+        for (QChar &ch : text) if (ch.unicode() < 0x20 || ch.unicode() == 0x7f) ch = QLatin1Char(' ');
+        qInfo().noquote() << "Web: client" << (client ? client->peerAddress().toString() : QStringLiteral("-")) << ":" << text;
     }
     else if (type == "getStatus") {
         sendCurrentState(client);

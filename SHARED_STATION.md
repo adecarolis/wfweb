@@ -630,7 +630,9 @@ Every other `/api/v1/` route needs the level in the table above: a `GET`
 is `listen`, a write under `/radio/` is `403` for everyone (the radio is
 read-only over REST), a write to the SSTV gallery is `control`,
 the logbook is `operate`
-(clearing it and importing into it: `admin`), `/station` and `/cw/macros`
+(clearing it and importing into it: `admin`), the contest keyer's set and
+clips (`/contest/keyer`, `/contest/clips/`) are `operate` and, like logging
+a QSO, the seat's while somebody else holds it, `/station` and `/cw/macros`
 are `admin`. Short of it: `403 {"error": "needs operate access", "need":
 "operate"}`. Where visitors are admitted, a request with no cookie and no
 token is answered at the visitor's level. A path is the same route with or
