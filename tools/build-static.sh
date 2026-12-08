@@ -51,7 +51,7 @@ for f in cw-decoder.js cw-decoder-stft.js cw-decoder-utils.js cw-decoder-worker.
          theme.css js8-panel.css js8-panel.mjs js8.mjs \
          digi-msg.js rtty.js rtty-panel.js rtty-panel.css rtty-decoder-worker.js \
          sstv-panel.js sstv-panel.css sstv-worker.js \
-         contest-keyer.mjs contest-clips.mjs contest-catalog.mjs contest-export.mjs contest-store.mjs \
+         contest-keyer.mjs contest-clips.mjs clip-bench.mjs contest-catalog.mjs contest-export.mjs contest-store.mjs \
          contest-panel.mjs contest-log.mjs contest-panel.css voice-tts.mjs; do
     cp "$SHARED/$f" "$DIST/"
 done
@@ -80,6 +80,9 @@ cp "$SHARED"/lamejs/lame.min.js "$SHARED"/lamejs/LICENSE "$DIST/lamejs/"
 mkdir -p "$DIST/piper"
 cp "$SHARED"/piper/*.js "$SHARED"/piper/*.mjs "$SHARED"/piper/*.wasm "$SHARED"/piper/*.data \
    "$SHARED"/piper/voices.json "$SHARED"/piper/LICENSE.* "$SHARED"/piper/COPYING.* "$DIST/piper/"
+# Contest keyer: the default letter clips (tools/build-contest-letters.py).
+mkdir -p "$DIST/contest-letters"
+cp "$SHARED"/contest-letters/*.wav "$SHARED"/contest-letters/phrases.json "$SHARED"/contest-letters/README.md "$DIST/contest-letters/"
 # WASM modem(s) — only included if already built. tools/build-direwolf-wasm.sh
 # is a separate one-off step (requires Emscripten); a missing dist/wasm/* is
 # treated as "this build doesn't include packet" rather than a hard error.

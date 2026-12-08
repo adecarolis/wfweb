@@ -129,8 +129,70 @@
 .contest-clip.voice { border-color: var(--mode-accent-dim); }
 .contest-clip.mic { border-color: var(--state-ok); }
 .contest-clip.stale { border-color: var(--state-warn); }
-.contest-clip.recording { border-color: var(--state-error); box-shadow: 0 0 0 1px var(--state-error); }
-.contest-clip.arming { border-color: var(--state-warn); box-shadow: 0 0 0 1px var(--state-warn); }
+.contest-clip { cursor: pointer; }
+.contest-clip.selected { border-color: var(--mode-accent); box-shadow: 0 0 0 1px var(--mode-accent); background: var(--bg-bar); }
+.contest-clip.word { grid-template-columns: 1fr; }
+.contest-clip.word .contest-clip-key { grid-row: auto; overflow: hidden; text-overflow: ellipsis; }
+.contest-clip.word .contest-clip-btns { grid-column: 1; }
+.contest-clip-grid.words { max-height: 22vh; }
+.contest-clip-head { color: var(--text-dim); font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: 0.06em; }
+.contest-clip-none { color: var(--text-faint); font-size: var(--fs-xs); font-style: italic; grid-column: 1 / -1; }
+.contest-word-row input.wf-field { width: 16ch; text-transform: uppercase; }
+
+/* Editor: the clip bench (clip-bench.mjs) -- the selected word, its
+   waveform with a start and an end handle, REC / PLAY / SAVE */
+.clip-bench {
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 8px 10px;
+    border: var(--border-w) solid var(--mode-accent-dim);
+    border-radius: var(--radius);
+    background: var(--bg-raised);
+    outline: none;
+}
+.clip-bench:focus-within { border-color: var(--mode-accent); }
+.clip-bench.recording { border-color: var(--state-error); box-shadow: 0 0 0 1px var(--state-error); }
+.clip-bench .hidden { display: none; }
+.clip-bench-head { display: flex; align-items: baseline; gap: 10px; min-height: 30px; }
+.clip-bench-key { font-family: var(--font-mono); font-size: var(--fs-md); color: var(--mode-accent); }
+.clip-bench-word { font-size: var(--fs-lg, 20px); font-weight: var(--fw-bold); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip-bench-info { flex: 1; color: var(--text-faint); font-family: var(--font-mono); font-size: var(--fs-xs); }
+.clip-bench-rx { align-self: center; padding: 2px 8px; font-size: var(--fs-xs); }
+.clip-bench-wave {
+    position: relative; height: 96px;
+    border: var(--border-w) solid var(--border-col); border-radius: var(--radius);
+    background: var(--bg);
+    touch-action: none; user-select: none;
+}
+.clip-bench-wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+.clip-bench-handle {
+    position: absolute; top: 0; bottom: 0; width: 18px; margin-left: -9px;
+    cursor: ew-resize; outline: none; touch-action: none;
+}
+.clip-bench-handle::before { content: ''; position: absolute; top: 0; bottom: 0; left: 8px; width: 2px; background: var(--state-warn); }
+.clip-bench-handle::after {
+    content: ''; position: absolute; top: 0; left: 2px; width: 14px; height: 14px;
+    background: var(--state-warn); border-radius: 0 0 3px 3px;
+}
+.clip-bench-handle.end::after { top: auto; bottom: 0; border-radius: 3px 3px 0 0; }
+.clip-bench-handle.active::before, .clip-bench-handle.active::after { background: var(--mode-accent); }
+.clip-bench-handle:focus-visible::after { box-shadow: 0 0 0 2px var(--text); }
+.clip-bench-empty {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--text-faint); font-size: var(--fs-sm); pointer-events: none;
+}
+.clip-bench-meter { height: 4px; border-radius: 2px; background: var(--border-col); overflow: hidden; }
+.clip-bench-meter i { display: block; height: 100%; width: 0; background: var(--state-ok); transition: width 60ms linear; }
+.clip-bench-meter i.hot { background: var(--state-error); }
+.clip-bench-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.clip-bench-btns .wf-btn { padding: 6px 12px; }
+.clip-bench-btns .wf-btn:disabled { opacity: 0.4; cursor: default; }
+.clip-bench-btns .wf-btn.danger { background: var(--state-error); border-color: var(--state-error); color: #000; }
+.clip-bench-next { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-dim); margin-left: auto; }
+.clip-bench-next input { accent-color: var(--mode-accent); }
+.clip-bench-hint { color: var(--text-faint); font-size: var(--fs-xs); }
+.clip-bench-status { min-height: 1.3em; color: var(--text-dim); font-family: var(--font-mono); font-size: var(--fs-xs); }
+.clip-bench-status.warn { color: var(--state-warn); font-weight: var(--fw-bold); }
+@media (pointer: coarse) { .clip-bench-hint { display: none; } .clip-bench-handle { width: 32px; margin-left: -16px; } .clip-bench-handle::before { left: 15px; } .clip-bench-handle::after { left: 9px; } }
 .editor-progress#contestEdClipsStatus { color: var(--state-warn); font-weight: var(--fw-bold); }
 .contest-clip-key { grid-row: 1 / 3; font-family: var(--font-mono); font-size: var(--fs-md); color: var(--mode-accent); min-width: 2ch; }
 .contest-clip-word { color: var(--text); font-weight: var(--fw-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -139,7 +201,6 @@
 .contest-clip.missing .contest-clip-meta { color: var(--text-faint); font-style: italic; }
 .contest-clip-btns { grid-column: 1 / 3; display: flex; gap: 4px; margin-top: 4px; }
 .contest-clip-btns .wf-btn.sq { min-width: 30px; min-height: 26px; padding: 2px 6px; }
-.contest-clip.recording [data-act="rec"] { background: var(--state-error); color: #000; border-color: var(--state-error); }
 
 /* Ctrl+K ad-lib box */
 .contest-kb { padding: 0 10px 6px; }

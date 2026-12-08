@@ -49,7 +49,7 @@ function makeRig(clock) {
     rig.lang = 'en';
     rig.synth = (marked, rate) => {
         const text = plainSpoken(marked, rig.lang);
-        rig.synths.push({ text, rate });
+        rig.synths.push({ text, rate, marked });
         const words = text.split(/\s+/).filter(Boolean).length;
         const ms = Math.round(words * 60 * 100 / rate);
         const pcm = new Float32Array(Math.max(1, ms * 12));
@@ -523,6 +523,40 @@ console.log('--- {TX} hold');
     check(rig.begins === 1 && rig.holds === 1 && rig.ends === 0 && k.getState().holding, '{TX} keys the rig and holds it');
     k.stop();
     check(rig.stops === 1 && !k.getState().holding, 'Esc releases it');
+}
+
+console.log('--- words recorded whole');
+{
+    const clock = new Clock(), rig = makeRig(clock), k = makeKeyer(clock, rig);
+    const marks = (m) => (m.match(/\u2045=[^|]+\|/g) || []).map(x => x.slice(2, -1));
+    const all = () => Array.from(new Set(rig.synths.map(x => x.marked))).join(' ');      // the keyer asks twice: at queue time and to send
+    k.enter(); await clock.advance(5000);
+    check(marks(rig.synths[rig.synths.length - 1].marked).length === 0, 'no word clips: nothing is marked as a word');
+    const plain = rig.texts()[0];
+    rig.reset();
+    k.setWordClips(['k1fm', '59', 'CQ']);
+    k.enter(); await clock.advance(5000);
+    const m1 = rig.synths[rig.synths.length - 1].marked;
+    check(JSON.stringify(marks(m1)) === JSON.stringify(['CQ', 'K1FM', 'K1FM']), 'F1 with clips for CQ and my call: ' + marks(m1).join(' '));
+    check(rig.texts()[0] === plain, 'and it reads the same with the clips off: ' + rig.texts()[0]);
+    rig.reset();
+    k.setField('call', 'w1aw'); k.enter(); await clock.advance(5000);
+    const m2 = all();
+    check(JSON.stringify(marks(m2)) === JSON.stringify(['59']) && /\u2045W 1 A W\u2046/.test(m2), 'his call is spelled, the report is the word: ' + m2);
+    rig.reset();
+    k.sendText('cq 59 Contest'); await clock.advance(5000);
+    const m3 = rig.synths[rig.synths.length - 1].marked;
+    check(JSON.stringify(marks(m3)) === JSON.stringify(['CQ', '59']), 'typed text uses them too, whatever the case: ' + m3);
+    rig.reset();
+    k.setWordClips(['W1AW']);
+    k.setField('call', 'w1aw'); k.sendKey(5, { allowEmpty: true }); await clock.advance(5000);
+    check(marks(all()).join() === 'W1AW', 'a clip for the station being worked is used for "!": ' + all());
+    k.setWordClips([]);
+    rig.reset(); k.setField('call', 'w1aw'); k.sendKey(5, { allowEmpty: true }); await clock.advance(5000);
+    check(marks(all()).length === 0 && /\u2045W 1 A W\u2046/.test(all()), 'a word clip removed: spelled again: ' + all());
+    rig.kind = 'cw'; k.setWordClips(['K1FM', 'CQ']);
+    rig.reset(); k.sendKey(1, { allowEmpty: true }); await clock.advance(20000);
+    check(rig.cw.sent.length && rig.cw.sent.every(t => t.indexOf('\u2045') < 0), 'the CW keyer never sees a word marker: ' + rig.cw.sent[0]);
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');

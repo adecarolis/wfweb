@@ -108,7 +108,8 @@ def test_clip_rejects_bad_wav_and_names(rest_url):
     assert "A" not in _index(rest_url)
 
     # Bad names: lower case, two letters, path tricks, wrong extension.
-    for bad in ("a", "AB", "A_ALT", "..", "%2e%2e%2fx", "index", "10", "A.mp3"):
+    for bad in ("a", "AB", "A_ALT", "..", "%2e%2e%2fx", "index", "10", "A.mp3",
+                "w_", "w_K", "w_k1fm", "w_K1FM.", "w_A_B", "w_" + "A" * 17, "W_K1FM", "w_K1/FM"):
         r = _put(rest_url, bad, _wav(100))
         assert r.status_code in (400, 404), bad
     assert requests.put(f"{base}/A", data=_wav(100), timeout=5).status_code in (400, 404)
@@ -119,6 +120,34 @@ def test_clip_rejects_bad_wav_and_names(rest_url):
     r = _put(rest_url, "A", _wav(80000))                                # 1.92 MB
     assert r.status_code == 200 and r.json()["clips"]["A"]["ms"] == 80000
     requests.delete(f"{base}/A.wav", timeout=5)
+
+
+def test_word_clips(rest_url):
+    """A whole word in one recording: w_<WORD>, listed and served like a
+    letter, and capped in number since the names are the client's."""
+    base = _base(rest_url)
+    try:
+        for name in ("w_K1FM", "w_59", "w_CQ", "w_F-K1FM", "w_" + "A" * 16):
+            r = _put(rest_url, name, _wav(300), source="mic")
+            assert r.status_code == 200, (name, r.text)
+            assert r.json()["clips"][name]["source"] == "mic"
+        got = requests.get(f"{base}/w_K1FM.wav", timeout=5)
+        assert got.status_code == 200 and got.content == _wav(300)
+        # the cap counts word clips only, and replacing one is always allowed
+        have = sum(1 for n in _index(rest_url) if n.startswith("w_"))
+        for i in range(200 - have):
+            assert _put(rest_url, f"w_X{i:03d}", _wav(20)).status_code == 200
+        r = _put(rest_url, "w_ONEMORE", _wav(20))
+        assert r.status_code == 400 and "Too many" in r.json()["error"]
+        assert _put(rest_url, "w_K1FM", _wav(250)).status_code == 200
+        assert _put(rest_url, "Q", _wav(100)).status_code == 200
+        assert requests.delete(f"{base}/w_59.wav", timeout=5).status_code == 200
+        assert _put(rest_url, "w_ONEMORE", _wav(20)).status_code == 200
+    finally:
+        for name in list(_index(rest_url)):
+            if name.startswith("w_") or name == "Q":
+                requests.delete(f"{base}/{name}.wav", timeout=5)
+    assert not any(n.startswith("w_") for n in _index(rest_url))
 
 
 def test_clip_change_is_broadcast(wfweb_instance, rest_url):

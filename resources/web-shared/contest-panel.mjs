@@ -44,7 +44,8 @@
 //   window.toggleContestBar(), window.contestKeyerVisible(), window.contestKeyerAdopt(cfg)
 import { ContestKeyer, VOICE_KEYS, CUT_STYLES, splitMcLine, joinMcLine, parseMc, formatMc, plainSpoken, clipWord } from '/contest-keyer.mjs';
 import { sessions, openSessionForm, setEntryWindow, formListeners } from '/contest-log.mjs';
-import { CLIP_KEYS, CLIP_RATE, parseSpoken, assemble, conditionClip, normalize, resample, createServerStore, createIdbStore, isStale } from '/contest-clips.mjs';
+import { CLIP_KEYS, CLIP_RATE, parseSpoken, assemble, conditionClip, normalize, createServerStore, createIdbStore, isStale, isWordKey, wordKey, clipFileName, decodeWav, phrasePlan } from '/contest-clips.mjs';
+import { createClipBench } from '/clip-bench.mjs';
 
 const MARKUP = `
         <div id="contestBar" class="contest-bar mode-contest wf-panel hidden">
@@ -103,14 +104,20 @@ const EDITOR_MARKUP = `
                     <span class="editor-progress" id="contestEdSetHint"></span>
                 </div>
                 <div id="contestEdClipsPane" class="contest-clips-pane hidden">
-                    <div class="editor-hint">Calls, reports and serials are spelled from one short clip per word, spliced with fixed gaps, like N1MM's letters files. The clips come from the voice (each word alone) and you can record any of them in your own voice: click ● and say the word, click again or wait 3 s. Stored on the server (standalone: in this browser).</div>
+                    <div class="editor-hint">Calls, reports and serials are spelled from one short clip per word, spliced with fixed gaps, like N1MM's letters files. A default set comes with wfweb and you can record any of them yourself: pick a word, REC, move the two handles if the cut is not right, SAVE. A WORD is a whole word in one clip (your call, 59, CQ): wherever a message says that word, the clip is played instead of spelling it. Stored on the server (standalone: in this browser).</div>
                     <div class="editor-row">
                         <label><input id="contestEdClipsOn" type="checkbox"> Spell from clips</label>
-                        <button id="contestEdRecordAll" class="wf-btn" type="button" title="Record every word in turn">RECORD ALL</button>
-                        <button id="contestEdRegen" class="wf-btn" type="button" title="Generate again from the current voice (recorded clips are kept)">REGENERATE VOICE CLIPS</button>
-                        <button id="contestEdRecStop" class="wf-btn danger hidden" type="button">STOP</button>
+                        <button id="contestEdRegen" class="wf-btn" type="button" title="Put the default clips back (recorded clips are kept)">RESTORE DEFAULT CLIPS</button>
                         <span class="editor-progress" id="contestEdClipsStatus"></span>
                     </div>
+                    <div id="contestClipBench"></div>
+                    <div class="editor-row contest-word-row">
+                        <span class="contest-clip-head">WORDS</span>
+                        <input id="contestWordNew" class="wf-field" maxlength="16" placeholder="K1FM, 59, CQ…" autocomplete="off" autocapitalize="characters" spellcheck="false">
+                        <button id="contestWordAdd" class="wf-btn" type="button" title="Put this word on the bench, ready to record">ADD WORD</button>
+                    </div>
+                    <div class="contest-clip-grid words" id="contestWordGrid"></div>
+                    <div class="contest-clip-head">LETTERS AND DIGITS</div>
                     <div class="contest-clip-grid" id="contestClipGrid"></div>
                 </div>
                 <div class="editor-hint">A whole message set as text (one key at a time: EDIT in the window, then the key). One message per line, <code>Label,text</code>: twelve Run keys, then twelve S&amp;P keys (N1MM .mc format — paste yours, one file per mode).
@@ -451,7 +458,7 @@ const P = {
     tts: null, ttsMod: null, loadedVoice: null, loading: null, voiceList: null, cachedList: null,
     shift: false, status: 'IDLE', statusKind: '', longPress: null, lastState: null, serverStore: false,
     kind: null, modeTimer: null, kbLast: '', edTab: 'voice', edStash: {},
-    store: null, genBusy: new Map(), genAll: null, rec: null, recAll: null, clipCache: new Map()
+    store: null, genBusy: new Map(), genAll: null, bench: null, newWords: null, clipCache: new Map()
 };
 
 // Shared Station (server build): would the page refuse this command for the
@@ -537,21 +544,23 @@ function synth(marked, ratePct) {
     return job;
 }
 async function synthOnce(marked, ratePct) {
-    const tts = await ensureTts();
     const cfg = P.keyer.getConfig();
     const rate = ratePct / 100;
     if (P.statusKind !== 'tx') setStatus('SYNTH', 'busy');
     try {
         const segs = parseSpoken(marked);
-        if (cfg.clips === false || !segs.some(sg => sg.clips)) return await tts.synth(plainSpoken(marked, P.keyer.lang), { rate });
+        if (cfg.clips === false) return await (await ensureTts()).synth(plainSpoken(marked, P.keyer.lang), { rate });
         const cacheKey = cfg.voiceName + '|' + rate + '|' + marked;
         const hit = P.clipCache.get(cacheKey);
         if (hit) return hit;
-        // the text pieces are brought to the clips' level, so a spelled call
-        // does not jump out of the sentence
+        // The voice is asked for only by the pieces that need it: a message
+        // made of recorded words and letters goes out with no voice model
+        // loaded at all.  The text pieces are brought to the clips' level, so
+        // a spelled call does not jump out of the sentence.
         const pcm = await assemble(segs, {
-            tts: async (t) => normalize(await tts.synth(t, { rate })),
-            clip: (k) => clipFor(k)
+            tts: async (t) => (await stockPhrase(t)) || normalize(await (await ensureTts()).synth(t, { rate })),
+            clip: (k) => clipFor(k),
+            word: (k) => P.store.get(k).catch(() => null)      // a word recorded whole; without it the splicer says seg.tts
         });
         if (P.clipCache.size > 48) P.clipCache.delete(P.clipCache.keys().next().value);
         P.clipCache.set(cacheKey, pcm);
@@ -564,7 +573,7 @@ function prewarm() {
     const clipsOn = P.keyer.getConfig().clips !== false;
     for (let n = 1; n <= 4; n++) {
         const m = P.keyer.keyMarked(n, false, 'voice'); if (!m) continue;
-        if (clipsOn) parseSpoken(m).forEach(sg => { if (sg.tts) texts.push(sg.tts); });
+        if (clipsOn) parseSpoken(m).forEach(sg => { if (sg.tts && !sg.word) texts.push(sg.tts); });
         else texts.push(plainSpoken(m, P.keyer.lang));
     }
     const rate = P.keyer.getConfig().rate / 100;
@@ -577,19 +586,65 @@ function prewarm() {
 // voice, is made on the spot: the word alone through Piper, trimmed and
 // normalised, stored for everyone.  A recorded clip (source mic) is never
 // replaced by generation.
+// A generated clip is stamped with the voice and the way it was made, so a
+// better recipe replaces the library by itself (isStale).
+const CLIP_GEN = '#4', STOCK_LETTERS = 'letters-2';
+function stockLetters() { return (P.keyer.lang || 'en') === 'en'; }
+function voiceTag() { return stockLetters() ? STOCK_LETTERS : (P.keyer.getConfig().voiceName || '') + CLIP_GEN; }
+function clipIndex() { return P.store && P.store._lastIndex ? P.store._lastIndex : {}; }
 async function clipFor(key) {
     const ix = await P.store.index();
-    const voice = P.keyer.getConfig().voiceName;
-    if (ix[key] && !isStale(ix[key], voice)) { const pcm = await P.store.get(key); if (pcm && pcm.length) return pcm; }
+    if (ix[key] && !isStale(ix[key], voiceTag())) { const pcm = await P.store.get(key); if (pcm && pcm.length) return pcm; }
     return generateClip(key);
 }
+// Free text in the voice of the letters: the wording of the default
+// messages ("CQ contest", "thanks", "again?") is shipped as whole phrases,
+// and other text is spliced from a shipped vocabulary of contest words
+// when every word of it is there (phrasePlan); only text with a word
+// outside it is the Piper voice's.
+function stockPhrase(text) {
+    if (!stockLetters()) return Promise.resolve(null);
+    if (!P.phrases) P.phrases = fetch('/contest-letters/phrases.json').then(r => r.ok ? r.json() : null).catch(() => null);
+    if (!P.phrasePcm) P.phrasePcm = new Map();
+    const load = async (file) => {
+        if (!P.phrasePcm.has(file)) {
+            const r = await fetch('/contest-letters/' + file);
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            P.phrasePcm.set(file, conditionClip(decodeWav(await r.arrayBuffer()).pcm, CLIP_RATE));
+        }
+        return P.phrasePcm.get(file);
+    };
+    return P.phrases.then(async (table) => {
+        const plan = phrasePlan(text, table);
+        if (!plan) return null;
+        const parts = await Promise.all(plan.map(p => load(p.file)));
+        let n = 0;
+        parts.forEach((pcm, i) => { n += pcm.length + Math.round(plan[i].gapMs * CLIP_RATE / 1000); });
+        const out = new Float32Array(n);
+        let at = 0;
+        parts.forEach((pcm, i) => { out.set(pcm, at); at += pcm.length + Math.round(plan[i].gapMs * CLIP_RATE / 1000); });
+        return out;
+    }).catch(() => null);
+}
+// The default clip of a word.  English: the letters set shipped with wfweb
+// (contest-letters/, made once by tools/build-contest-letters.py with a
+// model that can say a word on its own).  The Piper voice cannot: "Mike."
+// came out in 170 to 335 ms and was heard as "Life", stretched or cut out of
+// a sentence it was no better (a local Whisper read 30 of the 52 words
+// back, 2026-12-06).  Other languages have no shipped set and still get the
+// voice's own word.
 function generateClip(key) {
     if (P.genBusy.has(key)) return P.genBusy.get(key);
-    const voice = P.keyer.getConfig().voiceName;
+    const voice = voiceTag();
     const job = (async () => {
-        const tts = await ensureTts();
-        const word = clipWord(key, P.keyer.lang);
-        const raw = await tts.synth(word + '.', { rate: 1 });          // the word alone, a full stop for a falling tone
+        let raw;
+        if (stockLetters()) {
+            const r = await fetch('/contest-letters/' + clipFileName(key) + '.wav');
+            if (!r.ok) throw new Error('default clip ' + key + ': HTTP ' + r.status);
+            raw = decodeWav(await r.arrayBuffer()).pcm;
+        } else {
+            raw = await (await ensureTts()).synth(clipWord(key, P.keyer.lang) + '.', { rate: 1 });
+        }
         const pcm = conditionClip(raw, CLIP_RATE);
         if (!pcm.length) throw new Error('empty clip for ' + key);
         await P.store.put(key, pcm, { source: 'tts', voice });
@@ -605,7 +660,7 @@ function generateAll(force) {
     if (P.genAll) return P.genAll;
     P.genAll = (async () => {
         try {
-            const voice = P.keyer.getConfig().voiceName;
+            const voice = voiceTag();
             let made = 0, todo = [];
             const ix = await P.store.index();
             for (const k of CLIP_KEYS) if (force ? (!ix[k] || ix[k].source === 'tts') : (!ix[k] || isStale(ix[k], voice))) todo.push(k);
@@ -613,18 +668,21 @@ function generateAll(force) {
                 if (!P.visible && !$('contestEditor').classList.contains('visible')) break;
                 while (P.lastState && P.lastState.sending) await new Promise(r => setTimeout(r, 200));
                 try { await generateClip(todo[i]); made++; } catch (e) { warn('clip ' + todo[i] + ': ' + (e && e.message || e)); }
-                clipsStatus('generating ' + (i + 1) + '/' + todo.length);
+                clipsStatus('default clips ' + (i + 1) + '/' + todo.length);
                 renderClipGrid();
             }
-            if (todo.length) clipsStatus(made + ' clips generated');
+            if (todo.length) clipsStatus(made + ' default clips');
         } finally { P.genAll = null; }
     })();
     return P.genAll;
 }
 function clipsStatus(text) { const el = $('contestEdClipsStatus'); if (el) el.textContent = text; }
 
-// Local playback of a clip or an assembled phrase (not on the air).
+// Local playback of a clip or an assembled phrase (not on the air): through
+// the bench's audio session when the CLIPS tab has one, so a ▶ opens no
+// sound device of its own.
 function playLocal(pcm) {
+    if (P.bench && $('contestEditor').classList.contains('visible') && P.edTab === 'clips') { P.bench.playPcm(pcm); return; }
     try {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const buf = ctx.createBuffer(1, pcm.length, CLIP_RATE); buf.copyToChannel(pcm, 0);
@@ -633,84 +691,110 @@ function playLocal(pcm) {
     } catch (e) { warn('playback: ' + (e && e.message || e)); }
 }
 
-// ---- recorder: the operator's own letters files ----------------------------------------
-async function startRecord(key) {
-    if (P.rec) return;
-    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('the browser gives no microphone on this address (needs https, or localhost)');
-    }
-    P.recArming = key; renderClipGrid();
-    clipsStatus('asking for the microphone…');
-    let stream;
-    try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    } finally { P.recArming = null; }
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = ctx.createMediaStreamSource(stream);
-    const proc = ctx.createScriptProcessor(4096, 1, 1);
-    const chunks = [];
-    proc.onaudioprocess = (e) => { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
-    src.connect(proc); proc.connect(ctx.destination);
-    const rec = { key, stream, ctx, proc, chunks, timer: null };
-    P.rec = rec;
-    renderClipGrid();
-    clipsStatus('recording "' + clipWord(key, P.keyer.lang) + '" — click ● again or wait');
-    rec.timer = setTimeout(() => stopRecord(), 3000);
+// ---- the clip bench: record, trim, save (clip-bench.mjs) --------------------------------
+// A tile puts its word on the bench; the bench hands the finished clip back.
+// The words on screen: every recorded word clip, plus the ones added with
+// ADD WORD and not recorded yet.
+function wordKeys() {
+    const set = new Set(P.newWords || []);
+    for (const k of Object.keys(clipIndex())) if (isWordKey(k)) set.add(k);
+    return Array.from(set).sort();
 }
-async function stopRecord() {
-    const rec = P.rec; if (!rec) return;
-    P.rec = null;
-    if (rec.timer) clearTimeout(rec.timer);
-    try { rec.proc.disconnect(); rec.stream.getTracks().forEach(t => t.stop()); await rec.ctx.close(); } catch (e) { /* */ }
-    let n = 0; rec.chunks.forEach(c => n += c.length);
-    const raw = new Float32Array(n); let pos = 0; rec.chunks.forEach(c => { raw.set(c, pos); pos += c.length; });
-    const pcm = conditionClip(resample(raw, rec.ctx.sampleRate, CLIP_RATE), CLIP_RATE);
-    if (pcm.length < CLIP_RATE * 0.05) { clipsStatus('nothing heard for "' + clipWord(rec.key, P.keyer.lang) + '", try again'); renderClipGrid(); return; }
-    await P.store.put(rec.key, pcm, { source: 'mic', voice: '' });
-    P.clipCache.clear();
-    clipsStatus('"' + clipWord(rec.key, P.keyer.lang) + '" recorded, ' + Math.round(pcm.length * 1000 / CLIP_RATE) + ' ms');
-    playLocal(pcm);
-    renderClipGrid();
-    if (P.recAll) {
-        const i = CLIP_KEYS.indexOf(rec.key);
-        if (i >= 0 && i < CLIP_KEYS.length - 1) setTimeout(() => startRecord(CLIP_KEYS[i + 1]).catch(e => { warn('record: ' + e.message); P.recAll = null; renderClipGrid(); }), 700);
-        else { P.recAll = null; renderClipGrid(); }
-    }
+function clipLabel(key) { return isWordKey(key) ? key : clipWord(key, P.keyer.lang); }
+function clipInfo(meta) { return meta ? (meta.source === 'mic' ? 'mic' : 'default') + ' \u00b7 ' + (meta.ms || 0) + ' ms' : 'no clip yet'; }
+function ensureBench() {
+    if (P.bench) return P.bench;
+    P.bench = createClipBench({
+        root: $('contestClipBench'),
+        host: {
+            micStream: () => window.micStream || null,
+            acquireMic: typeof window.acquireMic === 'function' ? () => window.acquireMic() : null,
+            setRxHold: (on) => { if (typeof window.setRxHold === 'function') window.setRxHold(on); }
+        },
+        onSave: async (key, pcm) => {
+            await P.store.put(key, pcm, { source: 'mic', voice: '' });
+            if (P.newWords) P.newWords.delete(key);
+            P.clipCache.clear();
+            syncWordClips();
+            renderClipGrid();
+        },
+        // SAVE goes to the next word, and straight into its take
+        onNext: (key) => {
+            const order = wordKeys().concat(CLIP_KEYS);
+            const i = order.indexOf(key);
+            if (i >= 0 && i < order.length - 1) selectClip(order[i + 1], true);
+        }
+    });
+    return P.bench;
 }
-function recordFailed(e) {
-    const why = 'microphone: ' + (e && (e.message || e.name) || e);
-    clipsStatus(why);
-    setStatus('NO MIC', 'warn');
-    warn(why + ' (' + navigator.userAgent.slice(0, 80) + ')');
+async function selectClip(key, thenRecord) {
+    const bench = ensureBench();
+    const meta = clipIndex()[key];
+    let pcm = null;
+    if (meta) { try { pcm = await P.store.get(key); } catch (e) { clipsStatus('clip ' + key + ': ' + e.message); } }
+    bench.select(key, clipLabel(key), pcm, clipInfo(meta));
     renderClipGrid();
+    bench.focus();
+    if (thenRecord) bench.record();
 }
-function stopRecordAll() { P.recAll = null; if (P.rec) stopRecord(); renderClipGrid(); }
+function closeBench() { if (P.bench) P.bench.close(); }
+// The keyer speaks a word from its clip only when it knows there is one.
+function syncWordClips() {
+    if (P.keyer) P.keyer.setWordClips(Object.keys(clipIndex()).filter(isWordKey));
+}
+function addWord() {
+    const input = $('contestWordNew');
+    const key = wordKey(input.value);
+    if (!key) { clipsStatus('a word is 2 to 16 letters, digits or /'); input.focus(); return; }
+    if (!P.newWords) P.newWords = new Set();
+    P.newWords.add(key);
+    input.value = '';
+    clipsStatus('');
+    selectClip(key);
+}
 
+function clipTile(key, voice) {
+    const meta = clipIndex()[key];
+    const word = isWordKey(key);
+    const tile = document.createElement('div');
+    const state = !meta ? 'missing' : meta.source === 'mic' ? 'mic' : isStale(meta, voice) ? 'stale' : 'voice';
+    tile.className = 'contest-clip ' + state + (word ? ' word' : '') + (P.bench && P.bench.selected() === key ? ' selected' : '');
+    tile.dataset.key = key;
+    tile.innerHTML = '<span class="contest-clip-key">' + escapeHtml(key) + '</span>' +
+        (word ? '' : '<span class="contest-clip-word">' + escapeHtml(clipLabel(key)) + '</span>') +
+        '<span class="contest-clip-meta">' + (meta ? (meta.source === 'mic' ? 'mic' : 'default') + ' \u00b7 ' + (meta.ms || 0) + ' ms' : word ? 'not recorded' : 'missing') + '</span>' +
+        '<span class="contest-clip-btns">' +
+        '<button type="button" class="wf-btn sq" data-act="play" title="Play">\u25b6</button>' +
+        '<button type="button" class="wf-btn sq" data-act="rec" title="Put it on the bench and record">\u25cf</button>' +
+        (word ? '<button type="button" class="wf-btn sq" data-act="del" title="Remove this word: it is spelled again">\u2715</button>'
+            : meta && meta.source === 'mic' ? '<button type="button" class="wf-btn sq" data-act="del" title="Back to the voice clip">\u2715</button>' : '') +
+        '</span>';
+    tile.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-act]');
+        const act = b && b.dataset.act;
+        if (act === 'play') {
+            try { const pcm = word ? await P.store.get(key) : await clipFor(key); if (pcm) { ensureBench(); playLocal(pcm); } else clipsStatus('"' + key + '" is not recorded yet'); }
+            catch (err) { clipsStatus('play: ' + err.message); }
+        } else if (act === 'del') {
+            try {
+                if (clipIndex()[key]) await P.store.remove(key);
+                if (P.newWords) P.newWords.delete(key);
+                P.clipCache.clear(); syncWordClips();
+                if (P.bench && P.bench.selected() === key) P.bench.select(null);
+                renderClipGrid();
+                if (!word) generateClip(key).then(renderClipGrid).catch(() => {});
+            } catch (err) { clipsStatus('remove: ' + err.message); }
+        } else selectClip(key, act === 'rec');
+    });
+    return tile;
+}
 function renderClipGrid() {
-    const grid = $('contestClipGrid'); if (!grid) return;
-    const ix = P.store && P.store._lastIndex ? P.store._lastIndex : {};
-    const voice = P.keyer.getConfig().voiceName;
-    grid.innerHTML = '';
-    for (const key of CLIP_KEYS) {
-        const meta = ix[key];
-        const tile = document.createElement('div');
-        const state = !meta ? 'missing' : meta.source === 'mic' ? 'mic' : isStale(meta, voice) ? 'stale' : 'voice';
-        tile.className = 'contest-clip ' + state + (P.rec && P.rec.key === key ? ' recording' : '') + (P.recArming === key ? ' arming' : '');
-        tile.innerHTML = '<span class="contest-clip-key">' + escapeHtml(key) + '</span>' +
-            '<span class="contest-clip-word">' + escapeHtml(clipWord(key, P.keyer.lang)) + '</span>' +
-            '<span class="contest-clip-meta">' + (meta ? (meta.source === 'mic' ? 'mic' : 'voice') + ' · ' + (meta.ms || 0) + ' ms' : 'missing') + '</span>' +
-            '<span class="contest-clip-btns">' +
-            '<button type="button" class="wf-btn sq" data-act="play" title="Play">▶</button>' +
-            '<button type="button" class="wf-btn sq" data-act="rec" title="Record">●</button>' +
-            (meta && meta.source === 'mic' ? '<button type="button" class="wf-btn sq" data-act="del" title="Back to the voice clip">✕</button>' : '') +
-            '</span>';
-        tile.querySelector('[data-act="play"]').addEventListener('click', async () => { try { playLocal(await clipFor(key)); } catch (e) { clipsStatus('play: ' + e.message); } });
-        tile.querySelector('[data-act="rec"]').addEventListener('click', () => { if (P.rec && P.rec.key === key) stopRecord(); else startRecord(key).catch(recordFailed); });
-        const del = tile.querySelector('[data-act="del"]');
-        if (del) del.addEventListener('click', async () => { await P.store.remove(key); P.clipCache.clear(); renderClipGrid(); generateClip(key).then(renderClipGrid).catch(() => {}); });
-        grid.appendChild(tile);
-    }
-    const stop = $('contestEdRecStop'); if (stop) stop.classList.toggle('hidden', !P.rec && !P.recAll);
+    const grid = $('contestClipGrid'), wgrid = $('contestWordGrid'); if (!grid || !wgrid) return;
+    const voice = voiceTag();
+    grid.innerHTML = ''; wgrid.innerHTML = '';
+    for (const key of wordKeys()) wgrid.appendChild(clipTile(key, voice));
+    if (!wgrid.children.length) wgrid.innerHTML = '<span class="contest-clip-none">none yet: type a word and ADD WORD</span>';
+    for (const key of CLIP_KEYS) grid.appendChild(clipTile(key, voice));
 }
 
 // ---- host glue ----------------------------------------------------------------
@@ -989,9 +1073,10 @@ function showEdTab(kind) {
     $('contestEdTabVoice').classList.toggle('active', kind === 'voice');
     $('contestEdTabClips').classList.toggle('active', clips);
     $('contestEdSetHint').textContent = kind === 'cw' ? 'keyed as written (* ! # {EXCH} {SENTRSTCUT} expand)' : clips ? '' : 'read by the voice (phonetics for calls and numbers)';
-    if (clips) { $('contestEdClipsOn').checked = P.keyer.getConfig().clips !== false; P.store.index().then(() => renderClipGrid()).catch(e => clipsStatus('clips: ' + e.message)); renderClipGrid(); }
+    if (clips) { $('contestEdClipsOn').checked = P.keyer.getConfig().clips !== false; ensureBench(); P.store.index().then(() => renderClipGrid()).catch(e => clipsStatus('clips: ' + e.message)); renderClipGrid(); }
+    else closeBench();                                              // the recording sitting ends with the tab
 }
-function closeEditor() { stopRecordAll(); $('contestEditor').classList.remove('visible'); focusField(); }
+function closeEditor() { closeBench(); $('contestEditor').classList.remove('visible'); focusField(); }
 function fillVoiceSelect(current, voices) {
     const sel = $('contestEdVoice');
     sel.innerHTML = '';
@@ -1223,7 +1308,7 @@ function init() {
     // The clip library: on the server (server build) or in this browser.
     P.store = P.serverStore ? createServerStore() : createIdbStore();
     P.store._lastIndex = {};
-    P.store.onChange((ix) => { P.store._lastIndex = ix || {}; P.clipCache.clear(); renderClipGrid(); });
+    P.store.onChange((ix) => { P.store._lastIndex = ix || {}; P.clipCache.clear(); syncWordClips(); renderClipGrid(); });
     const keyer = new ContestKeyer({
         keyer: () => keyerForMode(window.currentMode),
         synth, tx: P.tx, cw: P.cw,
@@ -1231,6 +1316,8 @@ function init() {
         isDupe, log: logEntry, onState: render, onConfig: persist, warn
     });
     P.keyer = keyer;
+    // the words recorded whole, known before the first message is spoken
+    P.store.index().then(syncWordClips).catch(() => {});
     P.sessionId = ''; P.sessionCall = '';
     sessions.on(() => adoptSession());
     formListeners.onSerialSet = () => adoptSession({ reset: true });
@@ -1269,8 +1356,8 @@ function init() {
     $('contestEdTabCw').addEventListener('click', () => showEdTab('cw'));
     $('contestEdTabVoice').addEventListener('click', () => showEdTab('voice'));
     $('contestEdTabClips').addEventListener('click', () => showEdTab('clips'));
-    $('contestEdRecordAll').addEventListener('click', () => { P.recAll = true; startRecord(CLIP_KEYS[0]).catch((e) => { P.recAll = null; recordFailed(e); }); });
-    $('contestEdRecStop').addEventListener('click', stopRecordAll);
+    $('contestWordAdd').addEventListener('click', addWord);
+    $('contestWordNew').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); addWord(); } });
     $('contestEdRegen').addEventListener('click', () => { P.clipCache.clear(); generateAll(true).then(renderClipGrid); });
     $('contestEdClipsOn').addEventListener('change', (e) => { keyer.configure({ clips: e.target.checked }); persist(keyer.getConfig()); P.clipCache.clear(); });
     $('contestEdSessionBtn').addEventListener('click', () => { const s = sessions.active(); closeEditor(); if (s) openSessionForm(s.id); });
@@ -1319,6 +1406,7 @@ function init() {
     if (window.pendingContestClips) { P.store.adoptIndex(window.pendingContestClips); window.pendingContestClips = null; }
     window.contestKeyerHalt = () => keyer.stop();
     window.contestKeyerState = () => keyer.getState();   // benches and the recorder
+    window.contestClipBenchState = () => (P.bench ? P.bench.state() : null);   // tests/clip_bench_browser.mjs
     P.kind = keyerForMode(window.currentMode);
     adoptSession();
     render(keyer.getState());

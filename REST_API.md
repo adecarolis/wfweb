@@ -207,7 +207,10 @@ per-digit recordings ("letters files"), generated from the Piper voice or
 recorded by the operator in a browser and stored on the server so every
 browser uses the same set: `<data directory>/contest-clips/<name>.wav` plus
 `index.json`. Clip names are `A` … `Z`, `A_alt` … `Z_alt` (a second
-pronunciation, only for some letters), `0` … `9` and `stroke`. A clip is a
+pronunciation, only for some letters), `0` … `9`, `stroke`, and word clips
+`w_<WORD>`: a whole word in one recording (`w_K1FM`, `w_59`, `w_CQ`), two to
+sixteen characters of `A`-`Z` `0`-`9` with `-` for a stroke, played in place
+of spelling that word; at most 200 of them (400 past that). A clip is a
 RIFF/WAVE file, PCM, mono, 16-bit, 12000 Hz, at most 2 MB; anything else is
 refused with 400. The index is `{"<name>": {"source": "tts"|"mic", "voice":
 "<piper voice key or empty>", "ms": <length>, "updated": "<ISO 8601 UTC>"}}`,

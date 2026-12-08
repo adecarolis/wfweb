@@ -178,6 +178,17 @@ try {
     out.progress2 = prog2;
     out.stats5 = tts.stats();
 
+    const again = await tts.synth('Mike.', { rate: 1, noiseW: 0 });
+    await tts.loadVoice(VOICE);          // clears the LRU: the next one is synthesized again
+    const fresh = await tts.synth('Mike.', { rate: 1, noiseW: 0 });
+    out.steady = fresh.length === again.length;
+    // The phonemizer is a main() called again and again; it used to die with
+    // "memory access out of bounds" after 100-200 calls in one page.
+    out.phonCalls = 0; out.phonError = null;
+    try {
+      for (let i = 0; i < 300; i++) { const ph = await tts.phonemize('number ' + i + ' Kilo One Foxtrot Mike'); if (ph.ids.length > 10) out.phonCalls++; }
+    } catch (e) { out.phonError = String(e && e.message || e); }
+
     await tts.deleteVoice(VOICE);
     out.cachedAfterDelete = await tts.cachedVoices();
     out.currentAfterDelete = tts.currentVoice();
@@ -221,6 +232,8 @@ try {
   check(r.stats4.cacheHits === 3 && r.stats4.cacheMisses === 5, 'a warmed text is a hit');
   check(modelFetches === 1 && r.progress2.length >= 1 && r.progress2[0].loaded === r.progress2[0].total, 'second loadVoice comes from Cache Storage');
   check(r.stats5.lruEntries === 0, 'reloading a voice clears the LRU');
+  check(r.steady, 'noiseW 0: the same word has the same length on every run');
+  check(r.phonCalls === 300 && !r.phonError, `300 phonemize calls in one page (${r.phonCalls}${r.phonError ? ', ' + r.phonError : ''})`);
   check(!r.cachedAfterDelete.includes(VOICE) && r.currentAfterDelete === null && /no voice loaded/.test(r.synthAfterDelete), 'deleteVoice empties the cache and unloads');
   check(pageErrors.length === 0, 'no page errors' + (pageErrors.length ? ': ' + pageErrors.join(' | ') : ''));
   const bad = consoleErrors.filter(m => !/favicon\.ico/.test(m));

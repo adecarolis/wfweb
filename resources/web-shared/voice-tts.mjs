@@ -58,12 +58,28 @@ function ttsWorker() {
         ort.env.wasm.wasmPaths = { mjs: url('ort-wasm-simd-threaded.mjs'), wasm: url('ort-wasm-simd-threaded.wasm') };
         ort.env.logLevel = 'warning';
         importScripts(url('piper_phonemize.js'));
+        await newPhonemizer();
+    }
+
+    // piper_phonemize is a main() program: every callMain leaves its heap a
+    // little fuller, and after some 150 calls in one page it died with
+    // "memory access out of bounds" -- a contest's worth of phrases with the
+    // clips off (2026-12-06).  So the module is built afresh every
+    // PHON_CALLS calls, and once more when a call fails anyway.
+    var PHON_CALLS = 40, phonCalls = 0;
+    async function newPhonemizer() {
         phon = await self.createPiperPhonemize({
             noInitialRun: true,
             print: function (l) { out.push(l); },
             printErr: function (l) { err.push(l); },
             locateFile: function (f) { return url(f); },
         });
+        phonCalls = 0;
+    }
+    async function phonemizeSafe(text) {
+        if (phonCalls >= PHON_CALLS) await newPhonemizer();
+        try { phonCalls++; return phonemize(text); }
+        catch (e) { await newPhonemizer(); phonCalls++; return phonemize(text); }
     }
 
     async function load(msg) {
@@ -119,7 +135,7 @@ function ttsWorker() {
     async function synth(msg) {
         if (!session) throw new Error('no voice loaded');
         var t0 = performance.now();
-        var ph = phonemize(msg.text);
+        var ph = await phonemizeSafe(msg.text);
         var ids = toIds(ph);
         var t1 = performance.now();
         if (ids.length <= 3) return { pcm: new Float32Array(0), ms: { phonemize: t1 - t0, infer: 0, resample: 0 } };
@@ -128,9 +144,9 @@ function ttsWorker() {
             input: new ort.Tensor('int64', BigInt64Array.from(ids, function (v) { return BigInt(v); }), [1, ids.length]),
             input_lengths: new ort.Tensor('int64', BigInt64Array.from([BigInt(ids.length)]), [1]),
             scales: new ort.Tensor('float32', Float32Array.from([
-                inf.noise_scale != null ? inf.noise_scale : 0.667,
+                msg.noise != null ? msg.noise : inf.noise_scale != null ? inf.noise_scale : 0.667,
                 (inf.length_scale != null ? inf.length_scale : 1) / msg.rate,
-                inf.noise_w != null ? inf.noise_w : 0.8]), [3]),
+                msg.noiseW != null ? msg.noiseW : inf.noise_w != null ? inf.noise_w : 0.8]), [3]),
         };
         if ((cfg.num_speakers | 0) > 1) feeds.sid = new ort.Tensor('int64', BigInt64Array.from([BigInt(msg.speaker | 0)]), [1]);
         var res = await session.run(feeds);
@@ -185,7 +201,7 @@ function ttsWorker() {
                 else if (m.k === 'load') { await load(m); self.postMessage({ id: m.id, ok: true }); }
                 else if (m.k === 'unload') { if (session) { try { await session.release(); } catch (e2) { /* */ } } session = null; cfg = null; self.postMessage({ id: m.id, ok: true }); }
                 else if (m.k === 'synth') { var r = await synth(m); self.postMessage({ id: m.id, ok: true, pcm: r.pcm, ms: r.ms }, [r.pcm.buffer]); }
-                else if (m.k === 'phonemize') { var ph = phonemize(m.text); self.postMessage({ id: m.id, ok: true, phonemes: ph.phonemes, ids: toIds(ph), toolIds: ph.toolIds }); }
+                else if (m.k === 'phonemize') { var ph = await phonemizeSafe(m.text); self.postMessage({ id: m.id, ok: true, phonemes: ph.phonemes, ids: toIds(ph), toolIds: ph.toolIds }); }
                 else throw new Error('unknown message ' + m.k);
             } catch (ex) {
                 self.postMessage({ id: m.id, ok: false, error: String(ex && ex.message || ex) });
@@ -418,12 +434,15 @@ export function createVoiceTts(opts = {}) {
         text = normText(text);
         const rate = normRate(o.rate), speaker = o.speaker | 0;
         if (!text) return new Float32Array(0);
-        const k = voice.key + '|' + rate + '|' + speaker + '|' + text;
+        // o.noise / o.noiseW override the voice's own noise_scale / noise_w
+        // (how much the model varies timbre and timing from one run to the next)
+        const noise = o.noise != null ? Number(o.noise) : null, noiseW = o.noiseW != null ? Number(o.noiseW) : null;
+        const k = voice.key + '|' + rate + '|' + speaker + '|' + noise + '|' + noiseW + '|' + text;
         const hit = lruGet(k);
         if (hit) { stats.cacheHits++; return hit.slice(); }
         stats.cacheMisses++;
         const t0 = performance.now();
-        const r = await call({ k: 'synth', text, rate, speaker });
+        const r = await call({ k: 'synth', text, rate, speaker, noise, noiseW });
         stats.lastSynthMs = performance.now() - t0;
         stats.lastPhonemizeMs = r.ms.phonemize; stats.lastInferMs = r.ms.infer; stats.lastResampleMs = r.ms.resample;
         lruPut(k, r.pcm);

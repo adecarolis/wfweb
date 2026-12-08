@@ -93,7 +93,7 @@ other.** No Direct/Server runtime gates: each `index.html` is single-purpose.
 |-----|---------|----------|
 | `resources/web/` | C++ server build (`wfweb.pro`) | Server-only `index.html`, `transport/websocket-transport.js` |
 | `resources/web-standalone/` | Static bundle (`tools/build-static.sh`) | Standalone `index.html`, `transport/serial-transport.js`, `civ/`, `wasm/` |
-| `resources/web-shared/` | Both | `index.html`-side modules and pure assets: `favicon.svg`, `theme.css` (design tokens + `.wf-*` kit), `packet.js`, `recorder.js` (+ vendored `lamejs/`), `needle-meter.js`, `rx-jitter.js`, `digi-msg.js`, `cw-keyer.js`, `cw-paddle.js`, `midi.js`, `paddle-panel.js`, `transport/rig-transport.js` (base class), CW decoder JS family (+ `ort/` ONNX Runtime Web and `models/deepcw.onnx`), JS8 family (`js8.mjs`, `js8-panel.mjs`, `js8-panel.css`), contest keyer family (`contest-keyer.mjs`, `contest-clips.mjs`, `contest-panel.mjs`, `contest-panel.css`, `voice-tts.mjs`, `piper/`), `models/`, `digits/`, `digits-sprite.png` |
+| `resources/web-shared/` | Both | `index.html`-side modules and pure assets: `favicon.svg`, `theme.css` (design tokens + `.wf-*` kit), `packet.js`, `recorder.js` (+ vendored `lamejs/`), `needle-meter.js`, `rx-jitter.js`, `digi-msg.js`, `cw-keyer.js`, `cw-paddle.js`, `midi.js`, `paddle-panel.js`, `transport/rig-transport.js` (base class), CW decoder JS family (+ `ort/` ONNX Runtime Web and `models/deepcw.onnx`), JS8 family (`js8.mjs`, `js8-panel.mjs`, `js8-panel.css`), contest keyer family (`contest-keyer.mjs`, `contest-clips.mjs`, `clip-bench.mjs`, `contest-panel.mjs`, `contest-panel.css`, `voice-tts.mjs`, `piper/`, `contest-letters/`), `models/`, `digits/`, `digits-sprite.png` |
 
 The CW decoder is the DeepCW neural model (`resources/web-shared/models/deepcw.onnx`
 + `.json` metadata, AGPL-3.0, from e04/deepcw-engine) run by ONNX Runtime Web
@@ -1984,6 +1984,92 @@ outside the contest layout and the event's target is the bar or the body.
   use from Hugging Face (`rhasspy/piper-voices`, overridable `voiceUrl`) and
   cached in Cache Storage. `synth(text, {rate})` returns Float32 at 12 kHz;
   a PCM cache makes repeats instant and the panel prewarms F1–F4.
+  `noise` / `noiseW` override the voice's own (noiseW 0 = the same timing
+  on every run). **The phonemizer is rebuilt every 40 calls** (`PHON_CALLS`,
+  `newPhonemizer`) and once on a failure, then the call is retried: it is a
+  `main()` program called again and again and died with "memory access out
+  of bounds" after 100-200 phrases in one page (2026-12-06), which a contest
+  with clips off would have reached.
+- **Clips** (`contest-clips.mjs`, the CLIPS tab of SETUP): calls, reports
+  and serials are spliced from one clip per letter word, like N1MM's letters
+  files. The keyer marks them in the spoken form: `⁅K 1 F M⁆` is a spelled
+  group, `⁅=K1FM|Kilo one, Foxtrot Mike,⁆` a **word clip** with what to say
+  without it (`parseSpoken` -> `{tts}` / `{clips}` / `{word, tts}`,
+  `assemble`; `plainSpoken` gives the fallback text). A word clip is a key of
+  2-16 characters of `A-Z 0-9 /` (file `w_<WORD>`, `/` as `-`; at most 200 on
+  the server, `kContestWordClips`), recorded or imported, never generated.
+  The keyer is told the set (`setWordClips`, from the store's index) and
+  emits the marker for the values of `*` / `{MYCALL}`, `!` / `{CALL}`, `#`,
+  `{SENTRST}`, `{GRID}` and for every plain word of a message or of ad-lib
+  text that equals one; case does not matter. **The server's clip index is
+  keyed by file name** (`K_alt`, `stroke`, `w_K1FM`) and the page's by key
+  (`K+`, `/`, `K1FM`): the server store translates (`clipKeyFromName` in
+  `setIndex` / `adoptIndex`); before that the alternates and `/` always read
+  as missing.
+- **The clip bench** (`clip-bench.mjs`): one recorder above the tiles. The
+  microphone is opened once per sitting (the page's `micStream` when it is
+  live, else `acquireMic()`), one AudioContext serves capture and playback
+  until the tab or the window is left, and RX is silent meanwhile
+  (`setRxHold` in both `index.html`, a second flag in `rxPlaybackGain()`;
+  the RX MUTED tag gives it back). The old recorder opened and closed the
+  device on every press, which was the bumps. A take ends on a second press,
+  0.7 s of silence after speech, or 6 s; the whole take is drawn with two
+  handles (pointer, or S / E and the arrows), proposed by `autoTrim` (floor
+  from the take's own quietest frames, speech = 30 ms above floor + 12 dB,
+  so a click or steady receiver noise is not speech; the old cut at 40 dB
+  under the peak found no silence with a receiver in the room). Space plays,
+  Enter saves (5 ms fades at the cuts, `cutClip`), R records again; IMPORT
+  takes a file; "SAVE goes to the next word" replaces RECORD ALL. Keys act
+  only while the bench has focus.
+- **Default letters are shipped, not generated**:
+  `resources/web-shared/contest-letters/<name>.wav` (52 clips, 12 kHz, about
+  0.9 MB, in `web.qrc` and `build-static.sh`), made once by
+  `tools/build-contest-letters.py` with Kokoro-82M (Apache-2.0, voice
+  `am_michael` at speed 1.3, model pinned by hash, downloaded to
+  `~/.cache/wfweb-tests/kokoro`). `generateClip` fetches the file and stores
+  it as the word's clip (`voice: letters-2`, `STOCK_LETTERS`: bump it when
+  the set changes and every station's default clips are replaced; recorded
+  clips never are). **Do not go back to making letters with the Piper
+  voice**: a sentence-trained voice cannot say a word on its own. "Mike."
+  came out in 170-335 ms and the operator heard "Life"; stretching it (the
+  length is flat up to a knee of its own per word, then grows) and cutting
+  it out of a carrier sentence were both tried and were no better (a local
+  Whisper, `faster-whisper` small, read back 30 / 31 / 26 of the 52 words,
+  45 of the Kokoro ones; it agreed with the operator's list of bad words,
+  so it is a usable instrument for this, 2026-12-06). The letters are
+  therefore in another voice than the free text, like an N1MM letters file.
+  English only: another language (`P.keyer.lang`, from the voice name) has
+  no shipped set and still gets the voice's own word.
+- **Free text is spoken from shipped clips too** (same script and voice,
+  `contest-letters/phrases.json`: `phrases` (the default messages' wording
+  whole: `p_*.wav`), `words` (a contest vocabulary, `v_*.wav`), `ask` (a
+  word ending a question, `q_*.wav`), `letters` (letter names for "C T",
+  "Q S O": `l_*.wav`), `digits`). The splicer's `tts` callback asks
+  `stockPhrase(text)` -> `phrasePlan(text, table)` first: a whole phrase is
+  one clip, otherwise every word is its own clip (a run of single letters
+  as letters, a lone `a` / `I` as the word, the last word of a question in
+  its asking form, 150 ms at a comma, 250 at an end of sentence), and a
+  piece with **any** word outside the vocabulary goes whole to the Piper
+  voice, never half and half (the operator heard "CQ contest" and "you call
+  again" in two voices, 2026-12-06). `phraseKey` ignores case, spacing,
+  `, . ; : !` and a leading `?` (the end of a spelled call before it: "{MYCALL}?
+  contest" left "? contest", which matched nothing). Speed 1.3 is the
+  operator's choice (Whisper 49 / 52 on the letters at 1.3, 45 at 1.0). Some
+  words alone come out clipped at 1.3 and use another speed or a "!"
+  (`WORD_SPEED`, `SAY_WORD`); "are", "copied", "how", "the", "us", "thank"
+  never read back right and are not in the vocabulary. Whisper on a lone
+  short word is a noisy judge (homophones, function words): a miss is a
+  word to listen to, not proof. **A change to `DEFAULT_MC_VOICE` needs its
+  wording in `PHRASES`** (`contest_clips_sim.mjs` fails otherwise); after
+  any regeneration bump `STOCK_LETTERS` and refresh the `contest-letters/`
+  lines of `web.qrc` (`test_default_letter_clips_are_shipped` checks them).
+  About 3.4 MB in all.
+- Tests: `contest_clips_sim.mjs`, `contest_keyer_sim.mjs`,
+  `clip_bench_browser.mjs` (Standalone virtual rig, Chromium's fake
+  microphone: one mic session for four takes, RX held and restored, trim by
+  keys, IMPORT, word clips on the air), all via `test_contest_keyer.py`;
+  `test_contest_clips_server.py`; `voice_tts_smoke.mjs` (300 phonemize
+  calls).
 - Configuration (`voice: {run, sp}`, `cw: {run, sp}`, `cutNumbers`, `voiceName`, `voiceUrl`,
   `rate`, `esm`, `bigGun`, `workDupes`, `repeatMs`, `numbers`): server build
   in the settings file under `[Contest]`, pushed as `rigInfo.contestKeyer`,

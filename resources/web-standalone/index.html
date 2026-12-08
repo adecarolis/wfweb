@@ -8073,7 +8073,10 @@ function rxVolumeGain() { var f = rxVolume / 100; return f * f; }
 // What the RX playback gain is set to: VOL, or nothing while the paddle
 // sends (setRxPaddleMute).
 var rxPaddleMuted = false;
-function rxPlaybackGain() { return rxPaddleMuted ? 0 : rxVolumeGain(); }
+// ... and nothing while the clip bench of the contest keyer has the
+// microphone open (setRxHold): the receiver would be in every recording.
+var rxHeld = false;
+function rxPlaybackGain() { return (rxPaddleMuted || rxHeld) ? 0 : rxVolumeGain(); }
 function setRxVolume(pct, save) {
     rxVolume = Math.max(0, Math.min(100, Math.round(pct) || 0));
     if (audioGainNode && audioCtx) audioGainNode.gain.setTargetAtTime(rxPlaybackGain(), audioCtx.currentTime, 0.01);
@@ -9942,6 +9945,17 @@ function setRxPaddleMute(on) {
     g.setValueAtTime(g.value, t);
     g.linearRampToValueAtTime(rxPlaybackGain(), t + (on ? 0.003 : 0.03));   // out at once, back with a short fade
 }
+// RX playback held silent, with a ramp both ways so the hold itself is not
+// heard (clip-bench.mjs: the whole recording sitting, not each take).
+function setRxHold(on) {
+    rxHeld = !!on;
+    if (!audioGainNode || !audioCtx) return;
+    var g = audioGainNode.gain, t = audioCtx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(rxPlaybackGain(), t + 0.03);
+}
+window.setRxHold = setRxHold;
 var midi = new WfMidi();
 var midiTuner = new WfMidiTuner({
     getFreq: function() { return currentFreq; },

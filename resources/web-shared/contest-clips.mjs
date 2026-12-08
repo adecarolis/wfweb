@@ -25,23 +25,85 @@ export const CLIP_KEYS = (() => {
     keys.push('/');
     return keys;
 })();
-export const GAPS = { element: 60, digit: 150, group: 250, tts: 120 };   // ms
+export const GAPS = { element: 60, digit: 150, group: 250, tts: 120, word: 100 };   // ms
+
+// A word clip: one recording for a whole word ("K1FM", "59", "CQ"), used
+// in place of spelling it or handing it to the voice.  Its key is the word
+// in capitals, two characters or more, so it never collides with a letter
+// or a digit; on disk and on the wire it is w_<word>, a stroke written '-'.
+const WORD_RE = /^[A-Z0-9/]{2,16}$/;
+export const WORD_MARK = '=';                           // ⁅=K1FM|Kilo one, Foxtrot Mike,⁆
+export function isWordKey(key) { return WORD_RE.test(String(key || '')); }
+export function wordKey(text) { const k = String(text || '').trim().toUpperCase(); return isWordKey(k) ? k : ''; }
 
 export function clipFileName(key) {
     if (key === '/') return 'stroke';
     if (key.endsWith('+')) return key[0] + '_alt';
+    if (isWordKey(key)) return 'w_' + key.replace(/\//g, '-');
     return key;
 }
 export function clipKeyFromName(name) {
     if (name === 'stroke') return '/';
     const m = /^([A-Z])_alt$/.exec(name);
     if (m) return m[1] + '+';
+    const w = /^w_([A-Z0-9-]{2,16})$/.exec(name);
+    if (w) return w[1].replace(/-/g, '/');
     return name;
+}
+// The key of a piece of free text in contest-letters/phrases.json (the
+// default messages' wording, shipped spoken): case, spacing and , . ; : !
+// do not count, a question mark does -- except one the piece starts with:
+// that is the end of the spelled group before it ("{MYCALL}? contest"),
+// which a clip cannot ask anyway.
+export function phraseKey(text) { return String(text || '').toLowerCase().replace(/[.,;:!]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[?\s]+/, ''); }
+// How to say a piece of free text from the shipped clips
+// (contest-letters/phrases.json): [{file, gapMs}] (the silence to leave
+// after that clip), or null when some word has no clip -- then the whole
+// piece is the voice's, never half one voice and half the other.
+// A piece that is a shipped phrase is that one clip; otherwise each word
+// is its own clip, the last one of a question in its asking form when there
+// is one, a run of single letters ("C T", "Q S O") said as letters, a lone
+// "a" or "I" as the word.  A comma leaves 150 ms, an end of sentence 250.
+export const PHRASE_GAPS = { word: 0, comma: 150, stop: 250 };
+export function phrasePlan(text, table) {
+    if (!table) return null;
+    const phrases = table.phrases || {}, words = table.words || {}, ask = table.ask || {};
+    const letters = table.letters || {}, digits = table.digits || {};
+    const whole = phrases[phraseKey(text)];
+    if (whole) return [{ file: whole, gapMs: 0 }];
+    const toks = [];
+    for (const raw of String(text || '').split(/\s+/)) {
+        const m = /^[^a-z0-9']*([a-z0-9'-]*)([^a-z0-9']*)$/i.exec(raw);
+        if (!m) return null;
+        const core = m[1].toLowerCase(), punct = m[2];
+        if (!core) { if (toks.length && punct) toks[toks.length - 1].punct += punct; continue; }
+        toks.push({ core, punct });
+    }
+    if (!toks.length) return null;
+    const plan = [];
+    for (let i = 0; i < toks.length; i++) {
+        const t = toks[i], single = /^[a-z]$/.test(t.core);
+        const run = single && ((i > 0 && /^[a-z]$/.test(toks[i - 1].core)) || (i < toks.length - 1 && /^[a-z]$/.test(toks[i + 1].core)));
+        const asking = /\?/.test(t.punct);
+        let file = null;
+        if (/^[0-9]$/.test(t.core)) file = digits[t.core];
+        else if (single && (run || !words[t.core])) file = letters[t.core];
+        else file = (asking && ask[t.core]) || words[t.core];
+        if (!file) return null;
+        const gapMs = i === toks.length - 1 ? 0 : /[.!?;:]/.test(t.punct) ? PHRASE_GAPS.stop : /,/.test(t.punct) ? PHRASE_GAPS.comma : PHRASE_GAPS.word;
+        plan.push({ file, gapMs });
+    }
+    return plan;
 }
 export function isClipKey(key) { return CLIP_KEYS.indexOf(key) >= 0; }
 
 // "C Q contest ⁅K 1 F M⁆ ⁅K+ 1 F+ M+⁆ contest" →
 // [{tts:'C Q contest'}, {clips:['K','1','F','M']}, {clips:[...]}, {tts:'contest'}]
+// A word group ⁅=K1FM|Kilo one, Foxtrot Mike,⁆ → {word:'K1FM', tts:'Kilo one, Foxtrot Mike'}:
+// the clip to play and what to say when it is not there.
+// A piece of text is worth a synthesis when it has a letter or a digit: the
+// full stop or question mark left between two clips is not.
+const speakable = (t) => /[\p{L}\p{N}]/u.test(t);
 export function parseSpoken(text) {
     const out = [];
     let last = 0;
@@ -50,13 +112,21 @@ export function parseSpoken(text) {
     let m;
     while ((m = CLIP_GROUP_RE.exec(s)) !== null) {
         const before = s.slice(last, m.index).replace(/^[\s,]+|[\s,]+$/g, '');
-        if (before) out.push({ tts: before });
-        const keys = m[1].trim().split(/\s+/).filter(isClipKey);
-        if (keys.length) out.push({ clips: keys });
+        if (speakable(before)) out.push({ tts: before });
+        if (m[1][0] === WORD_MARK) {
+            const bar = m[1].indexOf('|');
+            const word = wordKey(bar < 0 ? m[1].slice(1) : m[1].slice(1, bar));
+            const say = (bar < 0 ? '' : m[1].slice(bar + 1)).replace(/^[\s,]+|[\s,]+$/g, '');
+            if (word) out.push({ word, tts: say });
+            else if (speakable(say)) out.push({ tts: say });
+        } else {
+            const keys = m[1].trim().split(/\s+/).filter(isClipKey);
+            if (keys.length) out.push({ clips: keys });
+        }
         last = m.index + m[0].length;
     }
     const tail = s.slice(last).replace(/^[\s,]+|[\s,]+$/g, '');
-    if (tail) out.push({ tts: tail });
+    if (speakable(tail)) out.push({ tts: tail });
     return out;
 }
 
@@ -158,6 +228,81 @@ export function resample(pcm, fromRate, toRate) {
     return out;
 }
 
+// Level of 10 ms frames, in dB re full scale.
+function frameDb(pcm, rate) {
+    const win = Math.max(1, Math.round((rate || CLIP_RATE) / 100));
+    const n = Math.floor(pcm.length / win);
+    const out = new Float32Array(n);
+    for (let f = 0; f < n; f++) {
+        let acc = 0;
+        for (let j = f * win, e = j + win; j < e; j++) acc += pcm[j] * pcm[j];
+        out[f] = 10 * Math.log10(acc / win + 1e-10);
+    }
+    return { db: out, win };
+}
+
+// Where the word is in a take: { start, end, found } in samples.
+// trimSilence measures against the take's own peak, which fails on a real
+// microphone: with receiver or room noise there is no silence 40 dB down,
+// and a click (the mouse, a relay) counts as speech.  Here the noise floor
+// is taken from the take's quietest frames, speech is 30 ms or more above
+// floor + 12 dB, the word is the loudest such run with the runs closer
+// than 350 ms to it (a stop inside a word, never a noise a second later),
+// and the edges are walked out while the level is still above the floor,
+// so a soft onset or a trailing consonant is kept.  A proposal: the bench
+// shows it and the operator moves it.
+export function autoTrim(pcm, rate, opts) {
+    rate = rate || CLIP_RATE; opts = opts || {};
+    const none = { start: 0, end: pcm.length, found: false };
+    const { db, win } = frameDb(pcm, rate);
+    if (db.length < 6) return none;
+    const sorted = Float32Array.from(db).sort();
+    const floor = Math.max(-90, sorted[Math.floor(sorted.length * 0.1)]);
+    const peak = sorted[sorted.length - 1];
+    if (peak - floor < 9 || peak < -60) return none;
+    const thr = Math.min(peak - 6, Math.max(floor + 12, peak - 45));
+    const runs = [];                                    // [first, last, energy] of frames at or above thr
+    for (let i = 0; i < db.length; i++) {
+        if (db[i] < thr) continue;
+        let j = i, e = 0;
+        while (j < db.length && db[j] >= thr) { e += Math.pow(10, db[j] / 10); j++; }
+        if (j - i >= 3) runs.push([i, j - 1, e]);
+        i = j;
+    }
+    if (!runs.length) return none;
+    let best = 0;
+    for (let r = 1; r < runs.length; r++) if (runs[r][2] > runs[best][2]) best = r;
+    const join = Math.round((opts.joinMs !== undefined ? opts.joinMs : 350) / 10);
+    let lo = best, hi = best;
+    while (lo > 0 && runs[lo][0] - runs[lo - 1][1] <= join) lo--;
+    while (hi < runs.length - 1 && runs[hi + 1][0] - runs[hi][1] <= join) hi++;
+    let a = runs[lo][0], b = runs[hi][1];
+    const soft = floor + 4;
+    for (let k = 0; k < 8 && a > 0 && db[a - 1] > soft; k++) a--;                    // up to 80 ms of onset
+    for (let k = 0; k < 15 && b < db.length - 1 && db[b + 1] > soft; k++) b++;       // up to 150 ms of tail
+    const lead = Math.round((opts.leadMs !== undefined ? opts.leadMs : 15) * rate / 1000);
+    const tail = Math.round((opts.tailMs !== undefined ? opts.tailMs : 30) * rate / 1000);
+    return { start: Math.max(0, a * win - lead), end: Math.min(pcm.length, (b + 1) * win + tail), found: true };
+}
+
+// Raised-cosine fades at both ends, in place: a cut in the middle of a
+// sound is a click without them.
+export function fadeEdges(pcm, rate, ms) {
+    const n = Math.min(Math.floor(pcm.length / 2), Math.round((ms !== undefined ? ms : 5) * (rate || CLIP_RATE) / 1000));
+    for (let i = 0; i < n; i++) {
+        const g = 0.5 - 0.5 * Math.cos(Math.PI * i / n);
+        pcm[i] *= g; pcm[pcm.length - 1 - i] *= g;
+    }
+    return pcm;
+}
+
+// The clip the bench stores: the selection, faded at the cuts, normalised.
+export function cutClip(pcm, start, end, rate) {
+    start = Math.max(0, Math.min(pcm.length, Math.round(start)));
+    end = Math.max(start, Math.min(pcm.length, Math.round(end)));
+    return normalize(fadeEdges(pcm.slice(start, end), rate || CLIP_RATE));
+}
+
 // Trim, normalise: what every clip gets before it is stored, whatever its source.
 export function conditionClip(pcm, rate) {
     const t = trimSilence(pcm, rate || CLIP_RATE);
@@ -167,9 +312,11 @@ export function conditionClip(pcm, rate) {
 // ---------------------------------------------------------------------------
 // Splicer: segments → one buffer at CLIP_RATE.
 //   opts.tts(text)  → Promise<Float32Array @12k>   a free-text piece
-//   opts.clip(key)  → Promise<Float32Array @12k>   one word
+//   opts.clip(key)  → Promise<Float32Array @12k>   one letter word or digit
+//   opts.word(key)  → Promise<Float32Array|null>   a whole-word clip (null: say seg.tts)
 //   opts.gaps       → override GAPS
 // ---------------------------------------------------------------------------
+function gapAfter(seg, gaps) { return seg.clips ? gaps.group : seg.word ? gaps.word : gaps.tts; }
 export async function assemble(segments, opts) {
     const gaps = Object.assign({}, GAPS, (opts && opts.gaps) || {});
     const ms = (n) => Math.round(n * CLIP_RATE / 1000);
@@ -178,7 +325,14 @@ export async function assemble(segments, opts) {
     const push = (p) => { pieces.push(p); total += typeof p === 'number' ? p : p.length; };
     for (let s = 0; s < segments.length; s++) {
         const seg = segments[s];
-        if (s > 0) push(ms(segments[s - 1].clips ? gaps.group : gaps.tts));
+        if (s > 0) push(ms(gapAfter(segments[s - 1], gaps)));
+        if (seg.word) {
+            // the whole word from its clip; without one, the words it stands for
+            let pcm = opts.word ? await opts.word(seg.word) : null;
+            if (!(pcm && pcm.length) && seg.tts) pcm = await opts.tts(seg.tts);
+            if (pcm && pcm.length) push(pcm);
+            continue;
+        }
         if (seg.tts) { const pcm = await opts.tts(seg.tts); if (pcm && pcm.length) push(pcm); continue; }
         const keys = seg.clips || [];
         for (let i = 0; i < keys.length; i++) {
@@ -201,7 +355,8 @@ export function assembledMs(segments, lengthsMs, gaps) {
     let total = 0;
     for (let s = 0; s < segments.length; s++) {
         const seg = segments[s];
-        if (s > 0) total += segments[s - 1].clips ? gaps.group : gaps.tts;
+        if (s > 0) total += gapAfter(segments[s - 1], gaps);
+        if (seg.word) { total += lengthsMs.word(seg.word); continue; }
         if (seg.tts) { total += lengthsMs.tts(seg.tts); continue; }
         seg.clips.forEach((k, i) => { total += lengthsMs.clip(k); if (i < seg.clips.length - 1) total += /^[0-9]$/.test(k) ? gaps.digit : gaps.element; });
     }
@@ -213,6 +368,7 @@ export function assembledMs(segments, lengthsMs, gaps) {
 // put(key, pcm, meta) → Promise<index>, remove(key) → Promise<index>,
 // onChange(fn), adoptIndex(index) (a broadcast from the server).
 // meta = { source: 'tts'|'mic', voice, ms, updated }
+// Keys: the 52 of CLIP_KEYS plus any word key (isWordKey).
 // ---------------------------------------------------------------------------
 export function isStale(meta, voice) { return !!meta && meta.source === 'tts' && (meta.voice || '') !== (voice || ''); }
 
@@ -235,7 +391,8 @@ export function createServerStore(opts) {
     let index = null;
     const listeners = [];
     const notify = () => listeners.forEach(fn => { try { fn(index); } catch (e) { /* listener's problem */ } });
-    const setIndex = (ix) => { index = ix || {}; notify(); return index; };
+    // the server lists its files (K_alt, stroke, w_K1FM); the page works in keys
+    const setIndex = (ix) => { index = {}; for (const name of Object.keys(ix || {})) index[clipKeyFromName(name)] = ix[name]; notify(); return index; };
     const url = (key) => base + '/' + encodeURIComponent(clipFileName(key)) + '.wav';
     return {
         kind: 'server',
@@ -275,7 +432,7 @@ export function createServerStore(opts) {
             const j = await r.json();
             return setIndex(j.clips || j);
         },
-        adoptIndex(ix) { if (!ix) return; for (const k of Object.keys(ix)) { const c = cache.get(k, ix[k].updated); if (!c) cache.drop(k); } setIndex(ix); },
+        adoptIndex(ix) { if (!ix) return; for (const n of Object.keys(ix)) { const k = clipKeyFromName(n); if (!cache.get(k, ix[n].updated)) cache.drop(k); } setIndex(ix); },
         onChange(fn) { listeners.push(fn); },
         clearCache() { cache.clear(); }
     };

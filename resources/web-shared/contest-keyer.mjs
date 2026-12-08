@@ -204,8 +204,26 @@ export function clipGroupWords(keys, lang) {
     const words = keys.map(k => clipWord(k, lang) + (isCall && /^[0-9]$/.test(k) ? ',' : ''));
     return words.join(' ') + (isCall ? ',' : '');
 }
-export function plainSpoken(text, lang) {
-    return tidySpoken(String(text || '').replace(CLIP_GROUP_RE, (m, body) => clipGroupWords(body.trim().split(/\s+/).filter(Boolean), lang)));
+function plainRaw(text, lang) {
+    return String(text || '').replace(CLIP_GROUP_RE, (m, body) => {
+        if (body[0] === '=') { const bar = body.indexOf('|'); return bar < 0 ? '' : body.slice(bar + 1); }
+        return clipGroupWords(body.trim().split(/\s+/).filter(Boolean), lang);
+    });
+}
+export function plainSpoken(text, lang) { return tidySpoken(plainRaw(text, lang)); }
+
+// A word the operator has recorded whole ("K1FM", "59", "CQ": the word
+// clips of contest-clips.mjs) travels as ⁅=K1FM|Kilo one, Foxtrot Mike,⁆:
+// the clip to play, and after the bar what to say where there is none
+// (clips off, a tooltip, a clip that does not load).  `words` is the set of
+// recorded words, in capitals; `say` builds the ordinary spoken form.
+export function wordGroup(word, say) {
+    return CLIP_OPEN + '=' + word + '|' + String(say || '').replace(/[\u2045\u2046|]/g, ' ').trim() + CLIP_CLOSE;
+}
+function wordOr(raw, words, lang, say) {
+    const key = String(raw || '').toUpperCase();
+    if (!words || !key || !words.has(key)) return say();
+    return wordGroup(key, plainRaw(say(), lang));       // untidied: a call keeps its closing comma
 }
 
 export function digitWords(s, lang) {
@@ -286,6 +304,7 @@ export function spellLetters(word, lang) {
 // Free text for the voice: callsigns → NATO, [brackets] and 2–3 letter
 // capitals → spelled, CW abbreviations → phone words, digit groups → digits
 // (or natural numbers with opts.numbers = 'natural'), the rest as written.
+// opts.words: the recorded words (wordGroup above).
 export function phoneticize(text, opts) {
     opts = opts || {};
     const lang = opts.lang || 'en';
@@ -295,6 +314,9 @@ export function phoneticize(text, opts) {
         const m = /^(.*?)([.,;:!?]*)$/.exec(tok);
         const core = m[1], punct = m[2];
         if (!core) return tok;
+        // a word recorded whole goes out as its clip, whatever it would be otherwise
+        if (opts.words && opts.words.has(core.toUpperCase()))
+            return wordOr(core, opts.words, lang, () => phoneticize(core, { lang, numbers: opts.numbers, raw: true })) + punct;
         const low = core.toLowerCase();
         const abbr = (CW_ABBREV[(lang || 'en').slice(0, 2).toLowerCase()] || CW_ABBREV.en)[low];
         if (abbr !== undefined && (core === low || core === core.toUpperCase())) return abbr + punct;
@@ -325,7 +347,7 @@ export function tidySpoken(text) {
         .replace(/,\s*([.;:!?])/g, '$1').replace(/,\s*$/, '').trim();
 }
 
-// ctx = { form: 'voice'|'cw', myCall, hisCall, callAtQueue, lastLoggedCall, serial(),
+// ctx = { form: 'voice'|'cw', words (Set of recorded words), myCall, hisCall, callAtQueue, lastLoggedCall, serial(),
 //         sentExchange, sentRst, grid, numbers, lang, cutNumbers, keyText(n) }
 // → { spoken, actions: ['log', ...], warnings: [], usedSerial, usedHisCall }
 export function expandMessage(template, ctx, depth) {
@@ -334,7 +356,9 @@ export function expandMessage(template, ctx, depth) {
     const out = { spoken: '', actions: [], warnings: [], usedSerial: false, usedHisCall: false };
     const lang = ctx.lang || 'en';
     if (!ctx.calls) ctx = Object.assign({}, ctx, { calls: new Map() });   // one counter per message, shared with nested expansions
-    const call = (c) => cw ? String(c || '').toUpperCase() : spellCallsignCounted(c, lang, ctx.calls);
+    const words = cw ? null : ctx.words;
+    const whole = (raw, say) => wordOr(raw, words, lang, say);       // the recorded word, or the spoken form
+    const call = (c) => cw ? String(c || '').toUpperCase() : whole(c, () => spellCallsignCounted(c, lang, ctx.calls));
     const parts = [];
     const re = /\{([^}]*)\}|\*|!|#|~|<|>|\[[^\]]*\]|[^\s{}*!#~<>\[]+|\s+/g;
     let m;
@@ -348,7 +372,10 @@ export function expandMessage(template, ctx, depth) {
             const n = ctx.serial();
             const padded = String(n).padStart(3, '0');
             if (cw) parts.push(cutNumber(padded, ctx.cutNumbers));
-            else parts.push(ctx.numbers === 'natural' ? numberWords(n, lang) : digitWords(padded, lang));
+            else {
+                const say = () => ctx.numbers === 'natural' ? numberWords(n, lang) : digitWords(padded, lang);
+                parts.push(words && words.has(padded) ? whole(padded, say) : whole(String(n), say));
+            }
             continue;
         }
         if (tok === '~') continue;                                   // N1MM half space: the rig's keyer has none
@@ -363,9 +390,9 @@ export function expandMessage(template, ctx, depth) {
                 parts.push(sub.spoken); out.usedSerial = out.usedSerial || sub.usedSerial;
                 continue;
             }
-            if (name === 'SENTRST') { parts.push(cw ? String(ctx.sentRst || '').toUpperCase() : digitWords(ctx.sentRst || '', lang)); continue; }
-            if (name === 'SENTRSTCUT') { parts.push(cw ? cutNumber(ctx.sentRst || '', 'TN') : digitWords(ctx.sentRst || '', lang)); continue; }
-            if (name === 'GRID') { parts.push(cw ? String(ctx.grid || '').toUpperCase() : spellLetters(ctx.grid || '', lang)); continue; }
+            if (name === 'SENTRST') { parts.push(cw ? String(ctx.sentRst || '').toUpperCase() : whole(ctx.sentRst, () => digitWords(ctx.sentRst || '', lang))); continue; }
+            if (name === 'SENTRSTCUT') { parts.push(cw ? cutNumber(ctx.sentRst || '', 'TN') : whole(ctx.sentRst, () => digitWords(ctx.sentRst || '', lang))); continue; }
+            if (name === 'GRID') { parts.push(cw ? String(ctx.grid || '').toUpperCase() : whole(ctx.grid, () => spellLetters(ctx.grid || '', lang))); continue; }
             if (ACTIONS[name]) { out.actions.push(ACTIONS[name]); continue; }
             const fk = /^F([1-9]|1[0-2])$/.exec(name);
             if (fk) {
@@ -383,7 +410,7 @@ export function expandMessage(template, ctx, depth) {
             out.warnings.push('unknown macro {' + name + '}');
             continue;
         }
-        parts.push(cw ? tok.toUpperCase() : phoneticize(tok, { lang, numbers: ctx.numbers, calls: ctx.calls, raw: true }));
+        parts.push(cw ? tok.toUpperCase() : phoneticize(tok, { lang, numbers: ctx.numbers, calls: ctx.calls, words, raw: true }));
     }
     out.spoken = depth ? parts.join('') : tidySpoken(parts.join(''));   // tidy once, at the top: a nested call keeps its closing pause
     return out;
@@ -436,6 +463,7 @@ export class ContestKeyer {
         this.f4Sent = false;         // S&P: my call has been sent for this QSO
         this.serialReserved = false;
         this.lastLoggedCall = '';
+        this.words = new Set();          // words recorded whole (setWordClips)
         this.undo = null;
         this.repeatTimer = null;
         this.kb = { open: false, text: '', sent: 0 };
@@ -641,8 +669,14 @@ export class ContestKeyer {
             serial: () => this._serialForQso(),
             sentExchange: this.sentExchange(), sentRst: this.k.rst === false ? '' : (this.fields.snt || this.defaultRst()),
             grid: this.d.station.grid() || '', numbers: this.cfg.numbers, lang: this.lang, cutNumbers: this.cfg.cutNumbers,
+            words: this.words,
             keyText: (n) => splitMcLine(arr[n - 1]).text
         };
+    }
+    // The words that have a clip of their own (the panel tells us as the
+    // library changes): spoken from that clip instead of being spelled.
+    setWordClips(list) {
+        this.words = new Set(Array.from(list || [], w => String(w).toUpperCase()));
     }
     // '#': this QSO's number (reserved on first use); the previous QSO's when
     // the Call box is empty, as N1MM does.
@@ -668,7 +702,7 @@ export class ContestKeyer {
     }
     _expand(item) {
         if (item.kind === 'text') {
-            const spoken = item.msgKind === 'cw' ? String(item.text).toUpperCase() : phoneticize(item.text, { lang: this.lang, numbers: this.cfg.numbers });
+            const spoken = item.msgKind === 'cw' ? String(item.text).toUpperCase() : phoneticize(item.text, { lang: this.lang, numbers: this.cfg.numbers, words: this.words });
             return { spoken, actions: [], warnings: [] };
         }
         const arr = this.cfg[item.msgKind][item.set];                 // the set the key was pressed in
@@ -676,7 +710,7 @@ export class ContestKeyer {
         const r = expandMessage(text, this._ctx(item), 0);
         if (item.prefixCall) {
             const c = this.fields.call.trim();
-            r.spoken = item.msgKind === 'cw' ? (c.toUpperCase() + ' ' + r.spoken).trim() : tidySpoken(spellCallsign(c, this.lang, false) + ' ' + r.spoken);
+            r.spoken = item.msgKind === 'cw' ? (c.toUpperCase() + ' ' + r.spoken).trim() : tidySpoken(wordOr(c, this.words, this.lang, () => spellCallsign(c, this.lang, false)) + ' ' + r.spoken);
         }
         return r;
     }

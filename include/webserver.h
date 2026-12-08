@@ -538,7 +538,7 @@ private:
     QJsonObject contestKeyerJson() const;
     // Contest clip library ("letters files"): short 12 kHz mono 16-bit WAV
     // recordings of letters, digits and "stroke" that the page splices into
-    // spoken callsigns and serials.  Stored under <AppData>/contest-clips/
+    // spoken callsigns and serials, and of whole words (w_<WORD>).  Stored under <AppData>/contest-clips/
     // as <name>.wav plus index.json, shared by every browser.
     void loadContestClips();
     QJsonObject contestClipsIndex() const { return contestClips_; }

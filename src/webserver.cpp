@@ -1394,6 +1394,7 @@ void webServer::serveStaticFile(QTcpSocket *socket, const QString &path, const Q
     else if (path.endsWith(".svg")) contentType = "image/svg+xml";
     else if (path.endsWith(".ico")) contentType = "image/x-icon";
     else if (path.endsWith(".wasm")) contentType = "application/wasm"; // required for WebAssembly streaming compile
+    else if (path.endsWith(".wav")) contentType = "audio/wav";
     else if (path.endsWith(".onnx")) contentType = "application/octet-stream";
     else if (path.endsWith("LICENSE")) contentType = "text/plain; charset=utf-8";
 
@@ -8696,10 +8697,17 @@ void webServer::applyContestKeyer(const QJsonObject &keyer, const char *who)
 // with the metadata the files cannot carry (source, voice); the index is
 // rebuilt from the files on every change and at startup, so a hand-copied
 // set of WAVs is picked up too.
+// A word clip, w_<WORD> (two to sixteen of A-Z 0-9, '-' for a stroke), is a
+// whole word in one recording -- "K1FM", "59", "CQ" -- that the page plays
+// in place of spelling it; the prefix keeps a word apart from the letters
+// and from a file name Windows reserves (CON, NUL).  At most
+// kContestWordClips of them: the names are the client's to choose.
+
+static const int kContestWordClips = 200;
 
 bool webServer::contestClipNameValid(const QString &name)
 {
-    static const QRegularExpression ok(QStringLiteral("^([A-Z](_alt)?|[0-9]|stroke)$"));
+    static const QRegularExpression ok(QStringLiteral("^([A-Z](_alt)?|[0-9]|stroke|w_[A-Z0-9-]{2,16})$"));
     return ok.match(name).hasMatch();
 }
 
@@ -8783,6 +8791,15 @@ bool webServer::putContestClip(const QString &name, const QByteArray &wav, const
     if (!contestClipNameValid(name)) { if (error) *error = QStringLiteral("Invalid clip name"); return false; }
     const int ms = contestClipWavMs(wav, error);
     if (ms < 0) return false;
+    if (name.startsWith(QLatin1String("w_")) && !contestClips_.contains(name)) {
+        int words = 0;
+        for (auto it = contestClips_.constBegin(); it != contestClips_.constEnd(); ++it)
+            if (it.key().startsWith(QLatin1String("w_"))) words++;
+        if (words >= kContestWordClips) {
+            if (error) *error = QStringLiteral("Too many word clips (%1)").arg(kContestWordClips);
+            return false;
+        }
+    }
     QSaveFile out(QDir(contestClipsDir_).filePath(name + QLatin1String(".wav")));   // temp + rename
     if (!out.open(QIODevice::WriteOnly) || out.write(wav) != wav.size() || !out.commit()) {
         if (error) *error = QStringLiteral("Cannot write clip: %1").arg(out.errorString());
