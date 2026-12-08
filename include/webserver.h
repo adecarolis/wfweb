@@ -525,8 +525,11 @@ private:
     // every browser (#141).  applyCwMacros replaces the whole set, persists
     // it and pushes it to every client.
     void loadCwMacros();
-    void applyCwMacros(const QJsonObject &macros, const char *who);
+    // labels: { slot: label } for the key faces; a QJsonValue that is not an
+    // object (a client that sends no labels) keeps the labels there are.
+    void applyCwMacros(const QJsonObject &macros, const QJsonValue &labels, const char *who);
     QJsonObject cwMacrosJson() const;
+    QJsonObject cwMacroLabelsJson() const;
     // Contest keyer (N1MM-style Entry window: Run / S&P function keys for
     // the voice in phone modes and for the rig's CW keyer in CW, sent
     // exchange, serial number, TTS and ESM options): [Contest] in the
@@ -893,6 +896,7 @@ private:
     QString reporterCallsign;
     QString reporterGrid;
     QMap<int, QString> cwMacros_;       // slot (1..10) -> macro text
+    QMap<int, QString> cwMacroLabels_;  // slot -> the key's label (only slots with text)
     struct ContestKeyerConfig {
         QStringList voiceRun, voiceSp;  // 12 voice messages each, N1MM .mc form "Label,text"
         QStringList cwRun, cwSp;        // 12 CW keyer messages each

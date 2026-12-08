@@ -534,6 +534,21 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     box-sizing: border-box;
     text-transform: uppercase;
 }
+/* The whole set, F1-F10 (EDIT in the CW bar): one line per key with the
+   F key beside it, wider, and no CLEAR. */
+#cwMacroEditor.set-mode .editor-dialog { width: 600px; max-width: 90%; }
+#cwMacroEditor .editor-lines { display: flex; gap: 0; }
+#cwMacroEditor .editor-gutter {
+    display: none;
+    margin: 0; padding: 9px 6px 8px 0;
+    font-family: var(--font-mono); font-size: 13px; line-height: 18px;
+    color: var(--text-faint); text-align: right;
+    overflow: hidden; white-space: pre; flex: none;
+}
+#cwMacroEditor.set-mode .editor-gutter { display: block; }
+#cwMacroEditor.set-mode textarea { height: 200px; line-height: 18px; white-space: pre; overflow-x: auto; }
+#cwMacroEditor.set-mode #cwMacroClear { display: none; }
+#cwMacroEditor .editor-hint.warn { color: var(--warn, #fa0); }
 #cwMacroEditor .editor-buttons {
     margin-top: 12px;
     display: flex;
@@ -584,6 +599,9 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
         height: 50px;
         font-size: 12px;
     }
+    #cwMacroEditor .editor-dialog { max-height: none; }
+    #cwMacroEditor.set-mode textarea { height: 200px; font-size: 12px; }
+    #cwMacroEditor .editor-gutter { font-size: 12px; }
     #cwMacroEditor .editor-buttons button {
         padding: 8px 4px;
         font-size: 10px;
@@ -779,7 +797,7 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     .cw-callsign-row { padding: 3px 6px; gap: 4px; }
     .cw-callsign-label { font-size: 10px; }
     .cw-callsign-input { font-size: 12px; padding: 5px 4px; max-width: 120px; min-height: 28px; box-sizing: border-box; min-width: 0; flex: 1 1 0; }   /* shrink to leave PADDLE room */
-    .cw-paddle-btn { padding: 5px 5px; font-size: 10px; min-height: 28px; }
+    .cw-paddle-btn, .cw-macro-edit-btn { padding: 5px 5px; font-size: 10px; min-height: 28px; }
 }
 .cw-speed-ctrl {
     display: flex;
@@ -911,6 +929,7 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     text-transform: uppercase;
 }
 .cw-paddle-btn { margin-left: auto; flex: 0 0 auto; }
+.cw-macro-edit-btn { flex: 0 0 auto; }
 .cw-callsign-input:focus {
     outline: none;
     background: #002a00;
@@ -943,7 +962,8 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     color: #333;
     font-style: italic;
 }
-/* The F key that sends it (slot n is Fn; slot 5 is EDIT/SET). */
+/* The F key that sends it (slot n is Fn).  The face is the key's label,
+   or its message with [CALL] / [QSO] filled in when it has none. */
 .cw-macro-btn[data-fkey]::before {
     content: attr(data-fkey);
     font-family: var(--font-mono);
@@ -953,20 +973,8 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     margin-right: 5px;
     flex: none;
 }
-.cw-macro-btn.editable {
-    border: 2px solid #ff0;
-    animation: pulse-border 1.5s ease-in-out infinite;
-}
-.cw-macro-btn.edit-set-btn {
-    background: var(--mode-accent-bg);
-    border: 1px solid var(--mode-accent-dim);
-    color: var(--mode-accent-dim);
-    font-size: 10px;
-}
-.cw-macro-btn.edit-set-btn.editing {
-    background: var(--mode-accent-dim);
-    color: var(--on-accent);
-}
+.cw-macro-btn { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* contest-panel.css pulses its keys in edit mode with this */
 @keyframes pulse-border {
     0%, 100% { border-color: #ff0; }
     50% { border-color: #aa0; }
@@ -2845,6 +2853,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
                 <span class="cw-callsign-label">QSO:</span>
                 <input type="text" id="cwQsoInput" class="cw-callsign-input wf-field" maxlength="10" placeholder="">
                 <button id="cwPaddleBtn" class="cw-paddle-btn wf-btn" title="Paddle: keyer options (iambic A / B, swap) and the adapter it comes through -- a MIDI controller's paddle jack or a USB keyboard adapter (VBand).">PADDLE</button>
+                <button id="cwMacroEditBtn" class="cw-macro-edit-btn wf-btn" title="Edit the macro keys F1-F10: one line per key, label,message">EDIT</button>
             </div>
 
             <div class="cw-display" id="cwDisplay"></div>
@@ -3031,7 +3040,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
             <div class="editor-dialog">
                 <div class="editor-title" id="cwMacroTitle">Edit Macro Button</div>
                 <div class="editor-hint" id="cwMacroHint">Use [CALL] and [QSO] as placeholders</div>
-                <textarea id="cwMacroText"></textarea>
+                <div class="editor-lines"><pre class="editor-gutter" id="cwMacroGutter"></pre><textarea id="cwMacroText" spellcheck="false"></textarea></div>
                 <div class="editor-buttons">
                     <button id="cwMacroSave">SAVE</button>
                     <button id="cwMacroClear">CLEAR</button>
@@ -3252,6 +3261,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <script src="recorder.js"></script>
 <script src="rx-jitter.js"></script>
 <script src="cw-keyer.js"></script>
+<script src="macro-lines.js"></script>
 <script src="cw-paddle.js"></script>
 <script src="midi.js"></script>
 <script src="paddle-panel.js"></script>
@@ -9652,20 +9662,23 @@ var cwSentText = '';
 // The transcript (cwCharacters) and its timing belong to cwKeyer, below.
 
 // CW Macros
-var cwMacros = {}; // Macro templates for buttons
-var cwEditingMacro = null; // Currently editing macro index
-var cwEditMode = false; // Edit mode state
+var cwMacros = {};       // slot (1..10) -> message template
+var cwMacroLabels = {};  // slot -> the label on its key (optional)
+var CW_MACRO_SLOTS = 10;
 
 function loadCWMacros() {
     try {
         var saved = localStorage.getItem('cwMacros');
         if (saved) cwMacros = JSON.parse(saved);
+        var labels = localStorage.getItem('cwMacroLabels');
+        if (labels) cwMacroLabels = JSON.parse(labels);
     } catch(e) {}
 }
 
 function saveCWMacros() {
     try {
         localStorage.setItem('cwMacros', JSON.stringify(cwMacros));
+        localStorage.setItem('cwMacroLabels', JSON.stringify(cwMacroLabels));
     } catch(e) {}
 }
 
@@ -9685,44 +9698,15 @@ function substituteMacro(template) {
     return template.replace(/\[CALL\]/g, call).replace(/\[QSO\]/g, qso);
 }
 
-function toggleEditMode() {
-    cwEditMode = !cwEditMode;
-    var editBtn = document.getElementById('cwMacro5'); // Button 5 is EDIT/SET
-
-    if (cwEditMode) {
-        editBtn.classList.add('editing');
-    } else {
-        editBtn.classList.remove('editing');
-    }
-
-    // Update all macro button classes (except button 5 which is EDIT/SET)
-    for (var i = 1; i <= 10; i++) {
-        if (i === 5) continue; // Skip EDIT/SET button
-        var btn = document.getElementById('cwMacro' + i);
-        if (!btn) continue;
-
-        if (cwEditMode) {
-            btn.classList.add('editable');
-        } else {
-            btn.classList.remove('editable');
-        }
-    }
-}
-
 function updateMacroButtons() {
-    for (var i = 1; i <= 10; i++) {
-        if (i === 5) continue; // Skip EDIT/SET button
+    for (var i = 1; i <= CW_MACRO_SLOTS; i++) {
         var btn = document.getElementById('cwMacro' + i);
         if (!btn) continue;
-
         var template = cwMacros[i] || '';
-        if (template) {
-            btn.textContent = substituteMacro(template);
-            btn.classList.remove('empty');
-        } else {
-            btn.textContent = '';
-            btn.classList.add('empty');
-        }
+        var text = template ? substituteMacro(template) : '';
+        btn.textContent = template ? (cwMacroLabels[i] || text) : '';
+        btn.classList.toggle('empty', !template);
+        btn.title = template ? 'F' + i + ': ' + text : 'F' + i + ' is empty: EDIT to set it';
     }
 }
 
@@ -9730,22 +9714,38 @@ function updateMacroButtons() {
 // else has a key to edit (the contest F keys, contest-panel.mjs) through
 // openMacroEditor({title, hint, text, upper, onSave(text), onClear()}).
 var cwMacroEditorClient = null;
+var cwMacroSetOpen = false;
+var CW_MACRO_SET_HINT = 'One line per key, F1 to F10: label,message. The label is optional: a line with no comma is the message alone (write ,message when the message has a comma of its own). [CALL] and [QSO] are filled in.';
 function openMacroEditor(opts) {
     cwMacroEditorClient = opts || null;
-    cwEditingMacro = null;
     document.getElementById('cwMacroTitle').textContent = opts.title || 'Edit Message';
     document.getElementById('cwMacroHint').textContent = opts.hint || '';
     document.getElementById('cwMacroText').value = opts.text || '';
     showMacroEditorDialog();
 }
 window.openMacroEditor = openMacroEditor;
-function showMacroEditor(index) {
+// EDIT in the CW bar: the ten keys as text, one line each (macro-lines.js).
+function openCwMacroSet() {
     cwMacroEditorClient = null;
-    cwEditingMacro = index;
-    document.getElementById('cwMacroTitle').textContent = 'Edit Macro Button F' + index;
-    document.getElementById('cwMacroHint').textContent = 'Use [CALL] and [QSO] as placeholders';
-    document.getElementById('cwMacroText').value = cwMacros[index] || '';
+    cwMacroSetOpen = true;
+    document.getElementById('cwMacroEditor').classList.add('set-mode');
+    document.getElementById('cwMacroTitle').textContent = 'CW macros \u00b7 F1-F' + CW_MACRO_SLOTS;
+    var lines = [];
+    for (var i = 1; i <= CW_MACRO_SLOTS; i++) lines.push('F' + i);
+    document.getElementById('cwMacroGutter').textContent = lines.join('\n');
+    var ta = document.getElementById('cwMacroText');
+    ta.wrap = 'off';
+    ta.value = formatMacroLines(cwMacros, cwMacroLabels, CW_MACRO_SLOTS);
+    cwMacroSetHint();
     showMacroEditorDialog();
+    ta.setSelectionRange(0, 0);
+    ta.scrollTop = 0;
+}
+function cwMacroSetHint() {
+    var hint = document.getElementById('cwMacroHint');
+    var extra = parseMacroLines(document.getElementById('cwMacroText').value, CW_MACRO_SLOTS).extra;
+    hint.textContent = extra ? extra + ' line(s) past F' + CW_MACRO_SLOTS + ' will be left out. ' + CW_MACRO_SET_HINT : CW_MACRO_SET_HINT;
+    hint.classList.toggle('warn', extra > 0);
 }
 function showMacroEditorDialog() {
     document.getElementById('cwMacroEditor').style.display = 'flex';
@@ -9757,10 +9757,13 @@ function showMacroEditorDialog() {
 
 function hideMacroEditor() {
     document.getElementById('cwMacroEditor').style.display = 'none';
+    document.getElementById('cwMacroEditor').classList.remove('set-mode');
+    document.getElementById('cwMacroHint').classList.remove('warn');
+    document.getElementById('cwMacroText').wrap = 'soft';
+    cwMacroSetOpen = false;
     // Restore CW bar
     document.getElementById('cwBar').style.opacity = '1';
     document.getElementById('cwBar').style.pointerEvents = 'auto';
-    cwEditingMacro = null;
     cwMacroEditorClient = null;
 }
 
@@ -10326,52 +10329,33 @@ function initCWHandlers() {
     loadCWMacros();
     loadCWCallsign();
 
-    for (var i = 1; i <= 10; i++) {
+    for (var i = 1; i <= CW_MACRO_SLOTS; i++) {
         var grid = i <= 5 ? document.getElementById('cwMacroGrid1') : document.getElementById('cwMacroGrid2');
         var btn = document.createElement('button');
         btn.id = 'cwMacro' + i;
-
-        // Button 5 (top right) is the EDIT/SET button
-        if (i === 5) {
-            btn.className = 'cw-macro-btn edit-set-btn wf-btn';
-            btn.textContent = 'EDIT/SET';
-            btn.addEventListener('click', toggleEditMode);
-        } else {
-            btn.className = 'cw-macro-btn empty wf-btn';
-            btn.textContent = '';
-            btn.dataset.fkey = 'F' + i;
-            btn.title = 'F' + i + ' sends this message';
-
-            // Click to edit (if in edit mode) or send (if not in edit mode)
-            btn.addEventListener('click', (function(index) {
-                return function() {
-                    if (cwEditMode) {
-                        // Edit mode - open editor
-                        showMacroEditor(index);
-                    } else {
-                        // Normal mode - send macro
-                        var template = cwMacros[index];
-                        if (template) {
-                            var text = substituteMacro(template);
-                            if (text) sendCWText(text + ' ');
-                        }
-                    }
-                };
-            })(i));
-        }
-
+        btn.className = 'cw-macro-btn empty wf-btn';
+        btn.dataset.fkey = 'F' + i;
+        btn.addEventListener('click', (function(index) {
+            return function() {
+                var template = cwMacros[index];
+                if (!template) { openCwMacroSet(); return; }
+                var text = substituteMacro(template);
+                if (text) sendCWText(text + ' ');
+            };
+        })(i));
         grid.appendChild(btn);
     }
+    document.getElementById('cwMacroEditBtn').addEventListener('click', openCwMacroSet);
 
     updateMacroButtons();
 
-    // The keyboard's F keys press the macro buttons: slot n is Fn (F1-F4,
-    // F6-F10).  Slot 5 is EDIT/SET, which leaves F5 to the browser's reload:
-    // a reload reflex must not put a message on the air.  Only while the CW
-    // bar is up in its own layout (in a contest the F keys are the contest
-    // keyer's) and the keyboard is the bar's or nobody's.
+    // The keyboard's F keys press the macro buttons: slot n is Fn, F1-F10
+    // (F5 is a macro too, by the operator's choice: it no longer reloads the
+    // page while the CW bar has the keyboard).  Only while the CW bar is up
+    // in its own layout (in a contest the F keys are the contest keyer's)
+    // and the keyboard is the bar's or nobody's.
     document.addEventListener('keydown', function(e) {
-        var m = /^F([1-46-9]|10)$/.exec(e.key);
+        var m = /^F([1-9]|10)$/.exec(e.key);
         if (!m || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.repeat) return;
         var bar = document.getElementById('cwBar');
         if (bar.classList.contains('hidden') || bar.classList.contains('contest-state')) return;
@@ -10411,11 +10395,10 @@ function initCWHandlers() {
             if (saved) saved(text);
             return;
         }
-        if (text) {
-            cwMacros[cwEditingMacro] = text;
-        } else {
-            delete cwMacros[cwEditingMacro];
-        }
+        if (!cwMacroSetOpen) { hideMacroEditor(); return; }
+        var set = parseMacroLines(document.getElementById('cwMacroText').value.toUpperCase(), CW_MACRO_SLOTS);
+        cwMacros = set.texts;
+        cwMacroLabels = set.labels;
         saveCWMacros();
         updateMacroButtons();
         hideMacroEditor();
@@ -10428,9 +10411,6 @@ function initCWHandlers() {
             if (cleared) cleared();
             return;
         }
-        delete cwMacros[cwEditingMacro];
-        saveCWMacros();
-        updateMacroButtons();
         hideMacroEditor();
     });
 
@@ -10445,6 +10425,10 @@ function initCWHandlers() {
         var end = this.selectionEnd;
         this.value = this.value.toUpperCase();
         this.setSelectionRange(start, end);
+        if (cwMacroSetOpen) cwMacroSetHint();
+    });
+    document.getElementById('cwMacroText').addEventListener('scroll', function() {
+        document.getElementById('cwMacroGutter').scrollTop = this.scrollTop;
     });
 }
 

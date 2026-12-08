@@ -164,17 +164,20 @@ every client receives `{"type":"stationChanged","callsign","grid"}`;
 ### CW keyer macros
 
 The ten macro keys of the CW bar are server state too, persisted under
-`[CW]` (`Macro1` … `Macro10`; slot 5 is the page's EDIT key, which shows no macro) in
-the settings file, so every browser shows the same set. `[CALL]` and `[QSO]`
-in a macro are filled in by the browser when it is sent.
+`[CW]` (`Macro1` … `Macro10`, F1-F10, and the optional label shown on each
+key in `Label1` … `Label10`) in the settings file, so every browser shows the
+same set. `[CALL]` and `[QSO]` in a macro are filled in by the browser when
+it is sent. A label stays only on a slot that has a macro (24 characters at
+most).
 
 | Method | Endpoint | Action |
 |---|---|---|
-| `GET` | `/api/v1/cw/macros` | `{"macros": {"1": "CQ CQ DE [CALL] [CALL] K", "2": "..."}}` |
-| `PUT` | `/api/v1/cw/macros` | Replace the whole set with the body's `macros` object (slots left out are cleared) |
+| `GET` | `/api/v1/cw/macros` | `{"macros": {"1": "CQ CQ DE [CALL] [CALL] K", "2": "..."}, "labels": {"1": "CQ"}}` |
+| `PUT` | `/api/v1/cw/macros` | Replace the whole set with the body's `macros` object (slots left out are cleared) and `labels` (left out: the labels there are stay) |
 
-Over the WebSocket the browser sends `setCWMacros {macros}` and every client
-receives `{"type":"cwMacrosChanged","macros"}`; `rigInfo` carries `cwMacros`.
+Over the WebSocket the browser sends `setCWMacros {macros, labels}` and every
+client receives `{"type":"cwMacrosChanged","macros","labels"}`; `rigInfo`
+carries `cwMacros` and `cwMacroLabels`.
 
 ### Contest keyer
 

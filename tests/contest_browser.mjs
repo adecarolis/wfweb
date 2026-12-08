@@ -132,22 +132,29 @@ try {
   await page.evaluate(() => { if (document.getElementById('cwBar').classList.contains('hidden')) renderCWOverlay(); });
   await settle();
   check(await visible(page, '#cwMacroGrid1') && !(await page.evaluate(() => document.getElementById('cwBar').classList.contains('contest-state'))), 'CW without a contest: the bar is in its own layout');
-  check((await page.evaluate(() => [1, 2, 3, 4, 6, 7, 8, 9, 10].map(i => document.getElementById('cwMacro' + i).dataset.fkey).join())) === 'F1,F2,F3,F4,F6,F7,F8,F9,F10', 'its macro buttons carry their F key (slot 5 is EDIT/SET, F5 stays the reload)');
-  await page.evaluate(() => { cwMacros[2] = 'TEST DE [CALL]'; cwMacros[6] = 'SIX'; updateMacroButtons();
-    window.__cwf = []; window.__cwfOrig = cwKeyer.sendText; cwKeyer.sendText = (t) => { window.__cwf.push(t); return 0; }; });
+  check((await page.evaluate(() => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => document.getElementById('cwMacro' + i).dataset.fkey).join())) === 'F1,F2,F3,F4,F5,F6,F7,F8,F9,F10', 'its ten macro buttons carry their F key, F5 included');
+  check(await page.evaluate(() => { const r = document.querySelector('.cw-callsign-row'); const e = document.getElementById('cwMacroEditBtn'); return !!e && e.parentNode === r && e.previousElementSibling.id === 'cwPaddleBtn'; }), 'EDIT sits next to PADDLE');
+  await page.click('#cwMacroEditBtn');
+  await settle();
+  check(await visible(page, '#cwMacroEditor') && await page.evaluate(() => document.getElementById('cwMacroEditor').classList.contains('set-mode')) &&
+        (await page.textContent('#cwMacroGutter')) === 'F1\nF2\nF3\nF4\nF5\nF6\nF7\nF8\nF9\nF10', 'EDIT opens the ten keys as lines, F1-F10 beside them');
+  await page.fill('#cwMacroText', 'cq,cq de [call]\n,test de [call], k\n\n\nfive\nsix\n\n\n\n\nextra');
+  check(await page.evaluate(() => document.getElementById('cwMacroHint').classList.contains('warn')) && /1 line/.test(await page.textContent('#cwMacroHint')), 'a line past F10 is called out');
+  await page.click('#cwMacroSave');
+  await settle(SERVER_URL ? 800 : 200);
+  const faces = await page.evaluate(() => [1, 2, 3, 5, 6].map(i => document.getElementById('cwMacro' + i).textContent));
+  check(faces.join('|') === 'CQ|TEST DE K1FM, K||FIVE|SIX', 'a key shows its label, else its message filled in; a blank line is an empty key: ' + faces.join('|'));
+  await page.evaluate(() => { window.__cwf = []; window.__cwfOrig = cwKeyer.sendText; cwKeyer.sendText = (t) => { window.__cwf.push(t); return 0; }; });
   await page.focus('#cwInput');
-  await page.keyboard.press('F2');
-  await page.keyboard.press('F6');
-  await page.keyboard.press('F11');
+  for (const k of ['F1', 'F2', 'F5', 'F6', 'F11']) await page.keyboard.press(k);
   await settle();
-  check((await page.evaluate(() => window.__cwf.join('|'))) === 'TEST DE K1FM |SIX ', 'F2 and F6 send macros 2 and 6, F11 sends nothing: ' + await page.evaluate(() => window.__cwf.join('|')));
-  await page.click('#cwMacro5');
-  await page.keyboard.press('F2');
+  check((await page.evaluate(() => window.__cwf.join('|'))) === 'CQ DE K1FM |TEST DE K1FM, K |FIVE |SIX ', 'F1, F2, F5 and F6 send their messages, F11 nothing: ' + await page.evaluate(() => window.__cwf.join('|')));
+  await page.click('#cwMacroEditBtn');
   await settle();
-  check(await visible(page, '#cwMacroEditor') && /F2/.test(await page.textContent('#cwMacroTitle')) && (await page.inputValue('#cwMacroText')) === 'TEST DE [CALL]', 'EDIT/SET then F2 opens the editor on macro 2');
+  check((await page.inputValue('#cwMacroText')) === 'CQ,CQ DE [CALL]\n,TEST DE [CALL], K\n\n\n,FIVE\n,SIX', 'reopened, the keys come back as label,message (,message without a label): ' + JSON.stringify(await page.inputValue('#cwMacroText')));
   await page.click('#cwMacroCancel');
-  await page.click('#cwMacro5');
-  await page.evaluate(() => { cwKeyer.sendText = window.__cwfOrig; delete cwMacros[2]; delete cwMacros[6]; updateMacroButtons(); });
+  check(!(await visible(page, '#cwMacroEditor')), 'CANCEL closes it');
+  await page.evaluate(() => { cwKeyer.sendText = window.__cwfOrig; cwMacros = {}; cwMacroLabels = {}; saveCWMacros(); updateMacroButtons(); });
   await page.evaluate(() => window.toggleContestBar());
   await settle();
   check(!(await visible(page, '#contestBar')) && await visible(page, '#digiLogModal'), 'the Entry window does not open without a contest: the LOG window does');
@@ -366,6 +373,25 @@ try {
   await start(page);
   const after = await page.evaluate(async () => { const m = { sessions: window.contestSessions }; await m.sessions.ready; return { list: m.sessions.sessions().map(s => s.title + ' ' + s.callsign + ' ' + s.count), active: m.sessions.activeId }; });
   check(after.list.join() === 'ARRL 160 2026 N1MM 2' && after.active === '', 'a reload finds the session and its contacts, no contest open: ' + JSON.stringify(after));
+
+  // ---- the RTTY bar's keys: F1-F10, EDIT next to the RST fields ------------------------
+  await page.evaluate(() => { localStorage.removeItem('wfRttyMacros'); localStorage.removeItem('wfRttyMacroLabels'); setMode('RTTY'); });
+  await page.waitForFunction(() => window.RttyPanel && window.RttyPanel.visible(), null, { timeout: 10000 });
+  await settle();
+  check((await page.evaluate(() => [...document.querySelectorAll('#rttyMacroGrid .rtty-macro-btn')].map(b => b.dataset.fkey).join())) === 'F1,F2,F3,F4,F5,F6,F7,F8,F9,F10', 'RTTY: ten keys F1-F10, no EDIT/SET');
+  await page.click('#rttyMacroEditBtn');
+  await settle();
+  const rttyLines = (await page.inputValue('#rttyMacroText')).split('\n');
+  check(await visible(page, '#rttyMacroEditor') && rttyLines.length === 10 && rttyLines[0] === ',CQ CQ CQ DE [CALL] [CALL] [CALL] PSE K' && rttyLines[4] === '' && rttyLines[8] === ',[QSO] DE [CALL] [HOLD]',
+        'RTTY: EDIT opens the ten defaults as lines, F5 empty: ' + JSON.stringify(rttyLines));
+  rttyLines[0] = 'CQ,' + rttyLines[0].slice(1); rttyLines[4] = 'QRZ,QRZ? DE [CALL] K'; rttyLines[8] = 'KN,' + rttyLines[8].slice(1);
+  await page.fill('#rttyMacroText', rttyLines.join('\n'));
+  await page.click('#rttyMacroSave');
+  await settle();
+  const rttyFaces = await page.evaluate(() => [1, 2, 5, 9].map(i => document.getElementById('rttyMacro' + i).textContent));
+  check(rttyFaces[0] === 'CQ' && rttyFaces[2] === 'QRZ' && rttyFaces[3] === 'KN …' && /^\s*DE K1FM K$|DE K1FM/.test(rttyFaces[1]), 'RTTY: labels on the keys, a [HOLD] key keeps its ellipsis: ' + rttyFaces.join('|'));
+  check(await page.evaluate(() => JSON.parse(localStorage.getItem('wfRttyMacroLabels'))[5] === 'QRZ' && JSON.parse(localStorage.getItem('wfRttyMacros'))[5] === 'QRZ? DE [CALL] K'), 'RTTY: text and labels stored apart');
+  await page.evaluate(() => { localStorage.removeItem('wfRttyMacros'); localStorage.removeItem('wfRttyMacroLabels'); });
 
   check(errs.length === 0, 'no page errors, no modal dialogs' + (errs.length ? ': ' + errs.slice(0, 5).join(' | ') : ''));
 } catch (e) {

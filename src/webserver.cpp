@@ -1594,11 +1594,14 @@ void webServer::handleRestRequest(QTcpSocket *socket, const QString &method,
     // --- CW keyer macros: one set for every browser ---
     if (p == "/api/v1/cw/macros") {
         if (method == "GET") {
-            sendRestResponse(socket, 200, QJsonObject{{"macros", cwMacrosJson()}});
+            sendRestResponse(socket, 200, QJsonObject{{"macros", cwMacrosJson()}, {"labels", cwMacroLabelsJson()}});
         } else if (method == "PUT" || method == "POST") {
             const QJsonObject in = parseBody();
-            applyCwMacros(in.contains("macros") ? in.value("macros").toObject() : in, "REST");
-            sendRestResponse(socket, 200, QJsonObject{{"macros", cwMacrosJson()}});
+            if (in.contains("macros"))
+                applyCwMacros(in.value("macros").toObject(), in.value("labels"), "REST");
+            else
+                applyCwMacros(in, QJsonValue(), "REST");
+            sendRestResponse(socket, 200, QJsonObject{{"macros", cwMacrosJson()}, {"labels", cwMacroLabelsJson()}});
         } else {
             sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
         }
@@ -4650,7 +4653,7 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
     else if (type == "setCWMacros") {
         // A browser edited a CW macro: the whole set comes back and
         // replaces the server's (persisted, pushed to every browser).
-        applyCwMacros(cmd["macros"].toObject(), "browser");
+        applyCwMacros(cmd["macros"].toObject(), cmd["labels"], "browser");
     }
     else if (type == "setContestKeyer") {
         // A browser edited the contest keyer (a message, the exchange, the
@@ -4731,6 +4734,7 @@ QJsonObject webServer::buildInfoJson() const
     info["stationGrid"] = reporterGrid;
     addOnAirInfo(info);
     info["cwMacros"] = cwMacrosJson();
+    info["cwMacroLabels"] = cwMacroLabelsJson();
     info["contestKeyer"] = contestKeyerJson();
     info["contestClips"] = contestClipsIndex();
     {
@@ -8473,13 +8477,25 @@ static QString cwMacroKey(int slot)
     return QStringLiteral("CW/Macro%1").arg(slot);
 }
 
+// The label on the key's face (CW bar: "label,message" in its editor).
+// Kept apart from the text: macros saved before labels existed have commas
+// that are not label separators.
+static QString cwMacroLabelKey(int slot)
+{
+    return QStringLiteral("CW/Label%1").arg(slot);
+}
+static const int kCwMacroLabelMax = 24;
+
 void webServer::loadCwMacros()
 {
     auto settings = openSettings();
     cwMacros_.clear();
+    cwMacroLabels_.clear();
     for (int slot = 1; slot <= kCwMacroSlots; slot++) {
         const QString text = settings->value(cwMacroKey(slot)).toString().trimmed();
         if (!text.isEmpty()) cwMacros_.insert(slot, text);
+        const QString label = settings->value(cwMacroLabelKey(slot)).toString().trimmed().left(kCwMacroLabelMax);
+        if (!text.isEmpty() && !label.isEmpty()) cwMacroLabels_.insert(slot, label);
     }
     if (!cwMacros_.isEmpty())
         qInfo().noquote() << "CW macros:" << cwMacros_.size() << "(from settings)";
@@ -8493,7 +8509,15 @@ QJsonObject webServer::cwMacrosJson() const
     return out;
 }
 
-void webServer::applyCwMacros(const QJsonObject &macros, const char *who)
+QJsonObject webServer::cwMacroLabelsJson() const
+{
+    QJsonObject out;
+    for (auto it = cwMacroLabels_.cbegin(); it != cwMacroLabels_.cend(); ++it)
+        out[QString::number(it.key())] = it.value();
+    return out;
+}
+
+void webServer::applyCwMacros(const QJsonObject &macros, const QJsonValue &labels, const char *who)
 {
     QMap<int, QString> next;
     for (auto it = macros.begin(); it != macros.end(); ++it) {
@@ -8505,16 +8529,35 @@ void webServer::applyCwMacros(const QJsonObject &macros, const char *who)
         const QString text = it.value().toString().trimmed().toUpper().left(500);
         if (!text.isEmpty()) next.insert(slot, text);
     }
-    if (next == cwMacros_) return;
+    // Labels: the client's set when it sends one, else the ones there are;
+    // a label only stays on a slot that has text.
+    QMap<int, QString> nextLabels;
+    if (labels.isObject()) {
+        const QJsonObject in = labels.toObject();
+        for (auto it = in.begin(); it != in.end(); ++it) {
+            bool ok = false;
+            const int slot = it.key().toInt(&ok);
+            if (!ok || !next.contains(slot)) continue;
+            const QString label = it.value().toString().trimmed().left(kCwMacroLabelMax);
+            if (!label.isEmpty()) nextLabels.insert(slot, label);
+        }
+    } else {
+        for (auto it = cwMacroLabels_.cbegin(); it != cwMacroLabels_.cend(); ++it)
+            if (next.contains(it.key())) nextLabels.insert(it.key(), it.value());
+    }
+    if (next == cwMacros_ && nextLabels == cwMacroLabels_) return;
     cwMacros_ = next;
+    cwMacroLabels_ = nextLabels;
 
     auto settings = openSettings();
     for (int slot = 1; slot <= kCwMacroSlots; slot++) {
         if (cwMacros_.contains(slot)) settings->setValue(cwMacroKey(slot), cwMacros_.value(slot));
         else settings->remove(cwMacroKey(slot));
+        if (cwMacroLabels_.contains(slot)) settings->setValue(cwMacroLabelKey(slot), cwMacroLabels_.value(slot));
+        else settings->remove(cwMacroLabelKey(slot));
     }
     qInfo().noquote() << "CW macros:" << cwMacros_.size() << QString("(saved, from %1)").arg(who);
-    sendJsonToAll(QJsonObject{{"type", "cwMacrosChanged"}, {"macros", cwMacrosJson()}});
+    sendJsonToAll(QJsonObject{{"type", "cwMacrosChanged"}, {"macros", cwMacrosJson()}, {"labels", cwMacroLabelsJson()}});
 }
 
 // The contest keyer is modelled on N1MM Logger+'s Entry window: twelve Run

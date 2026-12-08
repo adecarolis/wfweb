@@ -38,6 +38,7 @@
         <file alias="recorder.js">web-shared/recorder.js</file>
         <file alias="rx-jitter.js">web-shared/rx-jitter.js</file>
         <file alias="cw-keyer.js">web-shared/cw-keyer.js</file>
+        <file alias="macro-lines.js">web-shared/macro-lines.js</file>
         <file alias="cw-paddle.js">web-shared/cw-paddle.js</file>
         <file alias="midi.js">web-shared/midi.js</file>
         <file alias="paddle-panel.js">web-shared/paddle-panel.js</file>

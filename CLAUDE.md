@@ -229,11 +229,12 @@ open it appends (no preamble) and ends the over unless it carries
 `[HOLD]` at the end (`splitHold`), which leaves the channel open --
 "[QSO] DE [CALL] [HOLD]" is default slot 9, shown with a trailing
 ellipsis and a dashed border. Macros are laid out and edited like the CW
-bar's: ten slots in two rows, slot 5 is EDIT/SET, a button shows its
-text with `[CALL]` `[QSO]` `[RST]` filled in, and in edit mode a press
-opens the `#rttyMacroEditor` overlay (SAVE / CLEAR / CANCEL, the bar
-fades out under it); `wfRttyMacros` (`{slot: text}`) is localStorage in
-both builds. LOG QSO -> `addQsoLogEntry({mode: 'RTTY'})`; `defaultLogMode()`
+bar's: ten keys F1-F10 in two rows, a key shows its label or else its
+text with `[CALL]` `[QSO]` `[RST]` filled in, and EDIT at the end of the
+CALL row opens the `#rttyMacroEditor` overlay on all ten as lines
+(`label,message`, macro-lines.js, below; SAVE / CANCEL, the bar fades out
+under it); `wfRttyMacros` (`{slot: text}`) and `wfRttyMacroLabels` are
+localStorage in both builds. The RTTY bar has no F-key handler. LOG QSO -> `addQsoLogEntry({mode: 'RTTY'})`; `defaultLogMode()`
 says RTTY while the bar is open. The recorder draws the bar's lines under
 the scope (`rttyView` / `drawRttyPanel`). Tests:
 `tests/rtty_decoder_sim.mjs` (via `tests/test_rtty_decoder.py`) runs the
@@ -1728,6 +1729,24 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   `Macro1..Macro10`, `applyCwMacros`), pushed as `cwMacros` in `rigInfo` and
   `cwMacrosChanged`; the browser only migrates a pre-existing localStorage
   set to a server that has none. Standalone keeps them in localStorage.
+- **Macro keys F1-F10, edited as lines** (CW and RTTY bars alike, the
+  contest keys' look): all ten slots are macros (slot 5 was an EDIT/SET
+  toggle; F5 now sends its macro while the CW bar has the keyboard, the
+  operator's choice). EDIT, at the end of the CALL / QSO row, opens the
+  ten as text, one `label,message` line per key with F1-F10 in a gutter;
+  `resources/web-shared/macro-lines.js` (`splitMacroLine`,
+  `formatMacroLines`, `parseMacroLines`; `tests/macro_lines_sim.mjs`)
+  splits at the first comma, reads a line with no comma as a message with
+  no label, and writes every key back as `label,message` (`,message`
+  without a label), so commas in a message round-trip. A key's face is its
+  label, else its message filled in. **The label is stored apart from the
+  text**, never as one string: macros saved before labels existed hold
+  commas that are not separators. Server: `[CW] Label<n>` (24 chars),
+  `labels` in `setCWMacros` / `cwMacrosChanged` / `/api/v1/cw/macros`,
+  `cwMacroLabels` in `rigInfo`; a client that sends no `labels` keeps them
+  (`tests/test_cw_macro_labels.py`). Standalone: `localStorage
+  cwMacroLabels`. The contest keys still edit one key at a time through
+  `openMacroEditor`.
 - Two sidetones, one at a time. TONE in the CW bar (`WfCwSidetone`,
   `localStorage wfCwSidetone`, on by default) is keyed from the model's
   element times, one oscillator with a 5 ms envelope in an AudioContext of
