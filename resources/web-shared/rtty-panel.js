@@ -138,7 +138,7 @@
               '<span class="rtty-callsign-label">RST:</span>' +
               '<input type="text" id="rttyRstSent" class="rtty-rst-input wf-field" maxlength="3" value="599" title="RST sent" autocomplete="off">' +
               '<input type="text" id="rttyRstRcvd" class="rtty-rst-input wf-field" maxlength="3" value="599" title="RST received" autocomplete="off">' +
-              '<button id="rttyMacroEditBtn" class="rtty-macro-edit-btn wf-btn" title="Edit the macro keys F1-F10: one line per key, label,message">EDIT</button>' +
+              '<button id="rttyMacroEditBtn" class="rtty-macro-edit-btn wf-btn" title="Edit a macro key: press EDIT, then the key (or right-click the key, or hold it)">EDIT</button>' +
             '</div>' +
             '<div class="rtty-macro-grid" id="rttyMacroGrid"></div>' +
             '<div class="rtty-compose-row">' +
@@ -148,40 +148,7 @@
             '</div>';
         cwBar.parentNode.insertBefore(el, cwBar.nextSibling);
         bar = el;
-        var ed = document.createElement('div');
-        ed.id = 'rttyMacroEditor';
-        ed.className = 'overlay mode-rtty rtty-macro-editor';
-        ed.style.display = 'none';
-        ed.innerHTML =
-            '<div class="editor-dialog">' +
-              '<div class="editor-title">RTTY macros \u00b7 F1-F' + MACRO_SLOTS + '</div>' +
-              '<div class="editor-hint" id="rttyMacroHint"></div>' +
-              '<div class="editor-lines"><pre class="editor-gutter" id="rttyMacroGutter"></pre>' +
-                '<textarea id="rttyMacroText" wrap="off" spellcheck="false"></textarea></div>' +
-              '<div class="editor-buttons">' +
-                '<button id="rttyMacroSave">SAVE</button>' +
-                '<button id="rttyMacroCancel">CANCEL</button>' +
-              '</div>' +
-            '</div>';
-        el.parentNode.insertBefore(ed, el.nextSibling);
-        document.getElementById('rttyMacroSave').addEventListener('click', function () {
-            var set = parseMacroLines(document.getElementById('rttyMacroText').value.toUpperCase(), MACRO_SLOTS);
-            S.macros = set.texts;
-            S.macroLabels = set.labels;
-            savePrefs(); renderMacros(); hideMacroEditor();
-        });
-        document.getElementById('rttyMacroCancel').addEventListener('click', hideMacroEditor);
-        document.getElementById('rttyMacroEditBtn').addEventListener('click', showMacroEditor);
-        document.getElementById('rttyMacroText').addEventListener('input', function () {
-            var a = this.selectionStart, b = this.selectionEnd;
-            this.value = this.value.toUpperCase();
-            this.setSelectionRange(a, b);
-            macroHint();
-        });
-        document.getElementById('rttyMacroText').addEventListener('scroll', function () {
-            document.getElementById('rttyMacroGutter').scrollTop = this.scrollTop;
-        });
-        document.getElementById('rttyMacroText').addEventListener('keydown', function (e) { e.stopPropagation(); });
+        document.getElementById('rttyMacroEditBtn').addEventListener('click', function () { setMacroEditMode(!S.editingMacros); });
         scope = document.getElementById('rttyScopeCanvas');
         scopeCtx = scope.getContext('2d');
 
@@ -346,7 +313,7 @@
         S.visible = false;
         S.suspended = false;
         if (bar) bar.classList.add('hidden');
-        if (S.editingMacros) hideMacroEditor();
+        setMacroEditMode(false);
         if (!wasVisible) return;
         stopTx();
         stopDecoder();
@@ -837,41 +804,46 @@
             b.textContent = template ? (S.macroLabels[i] || substitute(m.text)) + (m.hold ? ' \u2026' : '') : '';
             b.title = template ? 'F' + i + ': ' + substitute(m.text) + (m.hold ? '  (leaves the transmitter on)' : '') : 'F' + i + ' is empty: EDIT to set it';
             b.addEventListener('click', (function (slot) { return function () {
-                if (!S.macros[slot]) { showMacroEditor(); return; }
+                if (window.macroKeyLongPressed && window.macroKeyLongPressed(this)) return;
+                if (S.editingMacros || !S.macros[slot]) { editMacro(slot); return; }
                 var mm = splitHold(S.macros[slot]);
                 if (mm.text) sendText(substitute(mm.text), { hold: mm.hold });
             }; })(i));
+            if (window.bindMacroKeyEdit) window.bindMacroKeyEdit(b, (function (slot) { return function () { editMacro(slot); }; })(i));
             grid.appendChild(b);
         }
     }
-    // The editor is an overlay over the scope area, like the CW bar's: the
-    // bar fades out under it so the two never overlap.  It holds the ten
-    // keys as text, one line each (macro-lines.js).
-    var MACRO_HINT = 'One line per key, F1 to F10: label,message. The label is optional: a line with no comma is the message alone (write ,message when the message has a comma of its own). [CALL], [QSO] and [RST] are filled in; end a message with [HOLD] to leave the transmitter on and keep typing.';
-    function macroHint() {
-        var hint = document.getElementById('rttyMacroHint');
-        var extra = parseMacroLines(document.getElementById('rttyMacroText').value, MACRO_SLOTS).extra;
-        hint.textContent = extra ? extra + ' line(s) past F' + MACRO_SLOTS + ' will be left out. ' + MACRO_HINT : MACRO_HINT;
-        hint.classList.toggle('warn', extra > 0);
+    // EDIT, then the key to edit (or a right click / long press on it, or
+    // an empty key pressed; EDIT stays on until pressed again): one key, label,message, in the page's one
+    // message editor (openMacroEditor, the CW bar's and the contest keys').
+    // The bar fades out under it so the two never overlap.
+    var MACRO_HINT = 'Label,message. The label is optional: with no comma the line is the message alone (write ,message when the message has a comma of its own). [CALL], [QSO] and [RST] are filled in; end a message with [HOLD] to leave the transmitter on and keep typing.';
+    function setMacroEditMode(on) {
+        S.editingMacros = !!on;
+        if (bar) bar.classList.toggle('macro-editing', S.editingMacros);
+        var b = document.getElementById('rttyMacroEditBtn');
+        if (b) b.classList.toggle('active', S.editingMacros);
     }
-    function showMacroEditor() {
-        S.editingMacros = true;
-        var lines = [];
-        for (var i = 1; i <= MACRO_SLOTS; i++) lines.push('F' + i);
-        document.getElementById('rttyMacroGutter').textContent = lines.join('\n');
-        var ta = document.getElementById('rttyMacroText');
-        ta.value = formatMacroLines(S.macros, S.macroLabels, MACRO_SLOTS);
-        macroHint();
-        document.getElementById('rttyMacroEditor').style.display = 'flex';
+    function editMacro(slot) {
+        if (typeof window.openMacroEditor !== 'function') return;
+        var put = function (label, text) {
+            if (text) S.macros[slot] = text; else delete S.macros[slot];
+            if (text && label) S.macroLabels[slot] = label; else delete S.macroLabels[slot];
+            savePrefs(); renderMacros();
+        };
         bar.style.opacity = '0'; bar.style.pointerEvents = 'none';
-        ta.focus();
-        ta.setSelectionRange(0, 0);
-        ta.scrollTop = 0;
-    }
-    function hideMacroEditor() {
-        document.getElementById('rttyMacroEditor').style.display = 'none';
-        bar.style.opacity = '1'; bar.style.pointerEvents = 'auto';
-        S.editingMacros = false;
+        window.openMacroEditor({
+            title: 'F' + slot + ' \u00b7 RTTY macro',
+            hint: MACRO_HINT,
+            text: formatMacroLine(S.macroLabels[slot], S.macros[slot]),
+            defaultText: DEFAULT_MACROS[slot] ? formatMacroLine('', DEFAULT_MACROS[slot]) : undefined,
+            onSave: function (text) {
+                var m = splitMacroLine(String(text || '').replace(/[\r\n]+/g, ' ').toUpperCase());
+                put(m.label, m.text);
+            },
+            onClear: function () { put('', ''); },
+            onClose: function () { bar.style.opacity = '1'; bar.style.pointerEvents = 'auto'; }
+        });
     }
     function sendCompose() {
         var inp = document.getElementById('rttyInput');

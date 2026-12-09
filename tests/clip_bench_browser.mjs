@@ -297,6 +297,21 @@ try {
     return { ms: a < 0 ? 0 : Math.round((b - a) * 1000 / rate), status: document.getElementById('contestStatus') ? document.getElementById('contestStatus').textContent : '' };
   });
   check(again.ms > 350 && again.ms < 900, 'F8 "again?" went out from the shipped phrase, no voice loaded: ' + again.ms + ' ms on the air (' + again.status + ')');
+  // ---- one voice: a word without a clip is refused by the editor, never left to another voice
+  await page.click('#contestEditBtn');
+  await page.keyboard.press('F7');
+  await page.waitForSelector('#cwMacroEditor', { state: 'visible', timeout: 5000 });
+  await page.fill('#cwMacroText', 'Ant,my antenna is good');
+  await page.click('#cwMacroSave');
+  await page.waitForTimeout(200);
+  const refused = await page.evaluate(() => ({ open: document.getElementById('cwMacroEditor').style.display !== 'none', hint: document.getElementById('cwMacroHint').textContent, warn: document.getElementById('cwMacroHint').classList.contains('warn'), label: window.contestKeyerState().labels.run[6] }));
+  check(refused.open && refused.warn && /No clip for: ANTENNA\./.test(refused.hint) && !/^ANT/i.test(refused.label || ''), 'a message with a word that has no clip is refused, the word named: ' + refused.hint.slice(0, 40) + ' / ' + refused.label);
+  await page.fill('#cwMacroText', 'Gl,good luck, thanks');
+  await page.click('#cwMacroSave');
+  await page.waitForTimeout(200);
+  const kept = await page.evaluate(() => ({ open: document.getElementById('cwMacroEditor').style.display !== 'none', label: window.contestKeyerState().labels.run[6], nosay: !!document.querySelector('#contestKeys .contest-key.nosay') }));
+  check(!kept.open && /^GL$/i.test(kept.label) && !kept.nosay, 'wording inside the vocabulary is saved, no key marked: ' + JSON.stringify(kept));
+  await page.keyboard.press('Escape');
   check(errs.length === 0, 'no page errors, no modal dialogs' + (errs.length ? ': ' + errs.join(' | ') : ''));
 } catch (e) {
   check(false, 'the run did not finish: ' + (e && e.stack || e));

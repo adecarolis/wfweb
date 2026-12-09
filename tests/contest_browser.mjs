@@ -134,12 +134,38 @@ try {
   check(await visible(page, '#cwMacroGrid1') && !(await page.evaluate(() => document.getElementById('cwBar').classList.contains('contest-state'))), 'CW without a contest: the bar is in its own layout');
   check((await page.evaluate(() => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => document.getElementById('cwMacro' + i).dataset.fkey).join())) === 'F1,F2,F3,F4,F5,F6,F7,F8,F9,F10', 'its ten macro buttons carry their F key, F5 included');
   check(await page.evaluate(() => { const r = document.querySelector('.cw-callsign-row'); const e = document.getElementById('cwMacroEditBtn'); return !!e && e.parentNode === r && e.previousElementSibling.id === 'cwPaddleBtn'; }), 'EDIT sits next to PADDLE');
+  // EDIT, then the key: one key at a time, label,message, as the contest keys
+  const editKey = async (editBtn, key, line) => {
+    await page.click(editBtn);
+    await page.click(key);
+    await settle();
+    const was = await page.inputValue('#cwMacroText');
+    if (line !== undefined) { await page.fill('#cwMacroText', line); await page.click('#cwMacroSave'); await settle(SERVER_URL ? 800 : 200); await page.click(editBtn); }
+    return was;
+  };
   await page.click('#cwMacroEditBtn');
+  check(await page.evaluate(() => document.getElementById('cwBar').classList.contains('macro-editing') && document.getElementById('cwMacroEditBtn').classList.contains('active')) && !(await visible(page, '#cwMacroEditor')),
+        'EDIT arms the keys, nothing opens yet');
+  await page.click('#cwMacro1');
   await settle();
-  check(await visible(page, '#cwMacroEditor') && await page.evaluate(() => document.getElementById('cwMacroEditor').classList.contains('set-mode')) &&
-        (await page.textContent('#cwMacroGutter')) === 'F1\nF2\nF3\nF4\nF5\nF6\nF7\nF8\nF9\nF10', 'EDIT opens the ten keys as lines, F1-F10 beside them');
-  await page.fill('#cwMacroText', 'cq,cq de [call]\n,test de [call], k\n\n\nfive\nsix\n\n\n\n\nextra');
-  check(await page.evaluate(() => document.getElementById('cwMacroHint').classList.contains('warn')) && /1 line/.test(await page.textContent('#cwMacroHint')), 'a line past F10 is called out');
+  check(await visible(page, '#cwMacroEditor') && /F1 . CW macro/.test(await page.textContent('#cwMacroTitle')) && !(await visible(page, '#cwMacroDefault')) &&
+        await page.evaluate(() => document.getElementById('cwBar').classList.contains('macro-editing')), 'then a key opens the editor on that key alone (no DEFAULT: the CW keys have none), EDIT stays on: ' + await page.textContent('#cwMacroTitle'));
+  await page.fill('#cwMacroText', 'cq,cq de [call]');
+  await page.click('#cwMacroSave');
+  await settle(SERVER_URL ? 800 : 200);
+  await page.click('#cwMacroEditBtn');
+  check(!(await page.evaluate(() => document.getElementById('cwBar').classList.contains('macro-editing'))), 'EDIT again leaves edit mode');
+  await page.click('#cwMacro2');                         // an empty key pressed opens its editor
+  await settle();
+  check(await visible(page, '#cwMacroEditor') && /F2 . CW macro/.test(await page.textContent('#cwMacroTitle')), 'an empty key pressed opens its editor');
+  await page.fill('#cwMacroText', ',test de [call], k');
+  await page.click('#cwMacroSave');
+  await settle(SERVER_URL ? 800 : 200);
+  await editKey('#cwMacroEditBtn', '#cwMacro5', 'five');
+  await page.click('#cwMacro6', { button: 'right' });    // a right click edits too
+  await settle();
+  check(await visible(page, '#cwMacroEditor') && /F6 . CW macro/.test(await page.textContent('#cwMacroTitle')), 'a right click on a key edits it');
+  await page.fill('#cwMacroText', 'six');
   await page.click('#cwMacroSave');
   await settle(SERVER_URL ? 800 : 200);
   const faces = await page.evaluate(() => [1, 2, 3, 5, 6].map(i => document.getElementById('cwMacro' + i).textContent));
@@ -149,11 +175,16 @@ try {
   for (const k of ['F1', 'F2', 'F5', 'F6', 'F11']) await page.keyboard.press(k);
   await settle();
   check((await page.evaluate(() => window.__cwf.join('|'))) === 'CQ DE K1FM |TEST DE K1FM, K |FIVE |SIX ', 'F1, F2, F5 and F6 send their messages, F11 nothing: ' + await page.evaluate(() => window.__cwf.join('|')));
-  await page.click('#cwMacroEditBtn');
-  await settle();
-  check((await page.inputValue('#cwMacroText')) === 'CQ,CQ DE [CALL]\n,TEST DE [CALL], K\n\n\n,FIVE\n,SIX', 'reopened, the keys come back as label,message (,message without a label): ' + JSON.stringify(await page.inputValue('#cwMacroText')));
+  check((await editKey('#cwMacroEditBtn', '#cwMacro1')) === 'CQ,CQ DE [CALL]', 'reopened, a key comes back as label,message');
   await page.click('#cwMacroCancel');
   check(!(await visible(page, '#cwMacroEditor')), 'CANCEL closes it');
+  await page.click('#cwMacro2');
+  await settle();
+  check((await page.inputValue('#cwMacroText')) === ',TEST DE [CALL], K', 'and as ,message without a label');
+  await page.click('#cwMacroClear');
+  await settle(SERVER_URL ? 800 : 200);
+  await page.click('#cwMacroEditBtn');
+  check(await page.evaluate(() => document.getElementById('cwMacro2').classList.contains('empty') && !cwMacros[2]), 'CLEAR empties that key');
   await page.evaluate(() => { cwKeyer.sendText = window.__cwfOrig; cwMacros = {}; cwMacroLabels = {}; saveCWMacros(); updateMacroButtons(); });
   await page.evaluate(() => window.toggleContestBar());
   await settle();
@@ -271,6 +302,21 @@ try {
   check((await page.textContent('#contestKeys .contest-key:nth-child(4) .contest-key-label')) === 'MYCALL' && (await page.evaluate(() => window.contestKeyerState().labels.run[3])) === 'MYCALL',
         'SAVE changes that key (was "' + f4 + '")');
   check((await page.evaluate(() => window.contestKeyerState().labels.run[0])) !== 'MYCALL' && !(await visible(page, '#cwMacroEditor')), 'and only that key');
+  // DEFAULT puts the stock message back in the box; SAVE keeps it
+  await page.focus('#contestCall');
+  await page.keyboard.press('F4');                       // EDIT is still on
+  await settle();
+  check(await visible(page, '#cwMacroDefault') && (await page.inputValue('#cwMacroText')) === 'MYCALL,* *', 'a contest key has DEFAULT');
+  await page.click('#cwMacroDefault');
+  check((await page.inputValue('#cwMacroText')) === f4, 'DEFAULT puts the stock message back in the box: ' + await page.inputValue('#cwMacroText'));
+  await page.click('#cwMacroSave');
+  await settle();
+  check((await page.evaluate(() => window.contestKeyerState().labels.run[3])) !== 'MYCALL', 'and SAVE keeps it');
+  await page.keyboard.press('F4');
+  await settle();
+  await page.fill('#cwMacroText', 'MyCall,* *');
+  await page.click('#cwMacroSave');
+  await settle();
   await page.keyboard.press('Escape');
   check(!(await page.evaluate(() => document.getElementById('contestEditBtn').classList.contains('active'))), 'Escape leaves edit mode');
   await page.click('#contestSetupBtn');
@@ -379,15 +425,24 @@ try {
   await page.waitForFunction(() => window.RttyPanel && window.RttyPanel.visible(), null, { timeout: 10000 });
   await settle();
   check((await page.evaluate(() => [...document.querySelectorAll('#rttyMacroGrid .rtty-macro-btn')].map(b => b.dataset.fkey).join())) === 'F1,F2,F3,F4,F5,F6,F7,F8,F9,F10', 'RTTY: ten keys F1-F10, no EDIT/SET');
+  const r1 = await editKey('#rttyMacroEditBtn', '#rttyMacro1');
+  check(await visible(page, '#cwMacroEditor') && /F1 . RTTY macro/.test(await page.textContent('#cwMacroTitle')) && r1 === ',CQ CQ CQ DE [CALL] [CALL] [CALL] PSE K' && await visible(page, '#cwMacroDefault'),
+        'RTTY: EDIT then a key opens the same editor on that key, with DEFAULT: ' + r1);
+  await page.fill('#cwMacroText', 'cq,cq test de [call]');
+  await page.click('#cwMacroDefault');
+  check((await page.inputValue('#cwMacroText')) === r1, 'RTTY: DEFAULT puts the stock message back');
+  await page.fill('#cwMacroText', 'CQ,' + r1.slice(1));
+  await page.click('#cwMacroSave');
+  await settle();
   await page.click('#rttyMacroEditBtn');
+  check(!(await visible(page, '#cwMacroEditor')) && await page.evaluate(() => document.getElementById('rttyBar').style.opacity !== '0'), 'RTTY: SAVE closes it and the bar is back');
+  await page.click('#rttyMacro5');                       // empty by default
   await settle();
-  const rttyLines = (await page.inputValue('#rttyMacroText')).split('\n');
-  check(await visible(page, '#rttyMacroEditor') && rttyLines.length === 10 && rttyLines[0] === ',CQ CQ CQ DE [CALL] [CALL] [CALL] PSE K' && rttyLines[4] === '' && rttyLines[8] === ',[QSO] DE [CALL] [HOLD]',
-        'RTTY: EDIT opens the ten defaults as lines, F5 empty: ' + JSON.stringify(rttyLines));
-  rttyLines[0] = 'CQ,' + rttyLines[0].slice(1); rttyLines[4] = 'QRZ,QRZ? DE [CALL] K'; rttyLines[8] = 'KN,' + rttyLines[8].slice(1);
-  await page.fill('#rttyMacroText', rttyLines.join('\n'));
-  await page.click('#rttyMacroSave');
+  check(/F5 . RTTY macro/.test(await page.textContent('#cwMacroTitle')) && (await page.inputValue('#cwMacroText')) === '' && !(await visible(page, '#cwMacroDefault')), 'RTTY: an empty key pressed opens its editor (F5 has no default)');
+  await page.fill('#cwMacroText', 'QRZ,QRZ? DE [CALL] K');
+  await page.click('#cwMacroSave');
   await settle();
+  await editKey('#rttyMacroEditBtn', '#rttyMacro9', 'KN,[QSO] DE [CALL] [HOLD]');
   const rttyFaces = await page.evaluate(() => [1, 2, 5, 9].map(i => document.getElementById('rttyMacro' + i).textContent));
   check(rttyFaces[0] === 'CQ' && rttyFaces[2] === 'QRZ' && rttyFaces[3] === 'KN …' && /^\s*DE K1FM K$|DE K1FM/.test(rttyFaces[1]), 'RTTY: labels on the keys, a [HOLD] key keeps its ellipsis: ' + rttyFaces.join('|'));
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('wfRttyMacroLabels'))[5] === 'QRZ' && JSON.parse(localStorage.getItem('wfRttyMacros'))[5] === 'QRZ? DE [CALL] K'), 'RTTY: text and labels stored apart');

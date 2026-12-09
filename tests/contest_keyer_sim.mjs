@@ -162,13 +162,13 @@ console.log('--- macros');
     const ctx = { form: 'voice', myCall: 'K1FM', hisCall: 'W1AW', callAtQueue: 'W1AW', lastLoggedCall: 'N1MM', serial: () => 7,
         sentExchange: '#', sentRst: '59', grid: 'FN42', numbers: 'digits', lang: 'en', keyText: (n) => n === 4 ? '{MYCALL}' : '' };
     let r = expandMessage('{SENTRST} {EXCH}', ctx);
-    check(r.spoken === 'five nine zero zero seven' && r.usedSerial, '{SENTRST} {EXCH} with # in the sent exchange → ' + r.spoken);
+    check(r.spoken === 'five nine zero seven' && r.usedSerial, '{SENTRST} {EXCH} with # in the sent exchange → ' + r.spoken);
     r = expandMessage('cq test * * test', ctx);
     check(r.spoken === 'C Q test Kilo one, Foxtrot Mike, Kilowatt one, Florida Mexico, test', '* twice: NATO then the alternates → ' + r.spoken);
     r = expandMessage('!', Object.assign({}, ctx, { hisCall: '' }));
     check(r.spoken === 'November one, Mike Mike', '! with an empty Call box is the last logged call');
     r = expandMessage('{CALL} {F4} {GRID}', ctx);
-    check(r.spoken === 'Whiskey one, Alfa Whiskey, Kilo one, Foxtrot Mike, F N four two', '{CALL}, inline {F4}, {GRID} → ' + r.spoken);
+    check(r.spoken === 'Whiskey one, Alfa Whiskey, Kilo one, Foxtrot Mike, Foxtrot November four, two', '{CALL}, inline {F4}, {GRID} → ' + r.spoken);
     r = expandMessage('tu {WIPE} {LOGTHENPOP} {FOO}', ctx);
     check(r.spoken === 'thanks' && eq(r.actions, ['wipe']) && r.warnings.length === 2, 'actions collected, unsupported and unknown macros warned: ' + r.warnings.join(' | '));
     r = expandMessage('{SENTRSTCUT}', ctx);
@@ -195,7 +195,7 @@ console.log('--- ESM, Run mode');
     check(rig.texts()[0] === 'Whiskey one, Alfa Whiskey' && rig.texts()[1] === 'five nine', 'his call, then the exchange');
     check(k.getState().highlight === 8, 'exchange still empty → F8 (again?) highlighted');
     rig.reset(); k.enter(); await clock.advance(5000);
-    check(rig.texts()[0] === 'again?' , 'Enter with an empty exchange asks again');
+    check(rig.texts()[0] === 'again???' , 'Enter with an empty exchange asks again');
     k.setField('exch', '001');
     st = k.getState();
     check(st.highlight === 3 && st.willLog, 'exchange typed → F3 + Log It');
@@ -213,7 +213,7 @@ console.log('--- serial numbers and corrected call');
     const clock = new Clock(), rig = makeRig(clock), k = makeKeyer(clock, rig);
     k.setSession({ id: 's1', contest: 'serial', callsign: '', sent: {}, serialNext: 41 });
     k.setField('call', 'W1AW'); k.enter(); await clock.advance(5000);
-    check(rig.texts()[1] === 'five nine zero four one' && k.getState().serialReserved, '# gives this QSO its number and reserves it');
+    check(rig.texts()[1] === 'five nine four one' && k.getState().serialReserved, '# gives this QSO its number and reserves it');
     k.setField('call', 'W1AWX');            // heard it wrong the first time
     k.setField('exch', '12');
     const next = k.esmNext();
@@ -230,7 +230,7 @@ console.log('--- serial numbers and corrected call');
     k.setSession({ id: 's1', contest: 'serial', callsign: '', sent: {}, serialNext: 42 }, { reset: true });
     // '#' with an empty Call box repeats the previous QSO's number
     rig.reset(); k.sendKey(2); await clock.advance(5000);
-    check(rig.texts()[0] === 'five nine zero four one' && !k.getState().serialReserved, 'F2 with no call speaks the previous number and reserves nothing');
+    check(rig.texts()[0] === 'five nine four one' && !k.getState().serialReserved, 'F2 with no call speaks the previous number and reserves nothing: ' + rig.texts()[0]);
     // Ctrl+W releases a reserved number
     k.setField('call', 'N1MM'); k.sendKey(2); await clock.advance(5000);
     check(k.getState().serialReserved, 'reserved again for N1MM');
@@ -305,7 +305,7 @@ console.log('--- stacking, Esc, = ; \'');
     check(rig.spoken() === 1 && rig.ends === 0, 'nothing more plays after Esc');
     // '=' resends the last message
     rig.reset(); k.sendKey(8); await clock.advance(5000); k.resend(); await clock.advance(5000);
-    check(rig.texts().length === 2 && rig.texts()[1] === 'again?', '= repeats F8');
+    check(rig.texts().length === 2 && rig.texts()[1] === 'again???', '= repeats F8');
     // ';' = his call + exchange, "'" = TU + log
     k.setField('call', 'W1AW'); rig.reset(); k.hisCallAndExch(); await clock.advance(5000);
     check(eq(rig.texts(), ['Whiskey one, Alfa Whiskey', 'five nine']) && k.getState().focus === 'exch', '; sends F5 + F2');
@@ -483,6 +483,16 @@ console.log('--- contest sessions');
     k.setSession({ id: 'f', contest: 'ARRL-FD', sent: { fdclass: '1D', section: 'ENY' } });
     check(k.validExch('1D ENY') && !k.validExch('ENY') && k.sentExchange() === '1D ENY', 'Field Day: class and section');
     check(k.getState().rst === false && k.getState().fields.snt === '', 'Field Day has no report');
+    {   // the exchange is given in phonetics, never as letter names or CW abbreviations
+        const said = plainSpoken(k.keyMarked(2, false, 'voice'), 'en');
+        check(said === 'one, Delta, Echo November Yankee', 'Field Day exchange in phonetics: ' + said);
+        k.setSession({ id: 's', contest: 'section', sent: { section: 'AR' } });
+        check(/Alfa Romeo$/.test(plainSpoken(k.keyMarked(2, false, 'voice'), 'en')), 'section AR is Alfa Romeo, not the prosign: ' + plainSpoken(k.keyMarked(2, false, 'voice'), 'en'));
+        k.setSession({ id: 't', contest: 'generic', sent: { text: 'ENY' } });
+        check(/Echo November Yankee$/.test(plainSpoken(k.keyMarked(2, false, 'voice'), 'en')), 'a generic exchange of three letters too: ' + plainSpoken(k.keyMarked(2, false, 'voice'), 'en'));
+        check(/ ENY$/.test(k.keyPreview(2, false, 'cw')), 'CW keys it as written: ' + k.keyPreview(2, false, 'cw'));
+        k.setSession({ id: 'f', contest: 'ARRL-FD', sent: { fdclass: '1D', section: 'ENY' } });
+    }
     k.setSession({ id: 'x', contest: 'no-such-contest', sent: { text: 'HELLO' } });
     check(k.getState().contest === 'generic' && k.validExch('anything'), 'an unknown contest is worked as a generic one');
     k.setSession(null);

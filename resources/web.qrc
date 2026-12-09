@@ -134,6 +134,8 @@
         <file alias="contest-letters/p_number.wav">web-shared/contest-letters/p_number.wav</file>
         <file alias="contest-letters/p_qso_before_thanks.wav">web-shared/contest-letters/p_qso_before_thanks.wav</file>
         <file alias="contest-letters/p_thanks.wav">web-shared/contest-letters/p_thanks.wav</file>
+        <file alias="contest-letters/p_your_call_again.wav">web-shared/contest-letters/p_your_call_again.wav</file>
+        <file alias="contest-letters/p_your_number_again.wav">web-shared/contest-letters/p_your_number_again.wav</file>
         <file alias="contest-letters/phrases.json">web-shared/contest-letters/phrases.json</file>
         <file alias="contest-letters/q_again.wav">web-shared/contest-letters/q_again.wav</file>
         <file alias="contest-letters/q_call.wav">web-shared/contest-letters/q_call.wav</file>

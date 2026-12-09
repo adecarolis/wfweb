@@ -1,4 +1,4 @@
-// resources/web-shared/macro-lines.js: the CW / RTTY macro keys as text.
+// resources/web-shared/macro-lines.js: a CW / RTTY macro key as one line of text.
 // Run: node tests/macro_lines_sim.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,20 +26,13 @@ check(eq(s, { label: '', text: '5NN, TU' }), ',message: no label, commas kept', 
 s = M.splitMacroLine('   ');
 check(eq(s, { label: '', text: '' }), 'blank line: empty key', s);
 
-const texts = { 1: 'CQ CQ DE [CALL] K', 2: '5NN, TU', 5: 'QRZ?', 10: 'TEST' };
-const labels = { 1: 'CQ', 5: 'QRZ' };
-const text = M.formatMacroLines(texts, labels, 10);
-check(text === 'CQ,CQ CQ DE [CALL] K\n,5NN, TU\n\n\nQRZ,QRZ?\n\n\n\n\n,TEST', 'format: every key label,message, blanks kept in place', text);
-let r = M.parseMacroLines(text, 10);
-check(eq(r.texts, texts) && eq(r.labels, labels) && r.extra === 0, 'format then parse round-trips, commas included', r);
-
-check(M.formatMacroLines({ 1: 'A' }, {}, 10) === ',A', 'trailing empty keys need no line');
-r = M.parseMacroLines('A\nB', 10);
-check(eq(r.texts, { 1: 'A', 2: 'B' }), 'fewer lines than keys: the rest are empty', r);
-r = M.parseMacroLines('1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n\n12', 10);
-check(r.texts[10] === '10' && !r.texts[11] && r.extra === 2, 'lines past the tenth are counted, not kept', r);
-r = M.parseMacroLines('ONLY LABEL,\r\nX,Y', 10);
-check(eq(r.texts, { 2: 'Y' }) && eq(r.labels, { 2: 'X' }), 'a label with no message is an empty key; CRLF read', r);
+check(M.formatMacroLine('CQ', 'CQ CQ DE [CALL] K') === 'CQ,CQ CQ DE [CALL] K', 'format: label,message');
+check(M.formatMacroLine('', '5NN, TU') === ',5NN, TU', 'format: ,message without a label, so its own commas survive');
+check(M.formatMacroLine('LABEL', '') === '' && M.formatMacroLine('', '') === '', 'an empty key is an empty line; a label alone is not kept');
+for (const [l, t] of [['CQ', 'CQ DE [CALL]'], ['', '5NN, TU'], ['TU', 'TU, 73'], ['', 'QRZ?']]) {
+    s = M.splitMacroLine(M.formatMacroLine(l, t));
+    check(eq(s, { label: l, text: t }), 'format then split round-trips: ' + JSON.stringify([l, t]), s);
+}
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

@@ -73,7 +73,9 @@
   "is the frequency in use?": "p_is_the_frequency_in_use.wav",
   "number?": "p_number.wav",
   "q s o before thanks": "p_qso_before_thanks.wav",
-  "thanks": "p_thanks.wav"
+  "thanks": "p_thanks.wav",
+  "your call again?": "p_your_call_again.wav",
+  "your number again?": "p_your_number_again.wav"
  },
  "words": {
   "a": "v_a.wav",

@@ -61,6 +61,9 @@
 .contest-key .contest-key-f { font-size: var(--fs-xs); color: var(--text-faint); font-family: var(--font-mono); }
 .contest-key .contest-key-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .contest-key.empty .contest-key-label { color: var(--text-faint); }
+/* a voice message with a word the one voice has no clip for: not sent */
+.contest-key.nosay { border-style: dashed; border-color: var(--warn, #fa0); }
+.contest-key.nosay .contest-key-label { color: var(--warn, #fa0); text-decoration: line-through; }
 .contest-key.next {
     border-color: var(--mode-accent);
     box-shadow: 0 0 0 1px var(--mode-accent), 0 0 10px var(--mode-accent-dim);
@@ -305,18 +308,19 @@
 .contest-log-scroll { overflow-y: auto; min-height: 80px; flex: 1; }
 .contest-log-row {
     display: grid;
-    grid-template-columns: 78px 44px minmax(70px, 1fr) 46px 44px minmax(70px, 1.2fr) minmax(70px, 1.2fr) 26px 26px;
+    grid-template-columns: 78px 44px minmax(70px, 1fr) 46px 44px minmax(70px, 1.2fr) minmax(70px, 1.2fr) 28px 28px;
     gap: 6px; align-items: center; padding: 2px 4px;
     font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text);
     border-bottom: 1px solid rgba(255,255,255,0.05);
 }
 .contest-log-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .contest-log-row .op { display: none; }
-.contest-log-view.has-ops .contest-log-row { grid-template-columns: 78px 44px minmax(70px, 1fr) 46px 44px minmax(70px, 1.2fr) minmax(70px, 1.2fr) 64px 26px 26px; }
+.contest-log-view.has-ops .contest-log-row { grid-template-columns: 78px 44px minmax(70px, 1fr) 46px 44px minmax(70px, 1.2fr) minmax(70px, 1.2fr) 64px 28px 28px; }
 .contest-log-view.has-ops .contest-log-row .op { display: block; color: var(--text-dim); }
 .contest-log-row.header { color: var(--text-faint); text-transform: uppercase; position: sticky; top: 0; background: #000820; }
 .contest-log-row .call { color: var(--mode-accent); font-weight: var(--fw-bold); }
-.contest-log-row .wf-btn.sq { padding: 0 4px; min-width: 22px; height: 20px; font-size: var(--fs-xs); }
+/* the button fills its column and no more: wider than it, the cell's overflow cut its right edge off */
+.contest-log-row .wf-btn.sq { display: block; width: 100%; min-width: 0; box-sizing: border-box; padding: 0; height: 20px; font-size: var(--fs-xs); text-align: center; }
 .contest-log-row.editing input.wf-field { width: 100%; box-sizing: border-box; font-size: var(--fs-xs); padding: 1px 3px; text-transform: uppercase; }
 .contest-log-row.editing > span { display: flex; gap: 3px; overflow: visible; }
 .contest-log-row.editing input[size="3"] { flex: 0 0 4ch; }

@@ -28,7 +28,7 @@ console.log('--- parseSpoken');
     const segs = C.parseSpoken(K.phoneticize('CQ contest K1FM K1FM contest'));
     check(eq(segs, [{ tts: 'C Q contest' }, { clips: ['K', '1', 'F', 'M'] }, { clips: ['K+', '1', 'F+', 'M+'] }, { tts: 'contest' }]), 'CQ splits into text, two calls, text: ' + JSON.stringify(segs));
     const ex = C.parseSpoken(K.expandMessage('{SENTRST} {EXCH}', { form: 'voice', sentRst: '59', sentExchange: '#', serial: () => 7, myCall: 'K1FM', numbers: 'digits', lang: 'en' }).spoken);
-    check(eq(ex, [{ clips: ['5', '9'] }, { clips: ['0', '0', '7'] }]), 'report and serial are two number groups: ' + JSON.stringify(ex));
+    check(eq(ex, [{ clips: ['5', '9'] }, { clips: ['0', '7'] }]), 'report and serial are two number groups: ' + JSON.stringify(ex));
     check(eq(C.parseSpoken('again?'), [{ tts: 'again?' }]) && eq(C.parseSpoken(''), []), 'plain text and empty');
     check(eq(C.parseSpoken('⁅W 1 A W / 7⁆?'), [{ clips: ['W', '1', 'A', 'W', '/', '7'] }]), 'stroke inside a call; a lone question mark is not a piece to synthesize');
 }
@@ -48,7 +48,7 @@ console.log('--- word clips');
     check(eq(cq.map(sg => sg.word || '?'), ['CQ', 'CONTEST', 'K1FM', 'K1FM', 'CONTEST']), 'a CQ of recorded words is five word clips: ' + JSON.stringify(cq));
     check(cq[0].tts === 'C Q' && cq[2].tts === 'Kilo one, Foxtrot Mike' && cq[3].tts === 'Kilowatt one, Florida Mexico', 'each carries what to say without its clip');
     const ex = C.parseSpoken(K.expandMessage('! {SENTRST} {EXCH}', ctx).spoken);
-    check(eq(ex, [{ clips: ['W', '1', 'A', 'W'] }, { word: '59', tts: 'five nine' }, { word: '59', tts: 'five nine' }, { word: '001', tts: 'zero zero one' }]), 'his call is spelled, the report and the serial are words: ' + JSON.stringify(ex));
+    check(eq(ex, [{ clips: ['W', '1', 'A', 'W'] }, { word: '59', tts: 'five nine' }, { word: '59', tts: 'five nine' }, { word: '001', tts: 'zero one' }]), 'his call is spelled, the report and the serial are words: ' + JSON.stringify(ex));
     const tu = C.parseSpoken(K.expandMessage('tu *, qrz?', ctx).spoken);
     check(eq(tu, [{ tts: 'thanks' }, { word: 'K1FM', tts: 'Kilo one, Foxtrot Mike' }, { tts: 'Q R Z?' }]), 'punctuation after a word stays outside it: ' + JSON.stringify(tu));
     check(K.plainSpoken(K.expandMessage('cq contest * * contest', ctx).spoken, 'en') === 'C Q contest Kilo one, Foxtrot Mike, Kilowatt one, Florida Mexico, contest', 'with the clips off the same message reads as before: ' + K.plainSpoken(K.expandMessage('cq contest * * contest', ctx).spoken, 'en'));
@@ -140,6 +140,30 @@ console.log('--- shipped phrases cover the default voice messages');
     check(plan('is a dupe') === 'v_is v_a v_dupe' && plan('I copy') === 'v_i v_copy' && plan('5 N Y') === '5 l_N l_Y', 'a lone a / I is the word; digits are the digit clips');
     check(plan('thanks. QRZ?') === 'v_thanks+250 q_qrz' && plan('please QSY to 7.150') === null && plan('xylophone') === null && plan('') === null, 'a word outside the vocabulary leaves the whole piece to the voice');
     check(C.phrasePlan('thanks', null) === null, 'no table, no plan');
+    check(plan('again???') === 'p_again' && plan('your call again???') === 'p_your_call_again' && plan('Your number again?') === 'p_your_number_again', 'the default questions are one clip each, however many question marks');
+    // the strict voice names the words it has no clip for
+    check(C.phraseMissing('thanks. QRZ?', phrases).length === 0 && C.phraseMissing('my antenna is a xylophone, thanks', phrases).join() === 'ANTENNA,XYLOPHONE', 'the words without a clip are named, once each: ' + C.phraseMissing('my antenna is a xylophone, thanks', phrases).join());
+    const marked = '\u2045K 1 F M\u2046 my antenna \u2045=BOB|Bob\u2046 xylophone';
+    check(C.spokenMissing(marked, phrases).join() === 'ANTENNA,XYLOPHONE' && C.spokenMissing('C Q contest \u2045K 1 F M\u2046', phrases).length === 0, 'in a whole message: spelled groups and recorded words are clips already: ' + C.spokenMissing(marked, phrases).join());
+    check(C.phraseMissing('thanks', null).length === 1, 'no table: nothing can be said');
+}
+
+console.log('--- speed without pitch (timeStretch)');
+{
+    // a 150 Hz buzz with a slow envelope: the length follows the speed, the period does not
+    const rate = 12000, n = rate * 2, x = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const ph = (i * 150 / rate) % 1; x[i] = (ph < 0.2 ? 1 - ph * 5 : 0) * (0.3 + 0.2 * Math.sin(2 * Math.PI * 3 * i / rate)); }
+    const period = (y) => { let bl = 0, bv = -1; for (let lag = 40; lag < 160; lag++) { let a = 0; for (let j = 3000; j < 6000; j++) a += y[j] * y[j + lag]; if (a > bv) { bv = a; bl = lag; } } return bl; };
+    let ok = true, said = [];
+    for (const sp of [0.7, 0.85, 1.25, 1.5]) {
+        const y = C.timeStretch(x, sp, rate);
+        said.push(sp + ':' + y.length + '/' + period(y));
+        if (Math.abs(y.length - n / sp) > 2 || Math.abs(period(y) - 80) > 1) ok = false;
+    }
+    check(ok, 'the length is the original over the speed, the pitch period stays 80 samples: ' + said.join(' '));
+    check(C.timeStretch(x, 1, rate) === x && C.timeStretch(x, 1.01, rate) === x && C.timeStretch(new Float32Array(100), 1.5, rate).length === 100, '100 % (and a clip too short to work on) comes back untouched');
+    let peak = 0; const y = C.timeStretch(x, 1.3, rate); for (let i = 0; i < y.length; i++) peak = Math.max(peak, Math.abs(y[i]));
+    check(peak > 0.3 && peak < 0.6, 'no level jump: peak ' + peak.toFixed(2) + ' (0.5 in)');
 }
 
 console.log('--- WAV codec, trim, normalise');

@@ -24,7 +24,7 @@
 //   onState(state), onConfig(cfg), warn(msg)
 // }
 
-import { contestById, parseExchange, exchangeHint, sentExchangeText, sentExchangeLogged } from './contest-catalog.mjs';
+import { contestById, parseExchange, exchangeHint, sentExchangeText, sentExchangeParts, sentExchangeLogged } from './contest-catalog.mjs';
 
 export const VOICE_KEYS = 12;
 export const WORD_GAP_MS = 250;        // silence between stacked voice messages
@@ -41,9 +41,9 @@ F4 {MYCALL},{MYCALL}
 F5 His Call,!
 F6 QSO B4,! QSO before, thanks
 F7 Empty,
-F8 Agn?,again?
-F9 Nr?,number?
-F10 Call?,call?
+F8 Agn?,again???
+F9 Nr?,your number again???
+F10 Call?,your call again???
 F11 Empty,
 F12 Wipe,{WIPE}
 # S&P
@@ -54,9 +54,9 @@ F4 {MYCALL},{MYCALL}
 F5 His Call,!
 F6 Repeat,{SENTRST} {EXCH} {EXCH}
 F7 Empty,
-F8 Agn?,again?
-F9 Nr?,number?
-F10 Call?,call?
+F8 Agn?,again???
+F9 Nr?,your number again???
+F10 Call?,your call again???
 F11 Empty,
 F12 Wipe,{WIPE}
 `;
@@ -331,6 +331,28 @@ export function phoneticize(text, opts) {
     return opts.raw ? outText : tidySpoken(outText);
 }
 
+// One field of the sent exchange, spoken.  An exchange is given in
+// phonetics on phone: a section, a state, a class, a grid ("ENY" is Echo
+// November Yankee, "1D" one Delta), so a token of one to three letters, or
+// of letters and digits, is spelled like a call, never read as letter names
+// and never as a CW abbreviation (AR, SK and DE are sections).  A name is a
+// word, K / KW of power is "Kilowatt", digits and longer words go the way of
+// free text.  A word the operator recorded whole wins over all of it.
+export function speakExchangeField(field, value, opts) {
+    opts = opts || {};
+    const lang = opts.lang || 'en', words = opts.words;
+    const v = String(value || '').toUpperCase().trim();
+    if (!v) return '';
+    if (field === 'name') return wordOr(v, words, lang, () => v[0] + v.slice(1).toLowerCase());
+    if (field === 'power' && /^KW?$/.test(v)) return wordOr(v, words, lang, () => CLIP_OPEN + 'K+' + CLIP_CLOSE);
+    return v.split(/\s+/).map(tok => {
+        const m = /^(.*?)([.,;:!?]*)$/.exec(tok), core = m[1];
+        const letters = /^[A-Z]{1,3}$/.test(core), mixed = /^[A-Z0-9/]+$/.test(core) && /[A-Z]/.test(core) && /[0-9]/.test(core);
+        if (letters || mixed) return wordOr(core, words, lang, () => spellCallsign(core, lang, false)) + m[2];
+        return phoneticize(tok, { lang, numbers: opts.numbers, words, raw: true });
+    }).join(' ');
+}
+
 // ---------------------------------------------------------------------------
 // Macro expansion, in voice form (spoken words) or CW form (text for the
 // rig's keyer)
@@ -348,7 +370,7 @@ export function tidySpoken(text) {
 }
 
 // ctx = { form: 'voice'|'cw', words (Set of recorded words), myCall, hisCall, callAtQueue, lastLoggedCall, serial(),
-//         sentExchange, sentRst, grid, numbers, lang, cutNumbers, keyText(n) }
+//         sentExchange, sentParts ([{field, value}], the voice's), sentRst, grid, numbers, lang, cutNumbers, keyText(n) }
 // → { spoken, actions: ['log', ...], warnings: [], usedSerial, usedHisCall }
 export function expandMessage(template, ctx, depth) {
     depth = depth || 0;
@@ -370,11 +392,13 @@ export function expandMessage(template, ctx, depth) {
         if (tok === '#') {
             out.usedSerial = true;
             const n = ctx.serial();
-            const padded = String(n).padStart(3, '0');
+            // keyed with three digits (001, TT1 cut); spoken with two: "zero one", not "zero zero one"
+            const padded = String(n).padStart(cw ? 3 : 2, '0');
             if (cw) parts.push(cutNumber(padded, ctx.cutNumbers));
             else {
                 const say = () => ctx.numbers === 'natural' ? numberWords(n, lang) : digitWords(padded, lang);
-                parts.push(words && words.has(padded) ? whole(padded, say) : whole(String(n), say));
+                const p3 = String(n).padStart(3, '0');                // a number recorded as 01, 001 or 1
+                parts.push(words && words.has(padded) ? whole(padded, say) : words && words.has(p3) ? whole(p3, say) : whole(String(n), say));
             }
             continue;
         }
@@ -385,6 +409,15 @@ export function expandMessage(template, ctx, depth) {
             const name = m[1].trim().toUpperCase();
             if (name === 'MYCALL') { parts.push(call(ctx.myCall)); continue; }
             if (name === 'CALL') { parts.push(call(ctx.callAtQueue || ctx.lastLoggedCall)); continue; }
+            if (name === 'EXCH' && !cw && ctx.sentParts) {
+                parts.push(ctx.sentParts.map(p => {
+                    if (p.field !== 'serial') return speakExchangeField(p.field, p.value, { lang, numbers: ctx.numbers, words });
+                    const sub = expandMessage('#', ctx, depth + 1);
+                    out.usedSerial = out.usedSerial || sub.usedSerial;
+                    return sub.spoken;
+                }).join(' '));
+                continue;
+            }
             if (name === 'EXCH') {
                 const sub = expandMessage(ctx.sentExchange || '', ctx, depth + 1);
                 parts.push(sub.spoken); out.usedSerial = out.usedSerial || sub.usedSerial;
@@ -392,7 +425,7 @@ export function expandMessage(template, ctx, depth) {
             }
             if (name === 'SENTRST') { parts.push(cw ? String(ctx.sentRst || '').toUpperCase() : whole(ctx.sentRst, () => digitWords(ctx.sentRst || '', lang))); continue; }
             if (name === 'SENTRSTCUT') { parts.push(cw ? cutNumber(ctx.sentRst || '', 'TN') : whole(ctx.sentRst, () => digitWords(ctx.sentRst || '', lang))); continue; }
-            if (name === 'GRID') { parts.push(cw ? String(ctx.grid || '').toUpperCase() : whole(ctx.grid, () => spellLetters(ctx.grid || '', lang))); continue; }
+            if (name === 'GRID') { parts.push(cw ? String(ctx.grid || '').toUpperCase() : whole(ctx.grid, () => spellCallsign(ctx.grid || '', lang, false))); continue; }
             if (ACTIONS[name]) { out.actions.push(ACTIONS[name]); continue; }
             const fk = /^F([1-9]|1[0-2])$/.exec(name);
             if (fk) {
@@ -578,6 +611,8 @@ export class ContestKeyer {
     keyText(n, other, kind) { return splitMcLine(this.activeSet(other, kind)[n - 1]).text; }
     // What a key would say right now (button tooltips).
     // The marked voice form of a key (clip groups intact), for prewarming.
+    // A message not stored yet, expanded as key text would be (the editor checks it before SAVE).
+    markedText(text, other, kind) { kind = kind || this.kind(); return expandMessage(text, this._ctx(null, other, kind)).spoken; }
     keyMarked(n, other, kind) { kind = kind || this.kind(); return expandMessage(this.keyText(n, other, kind), this._ctx(null, other, kind)).spoken; }
     keyPreview(n, other, kind) { kind = kind || this.kind(); const t = expandMessage(this.keyText(n, other, kind), this._ctx(null, other, kind)).spoken; return kind === 'cw' ? t : plainSpoken(t, this.lang); }
 
@@ -667,7 +702,7 @@ export class ContestKeyer {
             callAtQueue: item ? item.callAtQueue : this.fields.call.trim(),
             lastLoggedCall: this.lastLoggedCall,
             serial: () => this._serialForQso(),
-            sentExchange: this.sentExchange(), sentRst: this.k.rst === false ? '' : (this.fields.snt || this.defaultRst()),
+            sentExchange: this.sentExchange(), sentParts: sentExchangeParts(this.k, this.session ? this.session.sent : {}), sentRst: this.k.rst === false ? '' : (this.fields.snt || this.defaultRst()),
             grid: this.d.station.grid() || '', numbers: this.cfg.numbers, lang: this.lang, cutNumbers: this.cfg.cutNumbers,
             words: this.words,
             keyText: (n) => splitMcLine(arr[n - 1]).text
@@ -679,7 +714,10 @@ export class ContestKeyer {
         this.words = new Set(Array.from(list || [], w => String(w).toUpperCase()));
     }
     // '#': this QSO's number (reserved on first use); the previous QSO's when
-    // the Call box is empty, as N1MM does.
+    // the Call box is empty, as N1MM does: the station just logged asks for
+    // the number again.  So right after a contact the exchange still says the
+    // number just given while the NR pill shows the next one; that is meant
+    // (taken for a stuck serial and changed for an hour, 2026-12-07).
     _serialForQso() {
         if (!this.fields.call.trim()) return Math.max(1, this.serialNext - 1);
         this.serialReserved = true;

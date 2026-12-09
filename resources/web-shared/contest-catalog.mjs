@@ -188,6 +188,12 @@ export function checkSent(contest, sent) {
 }
 
 // The sent exchange as the {EXCH} macro wants it: '#' where the serial goes.
+// The same, field by field, for the voice (contest-keyer.mjs says a section
+// in phonetics and a name as a word): [{field, value}], the serial as '#'.
+export function sentExchangeParts(contest, sent) {
+    const k = typeof contest === 'string' ? contestById(contest) : contest;
+    return k.sent.map(f => ({ field: f, value: f === 'serial' ? '#' : String((sent && sent[f]) || '').toUpperCase().trim() })).filter(p => p.value);
+}
 export function sentExchangeText(contest, sent) {
     const k = typeof contest === 'string' ? contestById(contest) : contest;
     return k.sent.map(f => f === 'serial' ? '#' : String((sent && sent[f]) || '').toUpperCase().trim()).filter(Boolean).join(' ');

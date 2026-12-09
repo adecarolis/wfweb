@@ -52,10 +52,11 @@ export function clipKeyFromName(name) {
 }
 // The key of a piece of free text in contest-letters/phrases.json (the
 // default messages' wording, shipped spoken): case, spacing and , . ; : !
-// do not count, a question mark does -- except one the piece starts with:
+// do not count, a question mark does ("again???" is "again?": one clip,
+// which asks as hard as it can) -- except one the piece starts with:
 // that is the end of the spelled group before it ("{MYCALL}? contest"),
 // which a clip cannot ask anyway.
-export function phraseKey(text) { return String(text || '').toLowerCase().replace(/[.,;:!]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[?\s]+/, ''); }
+export function phraseKey(text) { return String(text || '').toLowerCase().replace(/[.,;:!]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[?\s]+/, '').replace(/\?+/g, '?'); }
 // How to say a piece of free text from the shipped clips
 // (contest-letters/phrases.json): [{file, gapMs}] (the silence to leave
 // after that clip), or null when some word has no clip -- then the whole
@@ -65,22 +66,35 @@ export function phraseKey(text) { return String(text || '').toLowerCase().replac
 // is one, a run of single letters ("C T", "Q S O") said as letters, a lone
 // "a" or "I" as the word.  A comma leaves 150 ms, an end of sentence 250.
 export const PHRASE_GAPS = { word: 0, comma: 150, stop: 250 };
-export function phrasePlan(text, table) {
-    if (!table) return null;
+export function phrasePlan(text, table) { const r = phraseLookup(text, table); return r.plan && r.plan.length ? r.plan : null; }
+// The words of a piece of free text the shipped clips cannot say, in
+// capitals ([] = all of it can be said).  The strict voice names them to
+// the operator instead of handing the piece to another voice.
+export function phraseMissing(text, table) { return phraseLookup(text, table).missing; }
+// The same for a whole marked message: its free-text pieces (a spelled
+// group and a word the operator recorded are clips already).
+export function spokenMissing(marked, table) {
+    const out = [];
+    parseSpoken(marked).forEach(seg => { if (seg.tts && !seg.word) phraseMissing(seg.tts, table).forEach(w => { if (out.indexOf(w) < 0) out.push(w); }); });
+    return out;
+}
+function phraseLookup(text, table) {
+    const none = (w) => ({ plan: null, missing: [String(w || '').toUpperCase() || '?'] });
+    if (!table) return none(String(text || '').trim());
     const phrases = table.phrases || {}, words = table.words || {}, ask = table.ask || {};
     const letters = table.letters || {}, digits = table.digits || {};
     const whole = phrases[phraseKey(text)];
-    if (whole) return [{ file: whole, gapMs: 0 }];
+    if (whole) return { plan: [{ file: whole, gapMs: 0 }], missing: [] };
     const toks = [];
     for (const raw of String(text || '').split(/\s+/)) {
         const m = /^[^a-z0-9']*([a-z0-9'-]*)([^a-z0-9']*)$/i.exec(raw);
-        if (!m) return null;
+        if (!m) return none(raw);
         const core = m[1].toLowerCase(), punct = m[2];
         if (!core) { if (toks.length && punct) toks[toks.length - 1].punct += punct; continue; }
         toks.push({ core, punct });
     }
-    if (!toks.length) return null;
-    const plan = [];
+    if (!toks.length) return { plan: [], missing: [] };
+    const plan = [], missing = [];
     for (let i = 0; i < toks.length; i++) {
         const t = toks[i], single = /^[a-z]$/.test(t.core);
         const run = single && ((i > 0 && /^[a-z]$/.test(toks[i - 1].core)) || (i < toks.length - 1 && /^[a-z]$/.test(toks[i + 1].core)));
@@ -89,11 +103,11 @@ export function phrasePlan(text, table) {
         if (/^[0-9]$/.test(t.core)) file = digits[t.core];
         else if (single && (run || !words[t.core])) file = letters[t.core];
         else file = (asking && ask[t.core]) || words[t.core];
-        if (!file) return null;
+        if (!file) { if (missing.indexOf(t.core.toUpperCase()) < 0) missing.push(t.core.toUpperCase()); continue; }
         const gapMs = i === toks.length - 1 ? 0 : /[.!?;:]/.test(t.punct) ? PHRASE_GAPS.stop : /,/.test(t.punct) ? PHRASE_GAPS.comma : PHRASE_GAPS.word;
         plan.push({ file, gapMs });
     }
-    return plan;
+    return { plan: missing.length ? null : plan, missing };
 }
 export function isClipKey(key) { return CLIP_KEYS.indexOf(key) >= 0; }
 
@@ -480,4 +494,51 @@ export function createIdbStore(opts) {
         onChange(fn) { listeners.push(fn); },
         clearCache() { cache.clear(); }
     };
+}
+
+// ---------------------------------------------------------------------------
+// Speed without pitch: the voice-speed control on recorded clips
+// ---------------------------------------------------------------------------
+// WSOLA (waveform-similarity overlap-add).  speed > 1 is faster (shorter),
+// < 1 slower; the pitch stays where it was recorded, which plain resampling
+// would move ("chipmunk").  30 ms Hann frames laid down half a frame apart;
+// each is taken from where the speed says, moved by up to 8 ms to the spot
+// that best continues the frame before it, so the pitch periods line up and
+// the overlap does not beat.  Good between about 0.7 and 1.5; beyond that a
+// voice starts to sound cut up, whatever the method.
+export function timeStretch(pcm, speed, rate) {
+    rate = rate || CLIP_RATE;
+    speed = Number(speed) || 1;
+    if (!pcm || !pcm.length || Math.abs(speed - 1) < 0.02) return pcm;
+    const N = 2 * Math.round(0.015 * rate), Hs = N / 2, search = Math.round(0.008 * rate);
+    if (pcm.length < 2 * N) return pcm;
+    const win = new Float32Array(N);
+    for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+    const frames = Math.max(1, Math.ceil(pcm.length / speed / Hs));
+    const out = new Float32Array(frames * Hs + N), weight = new Float32Array(out.length);
+    const at = (i) => (i >= 0 && i < pcm.length) ? pcm[i] : 0;
+    let prev = 0;                                   // where the frame before this one was taken from
+    for (let k = 0; k < frames; k++) {
+        let start = Math.round(k * Hs * speed);
+        if (k > 0) {
+            // the frame that would follow the last one if nothing were changed
+            const want = prev + Hs;
+            let best = -Infinity, bestD = 0;
+            for (let d = -search; d <= search; d++) {
+                const c = start + d;
+                if (c < 0 || c + N > pcm.length + Hs) continue;
+                let acc = 0;
+                for (let i = 0; i < N; i += 2) acc += at(c + i) * at(want + i);
+                if (acc > best) { best = acc; bestD = d; }
+            }
+            start += bestD;
+        }
+        const o = k * Hs;
+        for (let i = 0; i < N; i++) { out[o + i] += at(start + i) * win[i]; weight[o + i] += win[i]; }
+        prev = start;
+    }
+    const len = Math.min(out.length, Math.round(pcm.length / speed));
+    const res = new Float32Array(len);
+    for (let i = 0; i < len; i++) res[i] = weight[i] > 0.05 ? out[i] / weight[i] : out[i];
+    return res;
 }

@@ -4,7 +4,8 @@ resources/web-shared/contest-letters/<name>.wav, one per letter word, digit
 and "stroke" (12 kHz, 16 bit, mono; names as clipFileName() in
 contest-clips.mjs: K, K_alt, 7, stroke).
 
-    uv run --with kokoro-onnx --with numpy --with scipy tools/build-contest-letters.py
+    uv run --with kokoro-onnx --with numpy --with scipy --with praat-parselmouth tools/build-contest-letters.py
+    ... tools/build-contest-letters.py --only p_again,q_call     (those clips alone; phrases.json is always rewritten)
 
 The clips are committed; run this only to change the voice or the words.
 They come from Kokoro-82M (Apache-2.0, hexgrad/Kokoro-82M) through the
@@ -44,6 +45,8 @@ PHRASES = {
     "p_thanks": ("thanks", "Thanks."),
     "p_qso_before_thanks": ("Q S O before, thanks", "Q S O before, thanks."),
     "p_again": ("again?", "Again?"),
+    "p_your_call_again": ("your call again?", "Your call again?"),
+    "p_your_number_again": ("your number again?", "Your number again?"),
     "p_number": ("number?", "Number?"),
     "p_call": ("call?", "Call?"),
     "p_is_the_frequency_in_use": ("is the frequency in use?", "Is the frequency in use?"),
@@ -74,12 +77,51 @@ SAY_WORD = {"qrz": "Q R Z", "i": "I", "ok": "Okay", "dupe": "Dupe", "luck": "Luc
 # at 1.3 can come out clipped); "are", "copied", "how", "the", "us" and
 # "thank" never did and are left out: text with them is the Piper voice's.
 WORD_SPEED = {"class": 1.15, "just": 1.15, "with": 1.0, "your": 1.0, "test": 1.0}
+# A phrase that opens on an unstressed word loses it at 1.3: "Your call
+# again?" had 80 ms of "your" and was heard as "call again?" (2026-12-08).
+PHRASE_SPEED = {"p_your_call_again": 1.05, "p_your_number_again": 1.05}
 
 
 def phrase_key(text):
     """phraseKey() in contest-clips.mjs."""
     import re
-    return re.sub(r"\s+", " ", re.sub(r"[.,;:!]", " ", text.lower())).strip()
+    return re.sub(r"\?+", "?", re.sub(r"\s+", " ", re.sub(r"[.,;:!]", " ", text.lower())).strip())
+
+
+# The model does not ask.  Whatever the punctuation ("Again?", "Again???",
+# "Again?!") and whatever intonation mark is put in its phonemes, am_michael
+# ends these short questions 4 to 7 semitones BELOW where it started, and on
+# the air "again?" was a statement (the operator, 2026-12-08).  So the rise is
+# put in afterwards: Praat's overlap-add resynthesis (PSOLA, the formants stay
+# where they are) with the pitch of the last syllable drawn as a line from
+# where the voice was to RISE_TO times its median pitch at the end.  Applied
+# to the short echo questions: the question phrases below and every q_ word.
+RISE_TO = 1.8          # about +10 semitones over the median: an insistent "again???"
+RISE_MS = 300          # the last syllable ("-gain", "call", "number")
+RISE_PHRASES = ("p_again", "p_your_call_again", "p_your_number_again", "p_number", "p_call")
+
+
+def rising(a, sr):
+    import parselmouth
+    from parselmouth.praat import call
+    snd = parselmouth.Sound(a, sampling_frequency=sr)
+    pitch = snd.to_pitch(time_step=0.005, pitch_floor=70, pitch_ceiling=350)
+    f = pitch.selected_array["frequency"]
+    t = pitch.xs()
+    voiced = np.where(f > 0)[0]
+    if len(voiced) < 10:
+        return a
+    med, end = float(np.median(f[voiced])), float(t[voiced[-1]])
+    start = max(float(t[voiced[0]]), end - RISE_MS / 1000 * 1.3 / SPEED)
+    # from the first voiced frame at or after `start`
+    i0 = voiced[np.searchsorted(t[voiced], start)]
+    man = call(snd, "To Manipulation", 0.005, 70, 350)
+    tier = call(man, "Extract pitch tier")
+    call(tier, "Remove points between", float(t[i0]), snd.xmax)
+    call(tier, "Add point", float(t[i0]), float(f[i0]))
+    call(tier, "Add point", end, med * RISE_TO)
+    call([tier, man], "Replace pitch tier")
+    return np.asarray(call(man, "Get resynthesis (overlap-add)").values[0], np.float64)
 
 
 def fetch(cache):
@@ -135,15 +177,26 @@ def main():
     for c, name in LETTER_NAMES.items():
         words["l_" + c] = c
         say["l_" + c] = name + "."
-    for f in os.listdir(out):
-        if f.endswith(".wav"):
-            os.remove(os.path.join(out, f))
+    only = None
+    if "--only" in sys.argv:
+        only = set(sys.argv[sys.argv.index("--only") + 1].split(","))
+        unknown = only - set(words)
+        if unknown:
+            sys.exit("no such clip: " + ", ".join(sorted(unknown)))
+    else:
+        for f in os.listdir(out):
+            if f.endswith(".wav"):
+                os.remove(os.path.join(out, f))
     os.makedirs(out, exist_ok=True)
     total = 0
     for name, word in words.items():
-        speed = WORD_SPEED.get(name[2:], SPEED) if name[:2] in ("v_", "q_") else SPEED
+        if only is not None and name not in only:
+            continue
+        speed = WORD_SPEED.get(name[2:], SPEED) if name[:2] in ("v_", "q_") else PHRASE_SPEED.get(name, SPEED)
         a, sr = k.create(say[name], voice=VOICE, speed=speed, lang="en-us")
         a = np.asarray(a, np.float64)
+        if name in RISE_PHRASES or name.startswith("q_"):
+            a = rising(a, sr)
         if sr != RATE:
             g = np.gcd(sr, RATE)
             a = resample_poly(a, RATE // g, sr // g)

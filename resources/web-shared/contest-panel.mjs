@@ -44,7 +44,7 @@
 //   window.toggleContestBar(), window.contestKeyerVisible(), window.contestKeyerAdopt(cfg)
 import { ContestKeyer, VOICE_KEYS, CUT_STYLES, splitMcLine, joinMcLine, parseMc, formatMc, plainSpoken, clipWord } from '/contest-keyer.mjs';
 import { sessions, openSessionForm, setEntryWindow, formListeners } from '/contest-log.mjs';
-import { CLIP_KEYS, CLIP_RATE, parseSpoken, assemble, conditionClip, normalize, createServerStore, createIdbStore, isStale, isWordKey, wordKey, clipFileName, decodeWav, phrasePlan } from '/contest-clips.mjs';
+import { CLIP_KEYS, CLIP_RATE, parseSpoken, assemble, conditionClip, normalize, createServerStore, createIdbStore, isStale, isWordKey, wordKey, clipFileName, decodeWav, phrasePlan, spokenMissing, timeStretch, GAPS } from '/contest-clips.mjs';
 import { createClipBench } from '/clip-bench.mjs';
 
 const MARKUP = `
@@ -106,7 +106,7 @@ const EDITOR_MARKUP = `
                 <div id="contestEdClipsPane" class="contest-clips-pane hidden">
                     <div class="editor-hint">Calls, reports and serials are spelled from one short clip per word, spliced with fixed gaps, like N1MM's letters files. A default set comes with wfweb and you can record any of them yourself: pick a word, REC, move the two handles if the cut is not right, SAVE. A WORD is a whole word in one clip (your call, 59, CQ): wherever a message says that word, the clip is played instead of spelling it. Stored on the server (standalone: in this browser).</div>
                     <div class="editor-row">
-                        <label><input id="contestEdClipsOn" type="checkbox"> Spell from clips</label>
+                        <label title="On: one voice, the shipped clips and your recordings; a word without a clip is refused. Off: the Piper voice says everything, calls included."><input id="contestEdClipsOn" type="checkbox"> Speak from clips (one voice)</label>
                         <button id="contestEdRegen" class="wf-btn" type="button" title="Put the default clips back (recorded clips are kept)">RESTORE DEFAULT CLIPS</button>
                         <span class="editor-progress" id="contestEdClipsStatus"></span>
                     </div>
@@ -557,15 +557,56 @@ async function synthOnce(marked, ratePct) {
         // made of recorded words and letters goes out with no voice model
         // loaded at all.  The text pieces are brought to the clips' level, so
         // a spelled call does not jump out of the sentence.
-        const pcm = await assemble(segs, {
-            tts: async (t) => (await stockPhrase(t)) || normalize(await (await ensureTts()).synth(t, { rate })),
-            clip: (k) => clipFor(k),
-            word: (k) => P.store.get(k).catch(() => null)      // a word recorded whole; without it the splicer says seg.tts
+        // The speed control on clips: stretched in time, the pitch kept
+        // (timeStretch).  The one voice is all clips, so the whole message is
+        // stretched, gaps included; next to a Piper voice, which takes the
+        // rate itself, the clips and the gaps between them are.
+        const whole = strict();
+        const fit = (p) => (whole || !p || !p.length) ? p : timeStretch(p, rate);
+        const gaps = {}; for (const g in GAPS) gaps[g] = whole ? GAPS[g] : Math.round(GAPS[g] / rate);
+        let pcm = await assemble(segs, {
+            gaps,
+            tts: async (t) => {
+                const pcm = await stockPhrase(t);
+                if (pcm) return pcm;
+                if (strict()) throw noClip(spokenMissing(t, await loadPhrases()));     // never half one voice, half the other
+                return normalize(await (await ensureTts()).synth(t, { rate }));
+            },
+            clip: async (k) => fit(await clipFor(k)),
+            word: async (k) => fit(await P.store.get(k).catch(() => null))      // a word recorded whole; without it the splicer says seg.tts
         });
+        if (whole) pcm = timeStretch(pcm, rate);
         if (P.clipCache.size > 48) P.clipCache.delete(P.clipCache.keys().next().value);
         P.clipCache.set(cacheKey, pcm);
         return pcm;
+    } catch (e) {
+        if (e && e.noClip) setStatus('NO CLIP: ' + e.noClip.join(' '), 'warn');
+        throw e;
     } finally { if (P.statusKind === 'busy') setStatus(P.tx && (P.tx.open || P.tx.pttOn) ? 'TX' : 'IDLE', P.tx && (P.tx.open || P.tx.pttOn) ? 'tx' : ''); }
+}
+// One voice per station.  With clips on and the shipped English set, the
+// station speaks in that voice alone: letters, digits, the shipped phrases
+// and vocabulary, and the words the operator recorded.  A message with a
+// word that has no clip is not handed to the Piper voice (two voices in one
+// contest confuse the other end): the editor names the word and refuses
+// the message, the key is marked, and pressed anyway it is not sent (NO
+// CLIP in the status).  With clips off the Piper voice says everything,
+// calls included, as one sentence.  Another language has no shipped set and
+// is the Piper voice's throughout.
+function strict() { return P.keyer.getConfig().clips !== false && stockLetters(); }
+function loadPhrases() {
+    if (!P.phrases) P.phrases = fetch('/contest-letters/phrases.json').then(r => r.ok ? r.json() : null).catch(() => null).then(t => { P.phraseTable = t; if (P.keyer && P.lastState) render(P.lastState); return t; });
+    return P.phrases;
+}
+function noClip(words) { const e = new Error('no clip for ' + words.join(', ')); e.noClip = words; return e; }
+// The words of a marked message the strict voice cannot say ([] = none, or
+// not strict, or the table is not in yet: the send path checks again).
+function unsayable(marked) { return strict() && P.phraseTable ? spokenMissing(marked, P.phraseTable) : []; }
+const NO_CLIP_HELP = 'This voice only says words it has a clip for: change the wording, record the word (SETUP > CLIPS > ADD WORD), or untick "Speak from clips" there to let the Piper voice say everything.';
+// Get the voice ready: the strict one needs no model at all.
+function warmVoice() {
+    if (strict()) { loadPhrases().then(() => generateAll()).catch(() => {}); return; }
+    ensureTts().then(prewarm).catch(() => {});
 }
 function prewarm() {
     if (P.kind !== 'voice' || !P.tts || P.loadedVoice !== P.keyer.getConfig().voiceName) return;
@@ -604,7 +645,6 @@ async function clipFor(key) {
 // outside it is the Piper voice's.
 function stockPhrase(text) {
     if (!stockLetters()) return Promise.resolve(null);
-    if (!P.phrases) P.phrases = fetch('/contest-letters/phrases.json').then(r => r.ok ? r.json() : null).catch(() => null);
     if (!P.phrasePcm) P.phrasePcm = new Map();
     const load = async (file) => {
         if (!P.phrasePcm.has(file)) {
@@ -614,7 +654,7 @@ function stockPhrase(text) {
         }
         return P.phrasePcm.get(file);
     };
-    return P.phrases.then(async (table) => {
+    return loadPhrases().then(async (table) => {
         const plan = phrasePlan(text, table);
         if (!plan) return null;
         const parts = await Promise.all(plan.map(p => load(p.file)));
@@ -824,7 +864,7 @@ function adoptSession(opts) {
     P.keyer.setSession(s, opts);
     sync();                                           // in or out of the CW bar
     if (!s && P.visible) close();                     // the contest was closed elsewhere
-    if (s && (was !== s.id || P.sessionCall !== s.callsign)) { P.clipCache.clear(); if (P.visible && P.kind === 'voice') ensureTts().then(prewarm).catch(() => {}); }
+    if (s && (was !== s.id || P.sessionCall !== s.callsign)) { P.clipCache.clear(); if (P.visible && P.kind === 'voice') warmVoice(); }
     P.sessionCall = s ? s.callsign : '';
 }
 let flashTimer = null;
@@ -845,7 +885,7 @@ function checkMode() {
         // keyer.  Stop; the core swaps the 59 / 599 defaults itself.
         if (was !== null && P.keyer && P.lastState && P.lastState.sending) P.keyer.stop();
         if (P.keyer) render(P.keyer.getState());
-        if (kind === 'voice' && P.visible) ensureTts().then(prewarm).catch(() => {});
+        if (kind === 'voice' && P.visible) warmVoice();
     }
     sync();
     // What the operator had in front of him one tick ago: a mode change hides
@@ -944,7 +984,10 @@ function render(st) {
         b.classList.toggle('empty', !text);
         b.classList.toggle('next', !other && st.highlight === n);
         b.disabled = !st.keyer && !P.editMode;
-        b.title = text ? (P.keyer.keyPreview(n, other) || text) : 'empty — EDIT then this key, or right-click';
+        const miss = text && st.keyer === 'voice' ? unsayable(P.keyer.keyMarked(n, other)) : [];
+        b.classList.toggle('nosay', miss.length > 0);
+        b.title = miss.length ? 'No clip for ' + miss.join(', ') + ': this key is not sent. ' + NO_CLIP_HELP
+            : text ? (P.keyer.keyPreview(n, other) || text) : 'empty — EDIT then this key, or right-click';
     }
     // keyer pill: which keyer the rig's mode gives us
     const pill = $('contestKeyerPill');
@@ -958,7 +1001,7 @@ function render(st) {
     rpt.classList.toggle('active', st.repeat);
     rpt.textContent = 'RPT ' + (P.keyer.getConfig().repeatMs / 1000).toFixed(1).replace(/\.0$/, '') + 's';
     $('contestRateVal').textContent = st.kind === 'cw' ? st.wpm + ' WPM' : st.rate + '%';
-    $('contestSerial').textContent = 'NR ' + String(st.serialNext).padStart(3, '0') + (st.kind === 'cw' && st.cutNumbers !== 'none' ? ' ' + st.cutNumbers : '');
+    $('contestSerial').textContent = 'NR ' + String(st.serialNext).padStart(st.kind === 'cw' ? 3 : 2, '0') + (st.kind === 'cw' && st.cutNumbers !== 'none' ? ' ' + st.cutNumbers : '');
     $('contestSerial').classList.toggle('busy', st.serialReserved);
     $('contestSerial').hidden = !st.usesSerial && !st.serialReserved;
     $('contestTitle').textContent = st.contestName + (st.myCall ? ' \u00b7 ' + st.myCall : '');
@@ -1026,14 +1069,24 @@ function editKey(n, other) {
         focusField();
     };
     const m = splitMcLine(P.keyer.activeSet(other, kind)[n - 1]);
+    // DEFAULT puts the key's stock message back in the box
+    const d = parseMc(P.keyer.defaultMessagesMc(kind));
+    const dm = splitMcLine((running ? d.run : d.sp)[n - 1]);
+    const defaultLine = dm.text ? joinMcLine(dm.label, dm.text) : '';
     openIt({
         title: (running ? 'Run' : 'S&P') + ' F' + n + ' \u00b7 ' + (kind === 'cw' ? 'CW' : 'voice') + ' message',
         hint: 'Label,text.  * my call \u00b7 ! his call \u00b7 # serial \u00b7 {EXCH} sent exchange \u00b7 {SENTRST} {SENTRSTCUT} \u00b7 {LOG} {WIPE} {RUN} {S&P} {F1}\u2026{F12}',
         text: m.text || (m.label && m.label !== 'F' + n) ? joinMcLine(m.label || ('F' + n), m.text) : '',
         upper: kind === 'cw',
+        defaultText: defaultLine,
         onSave: (text) => {
             const t = String(text || '').replace(/[\r\n]+/g, ' ').trim();
-            put(t ? (t.indexOf(',') < 0 ? joinMcLine('F' + n, t) : t) : '');
+            const line = t ? (t.indexOf(',') < 0 ? joinMcLine('F' + n, t) : t) : '';
+            if (kind === 'voice') {
+                const miss = unsayable(P.keyer.markedText(splitMcLine(line).text, other, 'voice'));
+                if (miss.length) return 'No clip for: ' + miss.join(', ') + '. ' + NO_CLIP_HELP;     // the editor stays open and says so
+            }
+            put(line);
         },
         onClear: () => put('')
     });
@@ -1072,7 +1125,7 @@ function showEdTab(kind) {
     $('contestEdTabCw').classList.toggle('active', kind === 'cw');
     $('contestEdTabVoice').classList.toggle('active', kind === 'voice');
     $('contestEdTabClips').classList.toggle('active', clips);
-    $('contestEdSetHint').textContent = kind === 'cw' ? 'keyed as written (* ! # {EXCH} {SENTRSTCUT} expand)' : clips ? '' : 'read by the voice (phonetics for calls and numbers)';
+    $('contestEdSetHint').textContent = kind === 'cw' ? 'keyed as written (* ! # {EXCH} {SENTRSTCUT} expand)' : clips ? '' : strict() ? 'spoken from clips, one voice: every word needs a clip (phonetics for calls and numbers)' : 'read by the Piper voice (phonetics for calls and numbers)';
     if (clips) { $('contestEdClipsOn').checked = P.keyer.getConfig().clips !== false; ensureBench(); P.store.index().then(() => renderClipGrid()).catch(e => clipsStatus('clips: ' + e.message)); renderClipGrid(); }
     else closeBench();                                              // the recording sitting ends with the tab
 }
@@ -1128,9 +1181,14 @@ function saveEditor(keepOpen) {
     P.tx.gain = (parseInt($('contestEdLevel').value, 10) || 50) / 100;
     try { localStorage.setItem('wfContestTxLevel', String(P.tx.gain)); } catch (e) {}
     persist(P.keyer.getConfig());
+    if (strict() && P.phraseTable) for (const other of [false, true]) for (let n = 1; n <= VOICE_KEYS; n++) {
+        const miss = unsayable(P.keyer.keyMarked(n, other, 'voice'));
+        if (miss.length) warnings.push('VOICE ' + ((P.keyer.getState().running !== other) ? 'Run' : 'S&P') + ' F' + n + ': no clip for ' + miss.join(', ') + ' (the key is not sent)');
+    }
+    if (warnings.some(w => / no clip for /.test(w))) warnings.push(NO_CLIP_HELP);
     $('contestEdWarn').textContent = warnings.join('\n');
     if (!keepOpen && !warnings.length) closeEditor();
-    if (P.kind === 'voice') { if (P.loadedVoice !== voiceName) ensureTts().then(prewarm).catch(() => {}); else prewarm(); }
+    if (P.kind === 'voice') { warmVoice(); }
 }
 
 // ---- keys -------------------------------------------------------------------------
@@ -1270,7 +1328,7 @@ function open() {
     const rc = host('resizeCanvases'); if (rc) rc();
     render(P.keyer.getState());
     focusField('call');
-    if (P.kind === 'voice') ensureTts().then(prewarm).catch(() => {});   // start the voice download now, not on the first F-key
+    if (P.kind === 'voice') warmVoice();   // start the voice download now, not on the first F-key
 }
 function close() {
     if (!P.visible) return;
@@ -1359,7 +1417,7 @@ function init() {
     $('contestWordAdd').addEventListener('click', addWord);
     $('contestWordNew').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); addWord(); } });
     $('contestEdRegen').addEventListener('click', () => { P.clipCache.clear(); generateAll(true).then(renderClipGrid); });
-    $('contestEdClipsOn').addEventListener('change', (e) => { keyer.configure({ clips: e.target.checked }); persist(keyer.getConfig()); P.clipCache.clear(); });
+    $('contestEdClipsOn').addEventListener('change', (e) => { keyer.configure({ clips: e.target.checked }); persist(keyer.getConfig()); P.clipCache.clear(); render(keyer.getState()); if (P.kind === 'voice') warmVoice(); });
     $('contestEdSessionBtn').addEventListener('click', () => { const s = sessions.active(); closeEditor(); if (s) openSessionForm(s.id); });
     $('contestTitle').addEventListener('click', () => { const lm = host('openLogModal'); if (lm) lm(); });
     $('contestEdVoiceList').addEventListener('click', listVoices);
@@ -1400,7 +1458,7 @@ function init() {
         const empty = (set) => !set || !Array.isArray(set.run) || (!set.run.some(Boolean) && !(set.sp || []).some(Boolean));
         if (P.serverStore && empty(cfg.voice) && empty(cfg.cw)) persist(keyer.getConfig(), true);
         render(keyer.getState());
-        if (P.visible && P.kind === 'voice') ensureTts().then(prewarm).catch(() => {});
+        if (P.visible && P.kind === 'voice') warmVoice();
     };
     window.contestClipsAdopt = (ix) => { if (ix) P.store.adoptIndex(ix); };
     if (window.pendingContestClips) { P.store.adoptIndex(window.pendingContestClips); window.pendingContestClips = null; }

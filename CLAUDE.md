@@ -231,9 +231,9 @@ open it appends (no preamble) and ends the over unless it carries
 ellipsis and a dashed border. Macros are laid out and edited like the CW
 bar's: ten keys F1-F10 in two rows, a key shows its label or else its
 text with `[CALL]` `[QSO]` `[RST]` filled in, and EDIT at the end of the
-CALL row opens the `#rttyMacroEditor` overlay on all ten as lines
-(`label,message`, macro-lines.js, below; SAVE / CANCEL, the bar fades out
-under it); `wfRttyMacros` (`{slot: text}`) and `wfRttyMacroLabels` are
+CALL row then a key opens the page's message editor on that key
+(`label,message`, see "Macro keys" below; DEFAULT puts the stock macro
+back, the bar fades out under it); `wfRttyMacros` (`{slot: text}`) and `wfRttyMacroLabels` are
 localStorage in both builds. The RTTY bar has no F-key handler. LOG QSO -> `addQsoLogEntry({mode: 'RTTY'})`; `defaultLogMode()`
 says RTTY while the bar is open. The recorder draws the bar's lines under
 the scope (`rttyView` / `drawRttyPanel`). Tests:
@@ -1729,24 +1729,28 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   `Macro1..Macro10`, `applyCwMacros`), pushed as `cwMacros` in `rigInfo` and
   `cwMacrosChanged`; the browser only migrates a pre-existing localStorage
   set to a server that has none. Standalone keeps them in localStorage.
-- **Macro keys F1-F10, edited as lines** (CW and RTTY bars alike, the
-  contest keys' look): all ten slots are macros (slot 5 was an EDIT/SET
-  toggle; F5 now sends its macro while the CW bar has the keyboard, the
-  operator's choice). EDIT, at the end of the CALL / QSO row, opens the
-  ten as text, one `label,message` line per key with F1-F10 in a gutter;
-  `resources/web-shared/macro-lines.js` (`splitMacroLine`,
-  `formatMacroLines`, `parseMacroLines`; `tests/macro_lines_sim.mjs`)
-  splits at the first comma, reads a line with no comma as a message with
-  no label, and writes every key back as `label,message` (`,message`
-  without a label), so commas in a message round-trip. A key's face is its
+- **Macro keys F1-F10, edited one key at a time** (CW and RTTY bars and
+  the contest keys alike; the contest keys are the model, the operator's
+  word, 2026-12-07, after a day with a ten-line editor on the two bars):
+  EDIT, at the end of the CALL / QSO row, arms the keys
+  (`#cwBar.macro-editing`, `.rtty-bar.macro-editing`) and stays on until
+  pressed again; a key pressed then, a right click or a 600 ms hold on a key
+  (`bindMacroKeyEdit` / `macroKeyLongPressed` in both `index.html`), or an
+  empty key pressed, opens the page's one message editor on that key
+  (`editCwMacro`, `editMacro` in `rtty-panel.js`) as one `label,message`
+  line. `resources/web-shared/macro-lines.js` (`splitMacroLine`,
+  `formatMacroLine`; `tests/macro_lines_sim.mjs`) splits at the first comma,
+  reads a line with no comma as a message with no label, and writes a key
+  back as `label,message` (`,message` without a label), so commas in a
+  message round-trip. All ten slots are macros (F5 sends its macro while the
+  CW bar has the keyboard, the operator's choice). A key's face is its
   label, else its message filled in. **The label is stored apart from the
   text**, never as one string: macros saved before labels existed hold
   commas that are not separators. Server: `[CW] Label<n>` (24 chars),
   `labels` in `setCWMacros` / `cwMacrosChanged` / `/api/v1/cw/macros`,
   `cwMacroLabels` in `rigInfo`; a client that sends no `labels` keeps them
   (`tests/test_cw_macro_labels.py`). Standalone: `localStorage
-  cwMacroLabels`. The contest keys still edit one key at a time through
-  `openMacroEditor`.
+  cwMacroLabels`.
 - Two sidetones, one at a time. TONE in the CW bar (`WfCwSidetone`,
   `localStorage wfCwSidetone`, on by default) is keyed from the model's
   element times, one oscillator with a 5 ms envelope in an AudioContext of
@@ -1917,12 +1921,16 @@ with no span to land on. The pending tail is linked too, and a stroked
 call (`W1AW/1`, `N2IC/P`, `callIn`); the call we are on the air with is
 not (`ownCall`: the contest's while docked).
 **One message editor.** `openMacroEditor({title, hint, text, upper,
-onSave, onClear})` in both `index.html` is the CW bar's `#cwMacroEditor`
-opened for another client. In the contest rows EDIT then a key (button or
-F key), a right click or a long press opens it on that key of the set on
+defaultText, onSave, onClear, onClose})` in both `index.html` is
+`#cwMacroEditor`, one key at a time, for the CW bar, the RTTY bar and the
+contest keys. `defaultText` shows DEFAULT, which puts the key's stock
+message back in the box (SAVE keeps it): the contest keys pass their line
+of `DEFAULT_MC_*`, the RTTY bar its `DEFAULT_MACROS` slot, the CW bar
+nothing (its keys start empty). In the contest rows EDIT then a key (button
+or F key), a right click or a long press opens it on that key of the set on
 screen as one `Label,text` line (`editKey`; a voice message keeps its
 case). SETUP (Alt+K) is the old editor window: voice, clips, options and a
-whole set as `.mc` text.
+whole set as `.mc` text (DEFAULT MESSAGES there restores the whole set).
 **The regular CW bar's macros answer to the F keys**: slot n is Fn
 (`data-fkey`, F1-F4 and F6-F10). Slot 5 is EDIT/SET, so **F5 stays the
 browser's reload: a reload reflex must not put a message on the air**. The
@@ -1934,7 +1942,7 @@ outside the contest layout and the event's target is the bar or the body.
   lines, positional like N1MM; `cw` = the N1MM generic CW file, `voice` =
   the spoken phrasing), macro expansion in two forms (`ctx.form`: `cw` =
   text for the rig's keyer, calls and numbers as written, `#` with leading
-  zeros then cut numbers per `cutNumbers` none/T/TN/ATN, `{SENTRSTCUT}` =
+  zeros (three digits keyed, two spoken: "zero one") then cut numbers per `cutNumbers` none/T/TN/ATN, `{SENTRSTCUT}` =
   `5NN`, `~` dropped, `<` `>` warned; `voice` = phonetics: callsigns →
   NATO with a short pause after each digit and after the whole call
   ("Kilo one, Foxtrot Mike," — the letters flow, the digit lands, two calls
@@ -1948,13 +1956,18 @@ outside the contest layout and the event's target is the bar or the body.
   agn? nr? de 73` — spoken as a phone operator says them, English or Italian
   from the voice's language), the contest being worked (`setSession()`: the
   catalogue entry validates the received exchange for the ESM tables,
-  `{EXCH}` is the session's sent fields, `{MYCALL}` its callsign, a contest
+  `{EXCH}` is the session's sent fields (voice: field by field through
+  `speakExchangeField`, **in phonetics**: a token of one to three letters
+  or of letters and digits is spelled like a call, "ENY" = Echo November
+  Yankee, "1D" = one Delta, never letter names and never a CW abbreviation,
+  since AR, SK and DE are sections; a name is a word, K / KW is
+  "Kilowatt"; `{GRID}` is in phonetics too), `{MYCALL}` its callsign, a contest
   without a report has empty `{SENTRST}` and no SNT / RCVD boxes), the
   **ESM tables** (Run: F1 / F5+F2 / F3+Log / F8 / F6 for dupes; S&P: F4 / F8
   / F2+Log, Big Gun option; the corrected call precedes F3 when the call
   changed after F5), stacking, `=` resend, `;` = F5+F2, `'` = F3+Log, repeat
   CQ (pauses while a call is typed), Alt+W wipe with undo, serial numbers
-  reserved on first `#` and bumped on log, the Ctrl+K box (voice: each
+  reserved on first `#` and bumped on log (with the Call box empty `#` is the previous QSO's number, N1MM's rule, for the station just logged asking again: the exchange then trails the NR pill by one, on purpose), the Ctrl+K box (voice: each
   completed word goes out at once), `speedStep` = voice rate ±10/5 % or the
   rig's keyer ±2/1 WPM. `deps.keyer()` names the keyer for the rig's mode;
   the pump sends through `deps.cw` or `deps.tx` + `deps.synth`; a message
@@ -2068,9 +2081,23 @@ outside the contest layout and the event's target is the bar or the body.
   one clip, otherwise every word is its own clip (a run of single letters
   as letters, a lone `a` / `I` as the word, the last word of a question in
   its asking form, 150 ms at a comma, 250 at an end of sentence), and a
-  piece with **any** word outside the vocabulary goes whole to the Piper
-  voice, never half and half (the operator heard "CQ contest" and "you call
-  again" in two voices, 2026-12-06). `phraseKey` ignores case, spacing,
+  piece with **any** word outside the vocabulary has no plan
+  (`phraseMissing` / `spokenMissing` name the words). **One voice per
+  station, strict** (the operator's decision, 2026-12-07: an edited message
+  came out in the Piper voice, and two voices in one contest confuse the
+  other end). `strict()` in `contest-panel.mjs` = clips on ("Speak from
+  clips (one voice)", SETUP > CLIPS) and the shipped English set: the
+  splicer's `tts` callback then never calls Piper, it throws `noClip` and
+  the message is not sent (`NO CLIP: <WORD>` in the status, "speech failed"
+  in the log); the key editor refuses such a message on SAVE and names the
+  words (`onSave` returning a string keeps `#cwMacroEditor` open with it as
+  the hint), SETUP's SAVE lists them, and the key is drawn `.nosay`. The
+  ways out are the operator's: other wording, a word clip recorded for the
+  word (ADD WORD), or clips off, where the Piper voice says everything,
+  calls included, as one sentence. `warmVoice()` is the one place the voice
+  is got ready: strict loads `phrases.json` and no Piper model at all.
+  **Do not bring back a per-piece fall-back to Piper**. Another language
+  has no shipped set and is the Piper voice's throughout. `phraseKey` ignores case, spacing,
   `, . ; : !` and a leading `?` (the end of a spelled call before it: "{MYCALL}?
   contest" left "? contest", which matched nothing). Speed 1.3 is the
   operator's choice (Whisper 49 / 52 on the letters at 1.3, 45 at 1.0). Some
@@ -2083,6 +2110,22 @@ outside the contest layout and the event's target is the bar or the body.
   any regeneration bump `STOCK_LETTERS` and refresh the `contest-letters/`
   lines of `web.qrc` (`test_default_letter_clips_are_shipped` checks them).
   About 3.4 MB in all.
+- **The model does not ask.** Whatever the punctuation or intonation mark,
+  `am_michael` ends "Again?" 4 to 7 semitones below where it began, and on
+  the air it was a statement (the operator, 2026-12-08). The generator
+  therefore draws the rise itself (`rising()`: Praat overlap-add
+  resynthesis through `praat-parselmouth`, the last 300 ms up to 1.8 times
+  the median pitch) on the question phrases (`RISE_PHRASES`) and every
+  `q_` word. `--only a,b` regenerates the named clips alone. The default
+  voice messages ask with `again???`, `your number again???`, `your call
+  again???` (F8-F10), each one shipped clip: **a default message's wording
+  is a whole phrase clip, never spliced from words**. `phraseKey` folds
+  `???` to `?`.
+- **The speed control works on clips** (`timeStretch` in
+  `contest-clips.mjs`: WSOLA, 30 ms frames, pitch kept; in `synthOnce` the
+  one voice has the whole assembled message stretched, gaps included; next
+  to a Piper voice only the clips and the gaps are, Piper takes the rate
+  itself). Clips play as recorded at 100 %.
 - Tests: `contest_clips_sim.mjs`, `contest_keyer_sim.mjs`,
   `clip_bench_browser.mjs` (Standalone virtual rig, Chromium's fake
   microphone: one mic session for four takes, RX held and restored, trim by
