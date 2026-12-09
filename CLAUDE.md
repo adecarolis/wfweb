@@ -1338,7 +1338,7 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/web-shared/contest-keyer.mjs` | Contest keyer core — N1MM `.mc` message sets (CW + voice), macros in CW and voice form, ESM, stacking, repeat CQ, the session being worked (both builds); `tests/contest_keyer_sim.mjs` under node via `tests/test_contest_keyer.py` |
 | `resources/web-shared/contest-catalog.mjs` / `contest-export.mjs` | The contests as data (exchange fields, two-sided exchanges, dupe rules) and the Cabrillo / ADIF writers (both builds); `tests/contest_catalog_sim.mjs` |
 | `resources/web-shared/contest-store.mjs` / `contest-log.mjs` | Contest sessions and their own logs: the server / IndexedDB stores, and the LOG window's selector, contest log view, session form, CONTEST tag and CW bar button (both builds); `tests/contest_store_sim.mjs`, `tests/contest_browser.mjs` |
-| `resources/web-shared/contest-panel.mjs` | Contest keyer Entry window, CW sender over `cwKeyer`, voice TX streamer (both builds), with `contest-panel.css` |
+| `resources/web-shared/contest-panel.mjs` | Contest keyer Entry window, CW sender over `cwKeyer`, RTTY sender over `RttyPanel.contest`, voice TX streamer (both builds), with `contest-panel.css` |
 | `resources/web-shared/voice-tts.mjs` | Piper TTS bridge (Worker, onnxruntime-web, voice download + cache); runtime vendored in `resources/web-shared/piper/` |
 | `resources/web-shared/js8-panel.mjs` | JS8 messenger panel — markup + state machine, QSO tabs, RX/TX, CMD palette (both builds) |
 | `resources/web-shared/js8.mjs` | JS8 WASM codec bridge — 8-FSK synth + encode/decode wrapper (both builds) |
@@ -1887,9 +1887,9 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   fake `requestMIDIAccess` and real key events; never a real radio).
 
 ### Contest keyer
-The N1MM Logger+ Entry window with two keyers behind it: the rig's CW keyer
-in CW / CW-R, a Piper voice in LSB / USB / AM / FM, nothing in RTTY or data
-(the panel says so). Both builds, browser-side; the server stores the
+The N1MM Logger+ Entry window with three keyers behind it: the rig's CW keyer
+in CW / CW-R, a Piper voice in LSB / USB / AM / FM, AFSK through the RTTY
+bar in RTTY, nothing in data (the panel says so). Both builds, browser-side; the server stores the
 configuration and, per contest, a session and its log (next section).
 **There is no FUNC tile**: the way in is the LOG window, see "Contest
 sessions".
@@ -1936,6 +1936,30 @@ whole set as `.mc` text (DEFAULT MESSAGES there restores the whole set).
 browser's reload: a reload reflex must not put a message on the air**. The
 handler (capture phase, `initCWHandlers`) acts only while the bar is up
 outside the contest layout and the event's target is the bar or the body.
+- **RTTY** (2026-12-08): `keyerForMode` says `rtty` in RTTY / RTTY-R and
+  whenever the RTTY bar is open or suspended (AFSK keeps the rig on LSB).
+  The rows dock in `#rttyBar` exactly as in the CW bar (`sync()` / `dockHost()`,
+  `P.docked` is the host bar; `#rttyBar.contest-state` hides its CALL row,
+  macro keys, compose row, LOG QSO and STOP; `closeOtherModes('rtty')` leaves
+  them alone). A third message set, `rtty` (`DEFAULT_MC_RTTY`: the exchange
+  twice, `!` in the S&P F2 only, since Run's Enter is F5 + F2), server
+  `[Contest] RttyRun1..12` / `RttySP1..12`, an RTTY tab in SETUP. Expansion
+  form `rtty`: text like CW but no cut numbers and no 5NN (an N would shift
+  ITA2 for nothing), serials with three digits. It sends through
+  `RttyPanel.contest` (`rtty-panel.js`): `send(text)` queues on the open
+  channel (a CR LF first when it opens one) and resolves when the text's last
+  character is in the audio, so a stack is one over; the channel ends 60 ms
+  after the last message unless held (`{TX}`); the Ctrl+K box types into a
+  held channel (`type`, `backspace`, `release` on Enter). A decoded call
+  pressed in the RTTY text fills CALL (`pointerdown`, own call not linked).
+  Catalogue: CQ WW RTTY (`stdx`: state from W/VE, `DX` logged and never
+  sent, Cabrillo writes DX for a DX station via `rcvdFill`), CQ WPX RTTY,
+  ARRL RTTY Roundup (`stser`: a state, or `#` for the DX side's serial;
+  `sendsSerial()`). Test: `tests/contest_rtty_browser.mjs` (two Standalone
+  virtual rigs, A works a QSO, B decodes it; the listening page is fed quiet
+  noise between overs, since the virtual rig sends no audio on a quiet air
+  and the decoder settles a character only with audio after it). Not yet
+  proven on the air.
 - `resources/web-shared/contest-keyer.mjs` is the behaviour, pure and tested
   under node (`tests/contest_keyer_sim.mjs` via `tests/test_contest_keyer.py`):
   two message stores in N1MM `.mc` text (`Label,text`, 12 Run then 12 S&P

@@ -8567,6 +8567,7 @@ void webServer::applyCwMacros(const QJsonObject &macros, const QJsonValue &label
 // and the TTS / ESM options.  Like the CW macros it is server state so every
 // browser shares one configuration and a serial number is never handed out
 // twice: [Contest] VoiceRun1..12, VoiceSP1..12, CwRun1..12, CwSP1..12,
+// RttyRun1..12, RttySP1..12,
 // CutNumbers, Voice, VoiceUrl, Rate, Esm,
 // BigGun, WorkDupes, RepeatMs, Numbers.
 static const int kContestKeyerSlots = 12;
@@ -8615,6 +8616,8 @@ void webServer::loadContestKeyer()
     c.voiceSp      = contestMessageList(*settings, "VoiceSP");
     c.cwRun        = contestMessageList(*settings, "CwRun");
     c.cwSp         = contestMessageList(*settings, "CwSP");
+    c.rttyRun      = contestMessageList(*settings, "RttyRun");
+    c.rttySp       = contestMessageList(*settings, "RttySP");
     c.cutNumbers   = settingString(*settings, contestKey("CutNumbers"), c.cutNumbers).trimmed();
     c.voiceName    = settingString(*settings, contestKey("Voice"), c.voiceName).trimmed();
     c.voiceUrl     = settingString(*settings, contestKey("VoiceUrl")).trimmed();
@@ -8630,7 +8633,8 @@ void webServer::loadContestKeyer()
     applyContestKeyer(contestKeyerJson(), nullptr);
     const QRegularExpression nonBlank(QStringLiteral("\\S"));
     const int defined = contestKeyer_.voiceRun.filter(nonBlank).size() + contestKeyer_.voiceSp.filter(nonBlank).size()
-                      + contestKeyer_.cwRun.filter(nonBlank).size() + contestKeyer_.cwSp.filter(nonBlank).size();
+                      + contestKeyer_.cwRun.filter(nonBlank).size() + contestKeyer_.cwSp.filter(nonBlank).size()
+                      + contestKeyer_.rttyRun.filter(nonBlank).size() + contestKeyer_.rttySp.filter(nonBlank).size();
     if (defined)
         qInfo().noquote() << "Contest keyer:" << defined << "messages (from settings)";
 }
@@ -8640,6 +8644,7 @@ QJsonObject webServer::contestKeyerJson() const
     QJsonObject out;
     out["voice"]        = messageSetJson(contestKeyer_.voiceRun, contestKeyer_.voiceSp);
     out["cw"]           = messageSetJson(contestKeyer_.cwRun, contestKeyer_.cwSp);
+    out["rtty"]         = messageSetJson(contestKeyer_.rttyRun, contestKeyer_.rttySp);
     out["cutNumbers"]   = contestKeyer_.cutNumbers;
     out["voiceName"]    = contestKeyer_.voiceName;
     out["voiceUrl"]     = contestKeyer_.voiceUrl;
@@ -8678,6 +8683,9 @@ void webServer::applyContestKeyer(const QJsonObject &keyer, const char *who)
     next.voiceSp  = messages(voice, "sp",  next.voiceSp);
     next.cwRun    = messages(cw, "run", next.cwRun);
     next.cwSp     = messages(cw, "sp",  next.cwSp);
+    const QJsonObject rtty = keyer.value(QLatin1String("rtty")).toObject();
+    next.rttyRun  = messages(rtty, "run", next.rttyRun);
+    next.rttySp   = messages(rtty, "sp",  next.rttySp);
 
     const auto text = [&keyer](const char *key, const QString &current, int max) {
         const QJsonValue v = keyer.value(QLatin1String(key));
@@ -8717,6 +8725,8 @@ void webServer::applyContestKeyer(const QJsonObject &keyer, const char *who)
     saveContestMessageList(*settings, "VoiceSP",  contestKeyer_.voiceSp);
     saveContestMessageList(*settings, "CwRun",    contestKeyer_.cwRun);
     saveContestMessageList(*settings, "CwSP",     contestKeyer_.cwSp);
+    saveContestMessageList(*settings, "RttyRun",  contestKeyer_.rttyRun);
+    saveContestMessageList(*settings, "RttySP",   contestKeyer_.rttySp);
     settings->setValue(contestKey("CutNumbers"),   contestKeyer_.cutNumbers);
     settings->setValue(contestKey("Voice"),        contestKeyer_.voiceName);
     settings->setValue(contestKey("VoiceUrl"),     contestKeyer_.voiceUrl);

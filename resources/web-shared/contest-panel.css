@@ -374,6 +374,15 @@
 .cw-bar.contest-state #cwLogBtn,
 .cw-bar.contest-state #cwStopBtn { display: none; }
 .cw-bar.contest-state { overflow-y: auto; }
+/* RTTY with a contest on: the same rows in #rttyBar, in place of its CALL /
+ * QSO row, its macro keys and the compose row; LOG QSO (the station log's)
+ * and its STOP go too.  Decoder, strip, AFSK, REV, the text stay. */
+.rtty-bar.contest-state .rtty-callsign-row,
+.rtty-bar.contest-state .rtty-macro-grid,
+.rtty-bar.contest-state .rtty-compose-row,
+.rtty-bar.contest-state #rttyLogBtn,
+.rtty-bar.contest-state #rttyStopBtn { display: none; }
+.rtty-bar.contest-state { overflow-y: auto; }
 
 /* EDIT pressed: the next key pressed is edited, not sent (as the CW macros). */
 .contest-bar.editing .contest-key {

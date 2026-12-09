@@ -50,6 +50,13 @@ export const FIELDS = {
     fdclass:    { label: 'Class',     hint: 'class, e.g. 2A',       width: 3, valid: (s) => /^\d{1,2}[A-F]$/.test(s) },
     wfdclass:   { label: 'Class',     hint: 'class, e.g. 1H',       width: 3, valid: (s) => /^\d{1,2}[HIOM]$/.test(s) },
     age:        { label: 'Age',       hint: 'age, 2 digits',      width: 2, valid: (s) => /^\d{2}$/.test(s) },
+    // CQ WW RTTY: W / VE send their state or province after the zone, DX
+    // sends the zone alone and writes DX in that column of the log.  A value
+    // of DX is logged, never put on the air (`silent`).
+    stdx:       { label: 'State',     hint: 'state / province, DX outside W/VE', width: 3, silent: 'DX', valid: (s) => s === 'DX' || isState(s) },
+    // ARRL RTTY Roundup: W / VE send their state or province, DX a serial
+    // number: '#' in this field is the serial, as in a message.
+    stser:      { label: 'State or #', hint: 'state / province, # (serial) outside W/VE', width: 4, valid: (s) => s === '#' || isState(s) },
     word:       { label: 'Exch',      hint: 'one word',             width: 6, valid: (s) => /^[A-Z0-9\/]{1,10}$/.test(s) },
     text:       { label: 'Exch',      hint: 'anything',             width: 10, greedy: true, valid: (s) => s.length > 0 }
 };
@@ -57,12 +64,15 @@ export const FIELDS = {
 const HF = ['160M', '80M', '40M', '20M', '15M', '10M'];
 const VHF = ['6M', '2M', '1.25M', '70CM', '33CM', '23CM'];
 const BOTH = ['CW', 'PH'];
+const RY = ['RY'];
 
 // id            the stable key stored in a session
 // cabrillo      the CONTEST: line; '' = the operator types it in the session
 // modes         'CW' / 'PH' (the Entry window follows the rig's mode anyway)
 // dupe          'band' | 'band-mode' | 'once'
 // sent / rcvd   field keys, the report left out; rcvd is a list of alternatives
+// rcvdFill     {field: value} written in a cabRcvd column the station did
+//               not send (CQ WW RTTY: DX in the state column)
 // cabSent / cabRcvd   the QSO: line's columns when they are not rst + fields
 //               ('rst', 'call' and field keys); no contest needs it today
 //               (ARRL's Sweepstakes line does not repeat the call)
@@ -108,6 +118,13 @@ export const CONTESTS = [
     c('CQ-160-CW',   'CQ 160-Meter CW',           'CQ-160-CW',   { modes: ['CW'], bands: ['160M'], sent: ['state'], rcvd: [['state'], ['cqzone']] }),
     c('CQ-160-SSB',  'CQ 160-Meter SSB',          'CQ-160-SSB',  { modes: ['PH'], bands: ['160M'], sent: ['state'], rcvd: [['state'], ['cqzone']] }),
     c('CQ-VHF',      'CQ WW VHF',                 'CQ-VHF-SSBCW',    { bands: ['6M', '2M'], rst: false, sent: ['grid'], rcvd: [['grid']] }),
+
+    // ---- RTTY ----
+    c('CQ-WW-RTTY',  'CQ WW RTTY DX',             'CQ-WW-RTTY',  { modes: RY, sent: ['cqzone', 'stdx'], rcvd: [['cqzone', 'stdx'], ['cqzone']],
+        cabRcvd: ['rst', 'cqzone', 'stdx'], rcvdFill: { stdx: 'DX' } }),
+    c('CQ-WPX-RTTY', 'CQ WPX RTTY',               'CQ-WPX-RTTY', { modes: RY, sent: ['serial'], rcvd: [['serial']] }),
+    c('ARRL-RTTY',   'ARRL RTTY Roundup',         'ARRL-RTTY',   { modes: RY, bands: ['80M', '40M', '20M', '15M', '10M'], dupe: 'once',
+        sent: ['stser'], rcvd: [['state'], ['serial']], cabRcvd: ['rst', 'state', 'serial'] }),
 
     // ---- NCJ and the weekly sprints ----
     c('NAQP-CW',     'North American QSO Party CW', 'NAQP-CW',   { modes: ['CW'], rst: false, sent: ['name', 'qth'], rcvd: [['name', 'qth'], ['name']] }),
@@ -187,21 +204,38 @@ export function checkSent(contest, sent) {
     return { valid: Object.keys(errors).length === 0, errors, fields };
 }
 
+// Does this session send a serial number?  The serial field, or '#' typed
+// in a field that takes one (stser: the Roundup's DX side).
+export function sendsSerial(contest, sent) {
+    const k = typeof contest === 'string' ? contestById(contest) : contest;
+    return k.sent.some(f => f === 'serial' || String((sent && sent[f]) || '').trim() === '#');
+}
+// A field's value as it goes on the air: '#' for the serial, nothing for a
+// value the field keeps for the log only (stdx's DX).
+function airValue(f, sent) {
+    if (f === 'serial') return '#';
+    const v = String((sent && sent[f]) || '').toUpperCase().trim();
+    return FIELDS[f] && FIELDS[f].silent === v ? '' : v;
+}
+
 // The sent exchange as the {EXCH} macro wants it: '#' where the serial goes.
 // The same, field by field, for the voice (contest-keyer.mjs says a section
 // in phonetics and a name as a word): [{field, value}], the serial as '#'.
 export function sentExchangeParts(contest, sent) {
     const k = typeof contest === 'string' ? contestById(contest) : contest;
-    return k.sent.map(f => ({ field: f, value: f === 'serial' ? '#' : String((sent && sent[f]) || '').toUpperCase().trim() })).filter(p => p.value);
+    return k.sent.map(f => ({ field: f, value: airValue(f, sent) })).filter(p => p.value);
 }
 export function sentExchangeText(contest, sent) {
     const k = typeof contest === 'string' ? contestById(contest) : contest;
-    return k.sent.map(f => f === 'serial' ? '#' : String((sent && sent[f]) || '').toUpperCase().trim()).filter(Boolean).join(' ');
+    return k.sent.map(f => airValue(f, sent)).filter(Boolean).join(' ');
 }
 // ... and as it is written into a logged QSO, the serial filled in.
 export function sentExchangeLogged(contest, sent, serial) {
     const k = typeof contest === 'string' ? contestById(contest) : contest;
-    return k.sent.map(f => f === 'serial' ? String(serial || '') : String((sent && sent[f]) || '').toUpperCase().trim()).filter(Boolean).join(' ');
+    return k.sent.map(f => {
+        const v = f === 'serial' ? '#' : String((sent && sent[f]) || '').toUpperCase().trim();
+        return v === '#' ? String(serial || '') : v;
+    }).filter(Boolean).join(' ');
 }
 
 // ---- dupes -------------------------------------------------------------------

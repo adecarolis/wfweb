@@ -71,6 +71,11 @@ function makeRig(clock) {
     rig.cw.hold = () => { rig.cw.holds++; };
     rig.cw.setWpm = (n) => { rig.cw.speed = Math.max(6, Math.min(48, n)); };
     rig.cw.wpm = () => rig.cw.speed;
+    // RTTY channel: records each over's text, "done" after 150 ms per character (45.45 baud)
+    rig.rtty = { sent: [], stops: 0, holds: 0 };
+    rig.rtty.send = (text) => new Promise(res => { rig.rtty.sent.push(text); clock.setTimeout(res, text.length * 150); });
+    rig.rtty.stop = () => { rig.rtty.stops++; };
+    rig.rtty.hold = () => { rig.rtty.holds++; };
     rig.spoken = () => rig.events.filter(e => e.k === 'play').length;
     rig.texts = () => rig.events.filter(e => e.k === 'play').map(e => e.text);   // what went on the air
     rig.reset = () => { rig.events.length = 0; rig.synths.length = 0; rig.begins = rig.ends = rig.stops = rig.holds = 0; };
@@ -83,7 +88,7 @@ function makeKeyer(clock, rig, extra) {
     const warns = [];
     const k = new ContestKeyer(Object.assign({
         now: () => clock.now(), setTimeout: (f, ms) => clock.setTimeout(f, ms), clearTimeout: (id) => clock.clearTimeout(id),
-        synth: rig.synth, tx: rig.tx, cw: rig.cw, keyer: () => (rig.kind === undefined ? 'voice' : rig.kind),
+        synth: rig.synth, tx: rig.tx, cw: rig.cw, rtty: rig.rtty, keyer: () => (rig.kind === undefined ? 'voice' : rig.kind),
         station: { call: () => 'K1FM', grid: () => 'FN42' },
         isDupe: () => false,
         log: (e) => logged.push(e), onConfig: (c) => cfgs.push(c), warn: (w) => warns.push(w)
@@ -463,6 +468,56 @@ console.log('--- CW keyer behind the window');
     check(rig.cw.stops === 2 && !k.getState().holding, 'Esc releases it');
     // Ctrl+G cycles cut numbers
     check(k.cycleCutNumbers() === 'ATN' && k.cycleCutNumbers() === 'none', 'Ctrl+G cycles the cut-number style');
+}
+
+console.log('--- RTTY');
+{
+    const clock = new Clock(), rig = makeRig(clock); rig.kind = 'rtty';
+    const k = makeKeyer(clock, rig);
+    k.setSession({ id: 'r', contest: 'CQ-WW-RTTY', title: 'CQ WW RTTY', callsign: '', sent: { cqzone: '05', stdx: 'CT' }, serialNext: 1 });
+    k.configure({ cutNumbers: 'TN' });
+    const st = k.getState();
+    check(st.keyer === 'rtty' && st.fields.snt === '599' && k.keyText(1) === 'cq test * * cq', 'RTTY mode: the RTTY set, 599 reports');
+    k.enter(); await clock.advance(10000);
+    check(eq(rig.rtty.sent, ['CQ TEST K1FM K1FM CQ']) && rig.cw.sent.length === 0 && rig.begins === 0, 'Enter -> CQ through the RTTY channel, nothing to the CW keyer or the voice');
+    k.setField('call', 'W1AW'); k.enter(); await clock.advance(20000);
+    check(eq(rig.rtty.sent.slice(1), ['W1AW', '599 05 CT 05 CT']), 'his call once (F5), then the report and the exchange twice, never 5NN or a cut number: ' + rig.rtty.sent.slice(1).join(' | '));
+    k.setField('exch', 'ma');
+    check(!k.getState().exchValid, 'a state without the zone is no exchange');
+    k.setField('exch', '05 ma');
+    check(k.getState().exchValid && k.getState().willLog, 'zone and state');
+    k.enter(); await clock.advance(20000);
+    check(k._logged[0].exch === '05 MA' && k._logged[0].sentExch === '05 CT' && k._logged[0].rstSent === '599' && rig.rtty.sent[3] === 'TU K1FM TEST', 'logged, TU sent: ' + JSON.stringify(k._logged[0]));
+    // a DX station: zone alone, DX is logged in the state column but never sent
+    k.setSession({ id: 'r2', contest: 'CQ-WW-RTTY', callsign: '', sent: { cqzone: '14', stdx: 'DX' }, serialNext: 1 });
+    check(k.sentExchange() === '14' && k.validExch('5'), 'DX sends the zone alone (DX is not keyed); a DX zone alone is valid');
+    // the Roundup: state from W/VE, a serial from DX
+    k.setSession({ id: 'r3', contest: 'ARRL-RTTY', callsign: '', sent: { stser: '#' }, serialNext: 7 });
+    check(k.getState().usesSerial && k.validExch('ct') && k.validExch('12') && !k.validExch('ct 12'), 'Roundup: # in the state field sends a serial; state or serial received');
+    rig.rtty.sent.length = 0;
+    k.setField('call', 'K1ZZ'); k.enter(); await clock.advance(20000);
+    check(rig.rtty.sent[1] === '599 007 007', 'the serial is keyed with three digits, not cut: ' + rig.rtty.sent[1]);
+    k.setField('exch', 'ct'); k.enter(); await clock.advance(20000);
+    check(k._logged[1].stx === 7 && k._logged[1].sentExch === '7', 'the serial is logged as sent: ' + JSON.stringify(k._logged[1]));
+    // S&P F2 carries his call (no F5 goes ahead of it there)
+    k.setRun(false); rig.rtty.sent.length = 0;
+    k.setField('call', 'N1MM'); k.sendKey(2); await clock.advance(20000);
+    check(/^N1MM 599 008 008$/.test(rig.rtty.sent[0]), 'S&P F2: ' + rig.rtty.sent[0]);
+    k.setRun(true);
+    // Esc, {TX}, speed
+    k.sendKey(1); await clock.advance(100);
+    check(k.stop() && rig.rtty.stops === 1 && rig.cw.stops === 0 && rig.stops === 0, 'Esc stops the RTTY channel only');
+    check(k.speedStep(1) === null && k.getState().rate === 100 && k.getState().wpm === 20, 'PgUp in RTTY changes nothing');
+    k.setMessagesMc('F1 Tx,{TX}', 'rtty'); k.sendKey(1, { allowEmpty: true }); await clock.advance(100);
+    check(rig.rtty.holds === 1 && k.getState().holding, '{TX} holds the RTTY channel');
+    k.stop();
+    check(rig.rtty.stops === 2, 'Esc releases it');
+    check(k.defaultMessagesMc('rtty') === M.DEFAULT_MC_RTTY && k.defaultMessagesMc('cw') === M.DEFAULT_MC_CW, 'DEFAULT gives each mode its own set');
+    // mode change rtty -> voice swaps 599 -> 59, and back
+    rig.kind = 'voice';
+    check(k.getState().fields.snt === '59', 'RTTY -> phone: 59');
+    rig.kind = 'rtty';
+    check(k.getState().fields.snt === '599', 'and back: 599');
 }
 
 console.log('--- contest sessions');

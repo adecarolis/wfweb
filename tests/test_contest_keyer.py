@@ -105,6 +105,22 @@ def test_contest_browser():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_contest_rtty_browser():
+    """The contest keyer in RTTY on two Standalone virtual rigs: the entry
+    line in the RTTY bar, A's CQ / call + exchange / TU decoded by B, F5 + F2
+    as one over, a decoded call pressed into CALL, the QSO logged as RTTY,
+    Esc, the Ctrl+K box (contest_rtty_browser.mjs).  Needs playwright-core
+    and a Chromium; skipped without them."""
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    script = str(ROOT / "tests" / "contest_rtty_browser.mjs")
+    probe = subprocess.run(["node", script, "--probe"], check=False, capture_output=True, text=True, timeout=60)
+    if probe.returncode != 0:
+        pytest.skip("no playwright-core / Chromium: " + probe.stdout.strip())
+    result = subprocess.run(["node", script], check=False, capture_output=True, text=True, timeout=900)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_clip_bench_browser():
     """The clip bench of the CLIPS tab on the Standalone virtual rig with
     Chromium's fake microphone: one microphone session for several takes, RX

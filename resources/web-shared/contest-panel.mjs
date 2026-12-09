@@ -15,7 +15,9 @@
 // its rows are DOCKED in the CW bar (#cwBar.contest-state), in place of the
 // macro grid, the CALL / QSO row and the type-to-send box, so the decoder,
 // the tuning strip, WPM, BK-IN, TONE, PADDLE and the transcript stay.  The
-// CW bar then opens straight in that layout.  On phone there is no CW bar and
+// CW bar then opens straight in that layout.  RTTY is the same in the RTTY
+// bar (#rttyBar.contest-state): decoder, strip, AFSK and the text stay, the
+// keyer sends through the bar's open channel (RttyPanel.contest).  On phone there is no CW bar and
 // the same element stands alone at the bottom of the scope (the CONTEST tag
 // opens it).  sync() moves it as the mode and the session change.
 //
@@ -100,6 +102,7 @@ const EDITOR_MARKUP = `
                 <div class="editor-row contest-set-tabs">
                     <button id="contestEdTabCw" class="wf-btn" type="button">CW MESSAGES</button>
                     <button id="contestEdTabVoice" class="wf-btn" type="button">VOICE MESSAGES</button>
+                    <button id="contestEdTabRtty" class="wf-btn" type="button">RTTY MESSAGES</button>
                     <button id="contestEdTabClips" class="wf-btn" type="button">CLIPS</button>
                     <span class="editor-progress" id="contestEdSetHint"></span>
                 </div>
@@ -157,6 +160,7 @@ const EDITOR_MARKUP = `
 
 const VOICE_MODE_RE = /^(LSB|USB|AM|FM|WFM|SSB)(-D)?$/;
 const CW_MODE_RE = /^CW(-R)?$/;
+const RTTY_MODE_RE = /^RTTY(-R)?$/;
 const LEAD_SILENCE_MS = 200;      // before the first word: PTT keys, the rig's TX settles
 const PTT_AFTER_CHUNKS = 9;       // ≈ 100 ms of audio buffered before PTT, like FT8
 const DRAIN_MS = 300;             // PTT off this long after the last sample was sent
@@ -168,9 +172,13 @@ const host = (name) => (typeof window[name] === 'function' ? window[name] : null
 const $ = (id) => document.getElementById(id);
 
 // Which keyer the rig's mode calls for.
+// The RTTY bar open (AFSK puts the rig on LSB) or hidden under an overlay
+// (it comes back) is RTTY, whatever the rig's mode says.
+function rttyBarOn() { const r = window.RttyPanel; return !!(r && (r.visible() || (r.state && r.state.suspended))); }
 function keyerForMode(mode) {
     const m = String(mode || '');
     if (CW_MODE_RE.test(m)) return 'cw';
+    if (RTTY_MODE_RE.test(m) || rttyBarOn()) return 'rtty';
     if (VOICE_MODE_RE.test(m)) return 'voice';
     return null;
 }
@@ -450,11 +458,43 @@ class CwSender {
     backspace() { const k = this._keyer(); return !!(k && k.backspace()); }
 }
 
+// RTTY: the RTTY bar's open channel (rtty-panel.js, RttyPanel.contest).  A
+// message is done when its last character is in the audio, so a stack goes
+// out as one over; the bar ends the over a moment after the last one.
+class RttySender {
+    constructor(panel) { this.panel = panel; this.held = false; }
+    _api() { return (window.RttyPanel && window.RttyPanel.contest) || null; }
+    async send(text) {
+        const r = this._api();
+        if (!r) { this.panel.setStatus('NO RTTY BAR', 'warn'); return; }
+        if (txRefused('setPTT')) { this.panel.setStatus('TX REFUSED', 'warn'); setTimeout(() => this.panel.keyer.stop(), 0); return; }
+        this.panel.setStatus('RTTY', 'tx');
+        const ok = await r.send(text);
+        if (!ok) { this.panel.setStatus('NOT SENT', 'warn'); setTimeout(() => this.panel.keyer.stop(), 0); return; }
+        if (!this.held) this.panel.setStatus('IDLE');
+    }
+    stop() {
+        this.held = false; this.typing = false;
+        const r = this._api(); if (r) r.stop();
+        this.panel.setStatus('IDLE');
+    }
+    // The Ctrl+K box: typed characters straight into the channel (CW's CHR).
+    typed(chars) { const r = this._api(); if (r && chars && !txRefused('setPTT') && r.type(chars)) { this.typing = true; this.panel.setStatus('RTTY', 'tx'); } }
+    backspace() { const r = this._api(); return !!(r && r.backspace()); }
+    release() { const r = this._api(); this.held = false; if (r && this.typing) r.release(); this.typing = false; }
+    hold() {
+        const r = this._api();
+        if (!r || txRefused('setPTT') || !r.hold()) { this.panel.setStatus('TX REFUSED', 'warn'); return; }
+        this.held = true;
+        this.panel.setStatus('TX HOLD', 'tx');
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Panel
 // ---------------------------------------------------------------------------
 const P = {
-    visible: false, docked: false, dockShown: false, editMode: false, keyer: null, tx: null, cw: null, bar: null,
+    visible: false, docked: null, dockShown: false, editMode: false, keyer: null, tx: null, cw: null, bar: null,
     tts: null, ttsMod: null, loadedVoice: null, loading: null, voiceList: null, cachedList: null,
     shift: false, status: 'IDLE', statusKind: '', longPress: null, lastState: null, serverStore: false,
     kind: null, modeTimer: null, kbLast: '', edTab: 'voice', edStash: {},
@@ -890,7 +930,7 @@ function checkMode() {
     sync();
     // What the operator had in front of him one tick ago: a mode change hides
     // the CW bar before this tick sees the new mode.
-    P.dockShown = P.docked && P.visible;
+    P.dockShown = !!P.docked && P.visible;
 }
 
 // ---- in the CW bar, or standing alone ----------------------------------------------
@@ -898,31 +938,41 @@ function checkMode() {
 // contest layout.  Anything else: the element is back in #scopeArea, shown
 // only when opened (phone).  Called on every mode tick, session change and
 // change of the CW bar's visibility.
+// The bar the rows go into for the keyer in use: the CW bar or the RTTY bar.
+function dockHost() { return P.kind === 'cw' ? $('cwBar') : P.kind === 'rtty' ? $('rttyBar') : null; }
 function sync() {
-    const cwBar = $('cwBar');
-    if (!cwBar || !P.bar) return;
+    if (!P.bar) return;
     const s = sessions.active();
-    const want = !!s && P.kind === 'cw';
-    if (want && !P.docked) {
-        if (P.visible) { P.visible = false; document.body.classList.remove('contest-open'); }
-        cwBar.insertBefore(P.bar, $('cwMacroGrid1') || null);
-        const paddle = $('cwPaddleBtn'); if (paddle) $('contestKbBtn').insertAdjacentElement('beforebegin', paddle);
-        P.bar.classList.add('docked'); P.bar.classList.remove('hidden');
-        cwBar.classList.add('contest-state');
-        P.docked = true;
-    } else if (!want && P.docked) {
-        const shown = P.dockShown;
+    const want = s ? dockHost() : null;
+    if (P.docked && P.docked !== want) {
+        const shown = P.dockShown, was = P.docked;
         dockVisible(false);
         (document.getElementById('scopeArea') || document.body).appendChild(P.bar);
-        const paddle = $('cwPaddleBtn'), row = cwBar.querySelector('.cw-callsign-row'); if (paddle && row) row.appendChild(paddle);
+        if (was.id === 'cwBar') { const paddle = $('cwPaddleBtn'), row = was.querySelector('.cw-callsign-row'); if (paddle && row) row.appendChild(paddle); }
         P.bar.classList.remove('docked'); P.bar.classList.add('hidden');
-        cwBar.classList.remove('contest-state');
-        P.docked = false;
+        was.classList.remove('contest-state');
+        P.docked = null;
         const rc = host('resizeCanvases'); if (rc) rc();
-        // CW to phone in mid-contest: the entry line follows the operator.
+        // CW or RTTY to phone in mid-contest: the entry line follows the operator.
         if (s && P.kind === 'voice' && shown) open();
     }
-    if (P.docked) dockVisible(!cwBar.classList.contains('hidden'));
+    if (want && !P.docked) {
+        if (P.visible) { P.visible = false; document.body.classList.remove('contest-open'); }
+        if (want.id === 'cwBar') {
+            want.insertBefore(P.bar, $('cwMacroGrid1') || null);
+            const paddle = $('cwPaddleBtn'); if (paddle) $('contestKbBtn').insertAdjacentElement('beforebegin', paddle);
+        } else want.insertBefore(P.bar, want.querySelector('.rtty-callsign-row'));
+        P.bar.classList.add('docked'); P.bar.classList.remove('hidden');
+        want.classList.add('contest-state');
+        P.docked = want;
+    }
+    if (P.docked) dockVisible(!P.docked.classList.contains('hidden'));
+}
+// The host bar hidden under FUNC / GAIN, coming back: the keyer goes on.
+function dockSuspended() {
+    if (!P.docked) return false;
+    if (P.docked.id === 'rttyBar') return !!(window.RttyPanel && window.RttyPanel.state && window.RttyPanel.state.suspended);
+    return !!window.cwBarSuspended;
 }
 // The contest form or the LOG window is up: the keyboard is theirs.
 function modalUp() {
@@ -942,7 +992,7 @@ function dockVisible(v) {
         setEditMode(false);
         // Hidden under FUNC / GAIN and coming back (cwBarSuspended): the keyer
         // goes on, as the CW bar's own does.  Closed: it stops.
-        if (!window.cwBarSuspended) { P.keyer.stop(); P.keyer.kbClose(); $('contestRpt').classList.add('hidden'); }
+        if (!dockSuspended()) { P.keyer.stop(); P.keyer.kbClose(); $('contestRpt').classList.add('hidden'); }
     }
 }
 
@@ -992,6 +1042,7 @@ function render(st) {
     // keyer pill: which keyer the rig's mode gives us
     const pill = $('contestKeyerPill');
     if (st.keyer === 'cw') { pill.textContent = 'CW KEYER'; pill.className = 'contest-pill'; }
+    else if (st.keyer === 'rtty') { pill.textContent = 'RTTY'; pill.className = 'contest-pill'; }
     else if (st.keyer === 'voice') { pill.textContent = 'VOICE'; pill.className = 'contest-pill'; }
     else { pill.textContent = 'NO KEYER FOR ' + (window.currentMode || '---'); pill.className = 'contest-pill warn'; }
     $('contestRunBtn').textContent = st.running ? 'RUN' : 'S&P';
@@ -1000,8 +1051,8 @@ function render(st) {
     const rpt = $('contestRepeatBtn');
     rpt.classList.toggle('active', st.repeat);
     rpt.textContent = 'RPT ' + (P.keyer.getConfig().repeatMs / 1000).toFixed(1).replace(/\.0$/, '') + 's';
-    $('contestRateVal').textContent = st.kind === 'cw' ? st.wpm + ' WPM' : st.rate + '%';
-    $('contestSerial').textContent = 'NR ' + String(st.serialNext).padStart(st.kind === 'cw' ? 3 : 2, '0') + (st.kind === 'cw' && st.cutNumbers !== 'none' ? ' ' + st.cutNumbers : '');
+    $('contestRateVal').textContent = st.kind === 'cw' ? st.wpm + ' WPM' : st.kind === 'rtty' ? '45.45 Bd' : st.rate + '%';
+    $('contestSerial').textContent = 'NR ' + String(st.serialNext).padStart(st.kind === 'voice' ? 2 : 3, '0') + (st.kind === 'cw' && st.cutNumbers !== 'none' ? ' ' + st.cutNumbers : '');
     $('contestSerial').classList.toggle('busy', st.serialReserved);
     $('contestSerial').hidden = !st.usesSerial && !st.serialReserved;
     $('contestTitle').textContent = st.contestName + (st.myCall ? ' \u00b7 ' + st.myCall : '');
@@ -1022,6 +1073,7 @@ function render(st) {
     $('contestKbBtn').classList.toggle('active', st.kbOpen);
     $('contestKbInput').placeholder = st.kind === 'cw'
         ? 'TYPE TO SEND CW — each character is keyed as you type it; Backspace cuts, Esc stops'
+        : st.kind === 'rtty' ? 'TYPE TO SEND RTTY — each character goes out as you type it; Enter ends the over, Esc stops'
         : 'TYPE TO SPEAK — each word goes out as you finish it; Enter speaks the rest, Esc stops';
     // hint: what Enter does next
     let hint = '';
@@ -1074,10 +1126,10 @@ function editKey(n, other) {
     const dm = splitMcLine((running ? d.run : d.sp)[n - 1]);
     const defaultLine = dm.text ? joinMcLine(dm.label, dm.text) : '';
     openIt({
-        title: (running ? 'Run' : 'S&P') + ' F' + n + ' \u00b7 ' + (kind === 'cw' ? 'CW' : 'voice') + ' message',
+        title: (running ? 'Run' : 'S&P') + ' F' + n + ' \u00b7 ' + (kind === 'cw' ? 'CW' : kind === 'rtty' ? 'RTTY' : 'voice') + ' message',
         hint: 'Label,text.  * my call \u00b7 ! his call \u00b7 # serial \u00b7 {EXCH} sent exchange \u00b7 {SENTRST} {SENTRSTCUT} \u00b7 {LOG} {WIPE} {RUN} {S&P} {F1}\u2026{F12}',
         text: m.text || (m.label && m.label !== 'F' + n) ? joinMcLine(m.label || ('F' + n), m.text) : '',
-        upper: kind === 'cw',
+        upper: kind !== 'voice',
         defaultText: defaultLine,
         onSave: (text) => {
             const t = String(text || '').replace(/[\r\n]+/g, ' ').trim();
@@ -1108,7 +1160,7 @@ function openEditor() {
     $('contestEdWarn').textContent = '';
     $('contestEdProgress').textContent = P.loadedVoice === cfg.voiceName ? 'ready' : '';
     $('contestEdClipsOn').checked = cfg.clips !== false;
-    P.edStash = { cw: P.keyer.getMessagesMc('cw'), voice: P.keyer.getMessagesMc('voice') };
+    P.edStash = { cw: P.keyer.getMessagesMc('cw'), voice: P.keyer.getMessagesMc('voice'), rtty: P.keyer.getMessagesMc('rtty') };
     showEdTab(P.kind || P.keyer.kind());
     fillVoiceSelect(cfg.voiceName);
     $('contestEditor').classList.add('visible');
@@ -1124,8 +1176,9 @@ function showEdTab(kind) {
     if (!clips) $('contestEdMc').value = P.edStash[kind] || '';
     $('contestEdTabCw').classList.toggle('active', kind === 'cw');
     $('contestEdTabVoice').classList.toggle('active', kind === 'voice');
+    $('contestEdTabRtty').classList.toggle('active', kind === 'rtty');
     $('contestEdTabClips').classList.toggle('active', clips);
-    $('contestEdSetHint').textContent = kind === 'cw' ? 'keyed as written (* ! # {EXCH} {SENTRSTCUT} expand)' : clips ? '' : strict() ? 'spoken from clips, one voice: every word needs a clip (phonetics for calls and numbers)' : 'read by the Piper voice (phonetics for calls and numbers)';
+    $('contestEdSetHint').textContent = kind === 'cw' ? 'keyed as written (* ! # {EXCH} {SENTRSTCUT} expand)' : kind === 'rtty' ? 'sent as written (* ! # {EXCH} {SENTRST} expand; serials with three digits, never cut)' : clips ? '' : strict() ? 'spoken from clips, one voice: every word needs a clip (phonetics for calls and numbers)' : 'read by the Piper voice (phonetics for calls and numbers)';
     if (clips) { $('contestEdClipsOn').checked = P.keyer.getConfig().clips !== false; ensureBench(); P.store.index().then(() => renderClipGrid()).catch(e => clipsStatus('clips: ' + e.message)); renderClipGrid(); }
     else closeBench();                                              // the recording sitting ends with the tab
 }
@@ -1168,7 +1221,7 @@ async function testVoice() {
 function saveEditor(keepOpen) {
     if (P.edTab !== 'clips') P.edStash[P.edTab] = $('contestEdMc').value;
     let warnings = [];
-    for (const kind of ['cw', 'voice']) warnings = warnings.concat(P.keyer.setMessagesMc(P.edStash[kind], kind).map(w => kind.toUpperCase() + ' ' + w));
+    for (const kind of ['cw', 'voice', 'rtty']) warnings = warnings.concat(P.keyer.setMessagesMc(P.edStash[kind], kind).map(w => kind.toUpperCase() + ' ' + w));
     const voiceName = $('contestEdVoice').value || P.keyer.getConfig().voiceName;
     P.keyer.configure({
         repeatMs: Math.round((parseFloat($('contestEdRepeat').value) || 3) * 1000),
@@ -1248,17 +1301,20 @@ function onKeyDown(e) {
     }
     if (e.key === 'PageUp' || e.key === 'PageDown') {
         if (e.ctrlKey || e.altKey) return;       // the host's band change
-        eat(); k.speedStep(e.key === 'PageUp' ? 1 : -1, e.shiftKey); if (P.kind !== 'cw') persist(k.getConfig()); return;
+        eat(); k.speedStep(e.key === 'PageUp' ? 1 : -1, e.shiftKey); if (P.kind === 'voice') persist(k.getConfig()); return;
     }
     if (inKb) {
-        if (e.key === 'Enter') { eat(); if (P.kind === 'cw') { k.kbClose(); focusField(); } else { k.kbEnter(); focusField(); } return; }
-        if ((e.key === 'Backspace' || e.key === 'Delete') && P.kind === 'cw') { if (P.cw.backspace()) eat(); return; }
+        if (e.key === 'Enter') { eat(); if (P.kind === 'cw' || P.kind === 'rtty') { k.kbClose(); if (P.kind === 'rtty') P.rtty.release(); focusField(); } else { k.kbEnter(); focusField(); } return; }
+        if ((e.key === 'Backspace' || e.key === 'Delete') && (P.kind === 'cw' || P.kind === 'rtty')) { if ((P.kind === 'cw' ? P.cw : P.rtty).backspace()) eat(); return; }
         return;
     }
     if (!ours || e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === 'Enter') { eat(); k.enter(); return; }
     if (inOurField(t)) {
-        if (e.key === ' ') { eat(); const f = k.space(); focusField(f); return; }
+        // Space jumps CALL <-> EXCH, but an exchange has fields of its own
+        // ("5 NJ", "1D ENY", "123 A 72 CT"): in EXCH with something typed it
+        // is a space; on an empty EXCH it goes back to CALL.
+        if (e.key === ' ' && !(t.dataset.field === 'exch' && t.value.trim())) { eat(); const f = k.space(); focusField(f); return; }
         if (e.key === '=') { eat(); k.resend(); return; }
         if (e.key === ';' || e.key === 'Insert') { eat(); k.hisCallAndExch(); focusField('exch'); return; }
         if (e.key === "'") { eat(); k.tuAndLog(); return; }
@@ -1271,15 +1327,16 @@ function onKeyDown(e) {
 }
 function onKeyUp(e) { if (e.key === 'Shift' && P.shift) { P.shift = false; if (P.lastState) render(P.lastState); } }
 function toggleKb() {
-    if (P.lastState && P.lastState.kbOpen) { P.keyer.kbClose(); focusField(); return; }
+    if (P.lastState && P.lastState.kbOpen) { P.keyer.kbClose(); P.rtty.release(); focusField(); return; }
     P.keyer.kbOpen();
     const inp = $('contestKbInput'); inp.value = ''; P.kbLast = ''; inp.focus();
 }
 function onKbInput(e) {
     const v = e.target.value;
-    if (P.kind === 'cw') {
-        // The CW bar's CHR mode: what was just typed goes to the rig now.
-        if (v.length > P.kbLast.length && v.startsWith(P.kbLast)) P.cw.typed(v.slice(P.kbLast.length));
+    if (P.kind === 'cw' || P.kind === 'rtty') {
+        // The CW bar's CHR mode: what was just typed goes to the rig now
+        // (RTTY: into the open channel, held until the box is closed).
+        if (v.length > P.kbLast.length && v.startsWith(P.kbLast)) (P.kind === 'cw' ? P.cw : P.rtty).typed(v.slice(P.kbLast.length));
         P.kbLast = v;
         return;
     }
@@ -1320,6 +1377,13 @@ function open() {
         focusField('call');
         return;
     }
+    if (P.kind === 'rtty' && $('rttyBar')) {      // in RTTY, the RTTY bar's
+        sync();
+        if ($('rttyBar').classList.contains('hidden') && window.RttyPanel) window.RttyPanel.show();
+        dockVisible(!$('rttyBar').classList.contains('hidden'));
+        focusField('call');
+        return;
+    }
     const close = host('closeOtherModes'); if (close) close('contest');
     P.bar.classList.remove('hidden');
     document.body.classList.add('contest-open');
@@ -1333,9 +1397,9 @@ function open() {
 function close() {
     if (!P.visible) return;
     setEditMode(false);
-    if (P.docked) {                               // the CW bar closing (another panel opening over it)
-        $('cwBar').classList.add('hidden');
-        window.cwBarSuspended = false;
+    if (P.docked) {                               // the CW / RTTY bar closing (another panel opening over it)
+        if (P.docked.id === 'rttyBar') { if (window.RttyPanel) window.RttyPanel.hide({ restore: true }); }
+        else { P.docked.classList.add('hidden'); window.cwBarSuspended = false; }
         dockVisible(false);
         return;
     }
@@ -1363,13 +1427,14 @@ function init() {
     P.tx = new VoiceTx(P);
     P.tx.gain = loadLevel();
     P.cw = new CwSender(P);
+    P.rtty = new RttySender(P);
     // The clip library: on the server (server build) or in this browser.
     P.store = P.serverStore ? createServerStore() : createIdbStore();
     P.store._lastIndex = {};
     P.store.onChange((ix) => { P.store._lastIndex = ix || {}; P.clipCache.clear(); syncWordClips(); renderClipGrid(); });
     const keyer = new ContestKeyer({
         keyer: () => keyerForMode(window.currentMode),
-        synth, tx: P.tx, cw: P.cw,
+        synth, tx: P.tx, cw: P.cw, rtty: P.rtty,
         station: { call: myCall, grid: myGrid },
         isDupe, log: logEntry, onState: render, onConfig: persist, warn
     });
@@ -1413,6 +1478,7 @@ function init() {
     $('contestEdDefaults').addEventListener('click', () => { $('contestEdMc').value = keyer.defaultMessagesMc(P.edTab); });
     $('contestEdTabCw').addEventListener('click', () => showEdTab('cw'));
     $('contestEdTabVoice').addEventListener('click', () => showEdTab('voice'));
+    $('contestEdTabRtty').addEventListener('click', () => showEdTab('rtty'));
     $('contestEdTabClips').addEventListener('click', () => showEdTab('clips'));
     $('contestWordAdd').addEventListener('click', addWord);
     $('contestWordNew').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); addWord(); } });
@@ -1435,7 +1501,7 @@ function init() {
 
     window.toggleContestBar = () => { if (P.visible) close(); else open(); };
     window.contestKeyerVisible = () => P.visible;
-    window.contestKeyerDocked = () => P.docked;                 // its rows are in the CW bar
+    window.contestKeyerDocked = () => !!P.docked;               // its rows are in the CW or the RTTY bar
     window.contestKeyerFocus = () => { if (P.visible) focusField(); };
     // A callsign pressed in the CW decoder's text (cw-decoder.js).
     window.contestKeyerSetCall = (call) => {

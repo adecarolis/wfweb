@@ -9462,8 +9462,8 @@ function closeOtherModesInner(except) {
     if (except !== 'sstv' && window.SstvPanel && (SstvPanel.visible() || SstvPanel.state.suspended)) {
         SstvPanel.hide();
     }
-    // Docked in the CW bar, the contest rows are that bar's and stay with it.
-    var contestInCw = (except === 'cw' && typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked());
+    // Docked in the CW or the RTTY bar, the contest rows are that bar's and stay with it.
+    var contestInCw = ((except === 'cw' || except === 'rtty') && typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked());
     if (except !== 'contest' && !contestInCw && typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible()) {
         window.toggleContestBar();
     }

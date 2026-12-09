@@ -208,9 +208,16 @@
         });
         document.getElementById('rttyQsoInput').addEventListener('input', renderMacros);
         document.getElementById('rttyRstSent').addEventListener('input', renderMacros);
-        document.getElementById('rttyText').addEventListener('click', function (e) {
+        // A decoded call pressed: in a contest it goes into the entry line's
+        // CALL (contest-panel.mjs, docked in this bar), otherwise into the
+        // QSO field.  On pointerdown, as in the CW decoder: the text is
+        // redrawn as it decodes and a click can lose its span.
+        document.getElementById('rttyText').addEventListener('pointerdown', function (e) {
             var span = e.target.closest('.rtty-call');
             if (!span) return;
+            e.preventDefault();
+            if (typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked()
+                && typeof window.contestKeyerSetCall === 'function' && window.contestKeyerSetCall(span.dataset.call)) return;
             document.getElementById('rttyQsoInput').value = span.dataset.call;
             renderMacros();
         });
@@ -565,8 +572,17 @@
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
+    // The call we are on the air with is no call to work: the contest's while
+    // its rows are in this bar, MY CALL otherwise.
+    function ownCall() {
+        if (typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked() && typeof window.contestKeyerState === 'function') {
+            var st = window.contestKeyerState();
+            if (st && st.myCall) return String(st.myCall).toUpperCase();
+        }
+        return String(myCall()).toUpperCase();
+    }
     function renderRx(text) {
-        var mine = myCall();
+        var mine = ownCall();
         return text.split(/([A-Z0-9]+)/).map(function (part) {
             if (/^[A-Z0-9]+$/.test(part) && isCallsign(part) && part !== mine) return '<span class="rtty-call" data-call="' + part + '">' + part + '</span>';
             return escapeHtml(part);
@@ -886,7 +902,7 @@
             stream: null,
             synth: new window.WfRtty.WfRttySynth({ sampleRate: TX_RATE, centerHz: centerHz(), markLow: !markHigh() }),
             enc: new window.WfRtty.Ita2Encoder(),
-            queue: [], chars: [], rendered: 0, consumed: 0, ending: false,
+            queue: [], chars: [], rendered: 0, consumed: 0, ending: false, watchers: [],
             line: { dir: 'tx', text: '', live: true },
         };
         tx.synth.reset();
@@ -929,6 +945,12 @@
                 push(tx, tx.synth.renderCodes(tx.enc.idle()));      // diddle
             }
         }
+        // The contest keyer's pieces: done once their last character is in
+        // the audio, so the next message follows with no gap of diddles.
+        if (tx.watchers.length) tx.watchers = tx.watchers.filter(function (w) {
+            if (w.last.start === undefined) return true;
+            w.resolve(true); return false;
+        });
     }
     function markProgress(tx) {
         for (var i = 0; i < tx.chars.length; i++) {
@@ -984,6 +1006,9 @@
         tx.line.text = lineText(tx);
         tx.line.live = false;
         tx.line.chars = null;
+        tx.watchers.forEach(function (w) { w.resolve(!aborted); });
+        tx.watchers = [];
+        if (contestEndTimer) { clearTimeout(contestEndTimer); contestEndTimer = null; }
         if (!tx.line.text) { var k = S.lines.indexOf(tx.line); if (k >= 0) S.lines.splice(k, 1); }
         S.tx = null;
         unkey();
@@ -1047,6 +1072,58 @@
         if (typeof window.haltDigiTx === 'function') window.haltDigiTx();
         unkey();
     }
+    // ---- the contest keyer's way in (contest-panel.mjs) ----------------
+    // send(text): the text goes on the open channel, opening one (a CR LF
+    // first, so it starts on a line of its own at the other end) when there
+    // is none; resolves true once its last character is in the audio, false
+    // when it could not go or was cut.  The channel ends by itself once the
+    // keyer has sent nothing more for a moment (a stack's next message comes
+    // within milliseconds), unless held ({TX}).
+    var contestEndTimer = null, contestHeld = false;
+    function contestSend(text) {
+        text = String(text || '').toUpperCase().trim();
+        if (contestEndTimer) { clearTimeout(contestEndTimer); contestEndTimer = null; }
+        if (!text) return Promise.resolve(true);
+        if (S.tx && S.tx.ending) return Promise.resolve(false);
+        var fresh = !S.tx;
+        if (fresh && !openChannel()) return Promise.resolve(false);
+        var tx = S.tx, before = tx.chars.length;
+        if (!queueText((fresh ? '\n' : '') + text + ' ') || tx.chars.length === before) { contestIdle(); return Promise.resolve(true); }
+        var last = tx.chars[tx.chars.length - 1];
+        return new Promise(function (resolve) {
+            tx.watchers.push({ last: last, resolve: function (ok) { resolve(ok); if (ok) contestIdle(); } });
+            topUp(tx);
+        });
+    }
+    function contestIdle() {
+        if (contestEndTimer) clearTimeout(contestEndTimer);
+        contestEndTimer = setTimeout(function () {
+            contestEndTimer = null;
+            if (!contestHeld && S.tx && !S.tx.ending) endChannel();
+        }, 60);
+    }
+    function contestHold() {
+        contestHeld = true;
+        if (contestEndTimer) { clearTimeout(contestEndTimer); contestEndTimer = null; }
+        if (!S.tx) return openChannel();
+        return true;
+    }
+    // The Ctrl+K box: characters as typed, on a channel held open until the
+    // box is closed (release); Backspace takes back one not yet in the audio.
+    function contestType(chars) {
+        contestHeld = true;
+        if (contestEndTimer) { clearTimeout(contestEndTimer); contestEndTimer = null; }
+        var fresh = !S.tx;
+        if (fresh && !openChannel()) return false;
+        if (S.tx.ending) return false;
+        return queueText((fresh ? '\n' : '') + chars);
+    }
+    function contestStop() {
+        contestHeld = false;
+        if (contestEndTimer) { clearTimeout(contestEndTimer); contestEndTimer = null; }
+        stopTx();
+    }
+
     var attnTimer = null;
     function attention(id) {
         var el = document.getElementById(id);
@@ -1137,6 +1214,9 @@
         afsk: function () { return S.afsk; },
         get state() { return S; },
         // 'auto' | 'deeprtty' | 'classic'; takes effect the next time the decoder starts.
+        // The contest keyer (contest-panel.mjs) sends through the open channel.
+        contest: { send: contestSend, hold: contestHold, stop: contestStop, type: contestType, backspace: function () { return unqueueChar(); }, release: function () { contestHeld = false; contestIdle(); },
+                   busy: function () { return !!S.txBusy; } },
         preferEngine: function (p) { try { if (p === 'auto') localStorage.removeItem(ENGINE_KEY); else localStorage.setItem(ENGINE_KEY, p); } catch (e) {} },
     };
 

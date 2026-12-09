@@ -16,12 +16,12 @@ import requests
 from conftest import ws_connect as _ws_connect
 
 
-KEYS = ["voice", "cw", "cutNumbers", "voiceName",
+KEYS = ["voice", "cw", "rtty", "cutNumbers", "voiceName",
         "voiceUrl", "rate", "esm", "bigGun", "workDupes", "clips", "repeatMs", "numbers"]
 
 EMPTY_SET = {"run": [""] * 12, "sp": [""] * 12}
 
-DEFAULTS = {"voice": EMPTY_SET, "cw": EMPTY_SET,
+DEFAULTS = {"voice": EMPTY_SET, "cw": EMPTY_SET, "rtty": EMPTY_SET,
             "cutNumbers": "none", "voiceName": "en_US-lessac-low", "voiceUrl": "",
             "rate": 100, "esm": True, "bigGun": False, "workDupes": True, "clips": True, "repeatMs": 3000,
             "numbers": "digits"}
@@ -62,7 +62,7 @@ def test_contest_keyer_defaults_and_shape(rest_url):
     # cut-number style falls back to the server's default.
     k = _get(rest_url)
     assert sorted(k) == sorted(KEYS)
-    for group in ("voice", "cw"):
+    for group in ("voice", "cw", "rtty"):
         assert sorted(k[group]) == ["run", "sp"]
         assert len(k[group]["run"]) == 12 and len(k[group]["sp"]) == 12
         assert all(isinstance(m, str) for m in k[group]["run"] + k[group]["sp"])
@@ -93,7 +93,7 @@ def test_contest_keyer_put_get_round_trip(rest_url):
     assert k["cw"]["run"] == [""] * 12                         # not in the body: kept
     assert k["cutNumbers"] == "TN"                             # style is upper-cased
     for key in KEYS:
-        if key not in ("voice", "cw", "cutNumbers"):
+        if key not in ("voice", "cw", "rtty", "cutNumbers"):
             assert k[key] == body[key], key
     assert _get(rest_url) == k
 
@@ -151,7 +151,9 @@ def test_contest_keyer_survives_in_settings_file(rest_url):
 
     marker = "F4 Mycall,{MYCALL} persisted"
     cw_marker = "F7 Agn,AGN?"
+    rtty_marker = "F2 Exch,{SENTRST} {EXCH} {EXCH}"
     _put(rest_url, {"voice": {"run": [""] * 3 + [marker]}, "cw": {"sp": [""] * 6 + [cw_marker]},
+                    "rtty": {"run": ["", rtty_marker]},
                     "repeatMs": 12300, "cutNumbers": "ATN"})
     # The test server runs with HOME=/tmp/wfweb-test (conftest) and the default
     # settings location; find the one file carrying the [Contest] group.
@@ -163,6 +165,7 @@ def test_contest_keyer_survives_in_settings_file(rest_url):
     cfg.read(files[0])
     assert cfg.get("Contest", "VoiceRun4").strip('"') == marker
     assert cfg.get("Contest", "CwSP7").strip('"') == cw_marker
+    assert cfg.get("Contest", "RttyRun2").strip('"') == rtty_marker
     assert cfg.get("Contest", "RepeatMs") == "12300"
     assert cfg.get("Contest", "CutNumbers") == "ATN"
     assert cfg.get("Contest", "Voice")

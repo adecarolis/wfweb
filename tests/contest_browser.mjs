@@ -116,6 +116,15 @@ const wipeServer = () => page.evaluate(async () => {
 });
 
 try {
+  // Server: the keys as shipped.  The fixture's settings file outlives a run
+  // and a key edited by the last one would be what EDIT finds; twelve empty
+  // messages are "never stored".  Before any page loads: a page that sees its
+  // set emptied pushes its own back.
+  if (SERVER_URL) {
+    const empty = { run: Array(12).fill(''), sp: Array(12).fill('') };
+    const r = await ctx.request.put(SERVER_URL.replace(/\/$/, '') + '/api/v1/contest/keyer', { data: { voice: empty, cw: empty, rtty: empty } });
+    check(r.ok(), 'keyer messages reset on the server');
+  }
   await start(page);
   if (SERVER_URL) { await wipeServer(); await settle(500); }
   await page.evaluate(() => { window.App.callsign.set('K1FM'); send({ cmd: 'setFrequency', value: 1825000 }); setMode('CW'); });
@@ -308,7 +317,7 @@ try {
   await settle();
   check(await visible(page, '#cwMacroDefault') && (await page.inputValue('#cwMacroText')) === 'MYCALL,* *', 'a contest key has DEFAULT');
   await page.click('#cwMacroDefault');
-  check((await page.inputValue('#cwMacroText')) === f4, 'DEFAULT puts the stock message back in the box: ' + await page.inputValue('#cwMacroText'));
+  check((await page.inputValue('#cwMacroText')) === f4, 'DEFAULT puts the stock message back in the box: ' + await page.inputValue('#cwMacroText') + ' (was ' + JSON.stringify(f4) + ')');
   await page.click('#cwMacroSave');
   await settle();
   check((await page.evaluate(() => window.contestKeyerState().labels.run[3])) !== 'MYCALL', 'and SAVE keeps it');

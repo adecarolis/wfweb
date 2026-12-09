@@ -4,7 +4,8 @@
 //
 // The rig's mode picks the keyer: CW / CW-R → the rig's CW keyer through the
 // page's WfCwKeyer model (cw-keyer.js), phone modes → a synthetic voice
-// (voice-tts.mjs).  Each has its own message set, as N1MM keeps one .mc file
+// (voice-tts.mjs), RTTY → AFSK through the RTTY bar's open channel
+// (rtty-panel.js).  Each has its own message set, as N1MM keeps one .mc file
 // per mode; everything else — the ESM state tables, stacking, repeat CQ,
 // wipe/undo, serial numbers, the Ctrl+K box — is one.  Which contest is being
 // worked (its exchange, its callsign, its next serial) is the SESSION, set
@@ -14,17 +15,18 @@
 //
 // deps = {
 //   now(), setTimeout(fn, ms), clearTimeout(id)
-//   keyer()                     'cw' | 'voice' | null  (null: no keyer for the rig's mode)
+//   keyer()                     'cw' | 'voice' | 'rtty' | null  (null: no keyer for the rig's mode)
 //   synth(text, ratePercent)    Promise<Float32Array>  voice PCM
 //   tx: { begin(), play(pcm) Promise, gap(ms) Promise, end(), stop(), hold() }   voice TX
 //   cw: { send(text) Promise, stop(), hold(), wpm(), setWpm(n) }                  CW keyer
+//   rtty: { send(text) Promise, stop(), hold() }                                  RTTY (AFSK) keyer
 //   station: { call(), grid() }
 //   isDupe(call)                host checks the logbook (band + mode family)
 //   log(entry)                  host adds freq/band/mode and commits
 //   onState(state), onConfig(cfg), warn(msg)
 // }
 
-import { contestById, parseExchange, exchangeHint, sentExchangeText, sentExchangeParts, sentExchangeLogged } from './contest-catalog.mjs';
+import { contestById, parseExchange, exchangeHint, sentExchangeText, sentExchangeParts, sentExchangeLogged, sendsSerial } from './contest-catalog.mjs';
 
 export const VOICE_KEYS = 12;
 export const WORD_GAP_MS = 250;        // silence between stacked voice messages
@@ -87,6 +89,38 @@ F7 Empty,
 F8 Agn?,agn?
 F9 Nr?,nr?
 F10 Call?,cl?
+F11 Empty,
+F12 Wipe,{WIPE}
+`;
+
+// RTTY, as RTTY contesters send: the exchange twice, his call with it from
+// S&P (no F5 goes ahead of the S&P F2), a full report (599, never 5NN: the
+// N would shift ITA2 to letters and back for nothing), the serial with three
+// digits.  Run F2 has no call in it: Enter sends F5 + F2, F5 being the call.
+export const DEFAULT_MC_RTTY = `# Run
+F1 Cq,cq test * * cq
+F2 Exch,{SENTRST} {EXCH} {EXCH}
+F3 Tu,tu * test
+F4 *,* *
+F5 His Call,!
+F6 Repeat,{SENTRST} {EXCH} {EXCH}
+F7 Empty,
+F8 Agn?,agn agn
+F9 Nr?,nr? nr?
+F10 Call?,cl? cl?
+F11 Empty,
+F12 Wipe,{WIPE}
+# S&P
+F1 Qrl?,qrl? de *
+F2 Exch,! {SENTRST} {EXCH} {EXCH}
+F3 Tu,tu
+F4 *,* *
+F5 His Call,!
+F6 Repeat,{SENTRST} {EXCH} {EXCH}
+F7 Empty,
+F8 Agn?,agn agn
+F9 Nr?,nr? nr?
+F10 Call?,cl? cl?
 F11 Empty,
 F12 Wipe,{WIPE}
 `;
@@ -369,12 +403,13 @@ export function tidySpoken(text) {
         .replace(/,\s*([.;:!?])/g, '$1').replace(/,\s*$/, '').trim();
 }
 
-// ctx = { form: 'voice'|'cw', words (Set of recorded words), myCall, hisCall, callAtQueue, lastLoggedCall, serial(),
+// ctx = { form: 'voice'|'cw'|'rtty' (rtty: text like CW, no cut numbers, no 5NN), words (Set of recorded words), myCall, hisCall, callAtQueue, lastLoggedCall, serial(),
 //         sentExchange, sentParts ([{field, value}], the voice's), sentRst, grid, numbers, lang, cutNumbers, keyText(n) }
 // → { spoken, actions: ['log', ...], warnings: [], usedSerial, usedHisCall }
 export function expandMessage(template, ctx, depth) {
     depth = depth || 0;
-    const cw = ctx.form === 'cw';
+    const rtty = ctx.form === 'rtty';
+    const cw = ctx.form === 'cw' || rtty;                // keyed text, not speech
     const out = { spoken: '', actions: [], warnings: [], usedSerial: false, usedHisCall: false };
     const lang = ctx.lang || 'en';
     if (!ctx.calls) ctx = Object.assign({}, ctx, { calls: new Map() });   // one counter per message, shared with nested expansions
@@ -394,7 +429,7 @@ export function expandMessage(template, ctx, depth) {
             const n = ctx.serial();
             // keyed with three digits (001, TT1 cut); spoken with two: "zero one", not "zero zero one"
             const padded = String(n).padStart(cw ? 3 : 2, '0');
-            if (cw) parts.push(cutNumber(padded, ctx.cutNumbers));
+            if (cw) parts.push(rtty ? padded : cutNumber(padded, ctx.cutNumbers));
             else {
                 const say = () => ctx.numbers === 'natural' ? numberWords(n, lang) : digitWords(padded, lang);
                 const p3 = String(n).padStart(3, '0');                // a number recorded as 01, 001 or 1
@@ -403,7 +438,7 @@ export function expandMessage(template, ctx, depth) {
             continue;
         }
         if (tok === '~') continue;                                   // N1MM half space: the rig's keyer has none
-        if (tok === '<' || tok === '>') { if (cw) out.warnings.push("'" + tok + "' speed change inside a message is not supported"); continue; }
+        if (tok === '<' || tok === '>') { if (cw && !rtty) out.warnings.push("'" + tok + "' speed change inside a message is not supported"); continue; }
         if (tok[0] === '[') { parts.push(cw ? tok.slice(1, -1).toUpperCase() : spellLetters(tok.slice(1, -1), lang)); continue; }
         if (m[1] !== undefined) {
             const name = m[1].trim().toUpperCase();
@@ -411,7 +446,7 @@ export function expandMessage(template, ctx, depth) {
             if (name === 'CALL') { parts.push(call(ctx.callAtQueue || ctx.lastLoggedCall)); continue; }
             if (name === 'EXCH' && !cw && ctx.sentParts) {
                 parts.push(ctx.sentParts.map(p => {
-                    if (p.field !== 'serial') return speakExchangeField(p.field, p.value, { lang, numbers: ctx.numbers, words });
+                    if (p.value !== '#') return speakExchangeField(p.field, p.value, { lang, numbers: ctx.numbers, words });
                     const sub = expandMessage('#', ctx, depth + 1);
                     out.usedSerial = out.usedSerial || sub.usedSerial;
                     return sub.spoken;
@@ -424,7 +459,7 @@ export function expandMessage(template, ctx, depth) {
                 continue;
             }
             if (name === 'SENTRST') { parts.push(cw ? String(ctx.sentRst || '').toUpperCase() : whole(ctx.sentRst, () => digitWords(ctx.sentRst || '', lang))); continue; }
-            if (name === 'SENTRSTCUT') { parts.push(cw ? cutNumber(ctx.sentRst || '', 'TN') : whole(ctx.sentRst, () => digitWords(ctx.sentRst || '', lang))); continue; }
+            if (name === 'SENTRSTCUT') { parts.push(rtty ? String(ctx.sentRst || '').toUpperCase() : cw ? cutNumber(ctx.sentRst || '', 'TN') : whole(ctx.sentRst, () => digitWords(ctx.sentRst || '', lang))); continue; }
             if (name === 'GRID') { parts.push(cw ? String(ctx.grid || '').toUpperCase() : whole(ctx.grid, () => spellCallsign(ctx.grid || '', lang, false))); continue; }
             if (ACTIONS[name]) { out.actions.push(ACTIONS[name]); continue; }
             const fk = /^F([1-9]|1[0-2])$/.exec(name);
@@ -456,12 +491,17 @@ export function expandMessage(template, ctx, depth) {
 export const DEFAULT_CONFIG = Object.freeze({
     voice: Object.freeze({ run: parseMc(DEFAULT_MC_VOICE).run, sp: parseMc(DEFAULT_MC_VOICE).sp }),
     cw: Object.freeze({ run: parseMc(DEFAULT_MC_CW).run, sp: parseMc(DEFAULT_MC_CW).sp }),
+    rtty: Object.freeze({ run: parseMc(DEFAULT_MC_RTTY).run, sp: parseMc(DEFAULT_MC_RTTY).sp }),
     cutNumbers: 'none',
     voiceName: 'en_US-lessac-low', voiceUrl: '',
     rate: 100, esm: true, bigGun: false, workDupes: true, repeatMs: 3000, numbers: 'digits',
     clips: true                     // spell calls and numbers from the clip library (contest-clips.mjs)
 });
-const SET_KINDS = ['voice', 'cw'];
+const SET_KINDS = ['voice', 'cw', 'rtty'];
+const DEFAULT_SETS = { voice: () => DEFAULT_MC_VOICE, cw: () => DEFAULT_MC_CW, rtty: () => DEFAULT_MC_RTTY };
+// The keyers that send text (the rig's CW keyer, the RTTY channel) and the one that speaks.
+const keyed = (kind) => kind === 'cw' || kind === 'rtty';
+const rstFor = (kind) => kind === 'voice' ? '59' : '599';
 const SCALARS = ['cutNumbers', 'voiceName', 'voiceUrl', 'rate', 'esm', 'bigGun', 'workDupes', 'repeatMs', 'numbers', 'clips'];
 
 export class ContestKeyer {
@@ -475,6 +515,7 @@ export class ContestKeyer {
             synth: () => Promise.resolve(new Float32Array(0)),
             tx: { begin: noop, play: () => Promise.resolve(), gap: () => Promise.resolve(), end: noop, stop: noop, hold: noop },
             cw: { send: () => Promise.resolve(), stop: noop, hold: noop, wpm: () => 20, setWpm: noop },
+            rtty: { send: () => Promise.resolve(), stop: noop, hold: noop },
             station: { call: () => '', grid: () => '' },
             isDupe: () => false, log: noop, onState: noop, onConfig: noop, warn: noop
         }, deps || {});
@@ -518,7 +559,7 @@ export class ContestKeyer {
             // The rig changed mode: 59 ↔ 599 unless the operator typed a report.
             const was = this.lastKind;
             this.lastKind = k;
-            const old = was === 'cw' ? '599' : '59', now = this.defaultRst();
+            const old = rstFor(was), now = this.defaultRst();
             if (this.fields && this.fields.snt === old) this.fields.snt = now;
             if (this.fields && this.fields.rcvd === old) this.fields.rcvd = now;
         } else if (k) this.lastKind = k;
@@ -527,7 +568,9 @@ export class ContestKeyer {
     // The message set in use: the keyer's, or the last one when the rig sits
     // in a mode without a keyer (labels stay readable).
     kind() { return this.keyerKind() || this.lastKind; }
-    defaultRst() { return this.kind() === 'cw' ? '599' : '59'; }
+    defaultRst() { return rstFor(this.kind()); }
+    // The text keyer of a kind: the rig's CW keyer or the RTTY channel.
+    _textKeyer(kind) { return kind === 'rtty' ? this.d.rtty : this.d.cw; }
     // A contest without a report (Sweepstakes, Field Day, NAQP...) has none to send or log.
     _rst() { return this.k && this.k.rst === false ? '' : this.defaultRst(); }
     _resetFields() { this.fields = { call: '', snt: this._rst(), rcvd: this._rst(), exch: '' }; }
@@ -593,7 +636,7 @@ export class ContestKeyer {
         return r.warnings.concat(this._macroWarnings(kind));
     }
     getMessagesMc(kind) { kind = kind || this.kind(); return formatMc(this.cfg[kind].run, this.cfg[kind].sp); }
-    defaultMessagesMc(kind) { return (kind || this.kind()) === 'cw' ? DEFAULT_MC_CW : DEFAULT_MC_VOICE; }
+    defaultMessagesMc(kind) { return (DEFAULT_SETS[kind || this.kind()] || DEFAULT_SETS.voice)(); }
     _macroWarnings(kind) {
         const w = [];
         const ctx = this._ctx(null, false, kind);
@@ -614,7 +657,7 @@ export class ContestKeyer {
     // A message not stored yet, expanded as key text would be (the editor checks it before SAVE).
     markedText(text, other, kind) { kind = kind || this.kind(); return expandMessage(text, this._ctx(null, other, kind)).spoken; }
     keyMarked(n, other, kind) { kind = kind || this.kind(); return expandMessage(this.keyText(n, other, kind), this._ctx(null, other, kind)).spoken; }
-    keyPreview(n, other, kind) { kind = kind || this.kind(); const t = expandMessage(this.keyText(n, other, kind), this._ctx(null, other, kind)).spoken; return kind === 'cw' ? t : plainSpoken(t, this.lang); }
+    keyPreview(n, other, kind) { kind = kind || this.kind(); const t = expandMessage(this.keyText(n, other, kind), this._ctx(null, other, kind)).spoken; return keyed(kind) ? t : plainSpoken(t, this.lang); }
 
     // ---- fields ---------------------------------------------------------------
     setField(name, value) {
@@ -676,7 +719,7 @@ export class ContestKeyer {
         return {
             keyer: this.keyerKind(), kind, wpm: this.d.cw.wpm(), cutNumbers: this.cfg.cutNumbers,
             session: this.session ? this.session.id : '', contest: this.k.id, contestName: (this.session && this.session.title) || this.k.name,
-            exchHint: exchangeHint(this.k), rst: this.k.rst !== false, myCall: this.myCall(), usesSerial: this.k.sent.indexOf('serial') >= 0,
+            exchHint: exchangeHint(this.k), rst: this.k.rst !== false, myCall: this.myCall(), usesSerial: sendsSerial(this.k, this.session ? this.session.sent : {}),
             running: this.running, esm: this.cfg.esm, repeat: this.repeat, repeatArmed: !!this.repeatTimer,
             rate: this.cfg.rate, sending: this.pumping || this.txOpen || this.cwBusy, queued: this.queue.length,
             highlight: next.keys.length ? next.keys[0] : null, willLog: !!next.log,
@@ -740,7 +783,7 @@ export class ContestKeyer {
     }
     _expand(item) {
         if (item.kind === 'text') {
-            const spoken = item.msgKind === 'cw' ? String(item.text).toUpperCase() : phoneticize(item.text, { lang: this.lang, numbers: this.cfg.numbers, words: this.words });
+            const spoken = keyed(item.msgKind) ? String(item.text).toUpperCase() : phoneticize(item.text, { lang: this.lang, numbers: this.cfg.numbers, words: this.words });
             return { spoken, actions: [], warnings: [] };
         }
         const arr = this.cfg[item.msgKind][item.set];                 // the set the key was pressed in
@@ -748,7 +791,7 @@ export class ContestKeyer {
         const r = expandMessage(text, this._ctx(item), 0);
         if (item.prefixCall) {
             const c = this.fields.call.trim();
-            r.spoken = item.msgKind === 'cw' ? (c.toUpperCase() + ' ' + r.spoken).trim() : tidySpoken(wordOr(c, this.words, this.lang, () => spellCallsign(c, this.lang, false)) + ' ' + r.spoken);
+            r.spoken = keyed(item.msgKind) ? (c.toUpperCase() + ' ' + r.spoken).trim() : tidySpoken(wordOr(c, this.words, this.lang, () => spellCallsign(c, this.lang, false)) + ' ' + r.spoken);
         }
         return r;
     }
@@ -799,11 +842,11 @@ export class ContestKeyer {
                 const ex = this._expand(item);
                 ex.warnings.forEach(w => this.d.warn(w));
                 if (ex.spoken) {
-                    if (k === 'cw') {
+                    if (keyed(k)) {
                         this.cwBusy = true;
                         this._state();
-                        try { await this.d.cw.send(ex.spoken); }
-                        catch (e) { this.d.warn('CW keyer: ' + (e && e.message || e)); }
+                        try { await this._textKeyer(k).send(ex.spoken); }
+                        catch (e) { this.d.warn((k === 'rtty' ? 'RTTY' : 'CW keyer') + ': ' + (e && e.message || e)); }
                         this.cwBusy = false;
                         if (gen !== this.gen) break;
                     } else {
@@ -843,7 +886,7 @@ export class ContestKeyer {
             case 'space': this.space(); break;
             case 'ctrlhome': this.setFocus('call'); break;
             case 'tx':
-                if (k === 'cw') this.d.cw.hold();
+                if (keyed(k)) this._textKeyer(k).hold();
                 else { if (!this.txOpen) { this.d.tx.begin(); this.txOpen = true; } this.d.tx.hold(); }
                 this.holding = true;
                 break;
@@ -857,8 +900,8 @@ export class ContestKeyer {
         const voiceOn = this.txOpen, cwOn = this.cwBusy;
         const wasOn = voiceOn || cwOn || this.pumping || this.holding;
         this.txOpen = false; this.pumping = false; this.cwBusy = false;
-        if (voiceOn || (this.holding && this.lastKind !== 'cw')) this.d.tx.stop();
-        if (cwOn || (this.holding && this.lastKind === 'cw')) this.d.cw.stop();
+        if (voiceOn || (this.holding && !keyed(this.lastKind))) this.d.tx.stop();
+        if (cwOn || (this.holding && keyed(this.lastKind))) this._textKeyer(this.lastKind).stop();
         this.holding = false;
         this.repeat = false; this._cancelRepeat();
         this.kb.text = ''; this.kb.sent = 0;
@@ -917,7 +960,9 @@ export class ContestKeyer {
         return this.cfg.rate;
     }
     wpmStep(delta) { this.d.cw.setWpm(this.d.cw.wpm() + delta); this._state(); return this.d.cw.wpm(); }
+    // RTTY has no speed to change (45.45 baud): nothing.
     speedStep(dir, fine) {
+        if (this.kind() === 'rtty') return null;
         if (this.kind() === 'cw') return this.wpmStep(dir * (fine ? WPM_FINE : WPM_STEP));
         return this.rateStep(dir * (fine ? RATE_FINE : RATE_STEP));
     }
@@ -962,7 +1007,7 @@ export class ContestKeyer {
         if (parsed.valid && parsed.fields.serial) entry.srx = Number(parsed.fields.serial);
         else if (parsed.valid && /^\d+$/.test(parsed.fields.text || '')) entry.srx = Number(parsed.fields.text);   // a generic contest: a number is a serial
         // A contest that sends a serial uses one for every QSO, sent by a key or not.
-        const serial = (this.serialReserved || this.k.sent.indexOf('serial') >= 0) ? this.serialNext : 0;
+        const serial = (this.serialReserved || sendsSerial(this.k, this.session ? this.session.sent : {})) ? this.serialNext : 0;
         if (serial) entry.stx = serial;
         entry.sentExch = sentExchangeLogged(this.k, this.session ? this.session.sent : {}, serial);
         this.d.log(entry);

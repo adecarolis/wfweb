@@ -61,9 +61,10 @@ export function cabrilloQsoLine(session, q) {
     const parsed = parseExchange(k, q.exch);
     let r;
     if (parsed.valid) {
-        const rcvdCols = k.cabRcvd ? k.cabRcvd.filter(c => c === 'rst' || c === 'call' || parsed.fields[c] !== undefined)
+        const fill = k.rcvdFill || {};
+        const rcvdCols = k.cabRcvd ? k.cabRcvd.filter(c => c === 'rst' || c === 'call' || parsed.fields[c] !== undefined || fill[c] !== undefined)
                                    : (k.rst ? ['rst'] : []).concat(parsed.order);
-        r = rcvdCols.map(c => column(c, c === 'rst' ? q.rstRcvd : c === 'call' ? q.call : parsed.fields[c]));
+        r = rcvdCols.map(c => column(c, c === 'rst' ? q.rstRcvd : c === 'call' ? q.call : parsed.fields[c] !== undefined ? parsed.fields[c] : fill[c]));
     } else {
         r = (k.rst ? [column('rst', q.rstRcvd)] : []).concat([String(q.exch || '').toUpperCase().trim()]);
     }

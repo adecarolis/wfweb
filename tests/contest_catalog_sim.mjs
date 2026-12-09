@@ -113,6 +113,17 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const vhf = { contest: 'ARRL-VHF-JUN', callsign: 'K1FM', sent: { grid: 'FN42' }, cabrillo: {} };
     check(X.cabrilloQsoLine(vhf, { date: '20260613', time: '180000', call: 'W1XX', freq: 144200000, mode: 'USB', sentExch: 'FN42', exch: 'FN41' })
         === 'QSO:   144 PH 2026-06-13 1800 K1FM          FN42   W1XX          FN41', 'Cabrillo: a VHF band by name, no report');
+    // RTTY: RY, CQ WW RTTY's state column says DX for a station outside W/VE.
+    const wwr = { contest: 'CQ-WW-RTTY', callsign: 'K1FM', sent: { cqzone: '05', stdx: 'CT' }, cabrillo: {} };
+    const wl = (exch) => X.cabrilloQsoLine(wwr, { date: '20260926', time: '000100', call: 'DL1ABC', freq: 14085000, mode: 'RTTY', rstSent: '599', rstRcvd: '599', sentExch: '05 CT', exch });
+    check(wl('14') === 'QSO: 14085 RY 2026-09-26 0001 K1FM          599 05 CT  DL1ABC        599 14 DX', 'Cabrillo: CQ WW RTTY, a DX station: ' + JSON.stringify(wl('14')));
+    check(wl('05 ma') === 'QSO: 14085 RY 2026-09-26 0001 K1FM          599 05 CT  DL1ABC        599 05 MA', 'Cabrillo: CQ WW RTTY, W/VE: ' + JSON.stringify(wl('05 ma')));
+    check(C.sentExchangeText('CQ-WW-RTTY', { cqzone: '14', stdx: 'DX' }) === '14' && C.sentExchangeLogged('CQ-WW-RTTY', { cqzone: '14', stdx: 'DX' }) === '14 DX', 'CQ WW RTTY from DX: the zone is sent, DX is only logged');
+    const ru = { contest: 'ARRL-RTTY', callsign: 'DL1ABC', sent: { stser: '#' }, cabrillo: {} };
+    const rl = X.cabrilloQsoLine(ru, { date: '20260103', time: '180000', call: 'K1FM', freq: 7080000, mode: 'RTTY', rstSent: '599', rstRcvd: '599', sentExch: '12', stx: 12, exch: 'CT' });
+    check(rl === 'QSO:  7080 RY 2026-01-03 1800 DL1ABC        599 12   K1FM          599 CT', 'Cabrillo: Roundup from DX, a serial sent, a state received: ' + JSON.stringify(rl));
+    check(C.sendsSerial('ARRL-RTTY', { stser: '#' }) && !C.sendsSerial('ARRL-RTTY', { stser: 'CT' }) && C.sendsSerial('CQ-WPX-RTTY', {}) && C.checkSent('ARRL-RTTY', { stser: 'CT' }).valid && !C.checkSent('ARRL-RTTY', { stser: '12' }).valid,
+          'Roundup: a state, or # for the serial');
     check(X.cabrilloFreq(432100000) === '432' && X.cabrilloFreq(50125000) === '50' && X.cabrilloFreq(1296100000) === '1.2G' && X.cabrilloFreq(7030400) === '7030', 'Cabrillo: band names above 30 MHz');
     check(X.cabrilloMode('FM') === 'FM' && X.cabrilloMode('RTTY') === 'RY' && X.cabrilloMode('LSB') === 'PH' && X.cabrilloMode('FT8') === 'DG', 'Cabrillo: modes');
     // A received exchange that does not parse is still written.

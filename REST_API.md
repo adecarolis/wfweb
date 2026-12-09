@@ -182,10 +182,11 @@ carries `cwMacros` and `cwMacroLabels`.
 ### Contest keyer
 
 The contest keyer (modelled on N1MM Logger+'s Entry window: the voice in
-phone modes, the rig's CW keyer in CW) is server state too, persisted under
+phone modes, the rig's CW keyer in CW, AFSK through the RTTY bar in RTTY) is server state too, persisted under
 `[Contest]` in the settings file so every browser shares one set of messages:
 `VoiceRun1` … `VoiceRun12`, `VoiceSP1` … `VoiceSP12`,
-`CwRun1` … `CwRun12` and `CwSP1` … `CwSP12` (the function-key messages in
+`CwRun1` … `CwRun12`, `CwSP1` … `CwSP12`, `RttyRun1` … `RttyRun12` and
+`RttySP1` … `RttySP12` (the function-key messages in
 N1MM `.mc` form, `Label,text`, e.g. `F1 Cq,CQ contest {MYCALL} {MYCALL}
 contest`), `CutNumbers` (`none`, `T`, `TN` or `ATN`), `Voice` (Piper voice
 key, default `en_US-lessac-low`), `VoiceUrl` (empty = the built-in Hugging
@@ -196,8 +197,8 @@ a message is sent.
 
 | Method | Endpoint | Action |
 |---|---|---|
-| `GET` | `/api/v1/contest/keyer` | `{"keyer": {"voice": {"run": [12 strings], "sp": [12 strings]}, "cw": {"run": [12 strings], "sp": [12 strings]}, "cutNumbers": "none", "voiceName": "en_US-lessac-low", "voiceUrl": "", "rate": 100, "esm": true, "bigGun": false, "workDupes": true, "clips": true, "repeatMs": 3000, "numbers": "digits"}}` |
-| `PUT` | `/api/v1/contest/keyer` | Merge the body's `keyer` object (or the body itself) over the stored set; keys left out are kept, a partial `voice` / `cw` object replaces only the arrays it carries, and every array is always 12 long (missing entries empty) |
+| `GET` | `/api/v1/contest/keyer` | `{"keyer": {"voice": {"run": [12 strings], "sp": [12 strings]}, "cw": {...}, "rtty": {...}, "cutNumbers": "none", "voiceName": "en_US-lessac-low", "voiceUrl": "", "rate": 100, "esm": true, "bigGun": false, "workDupes": true, "clips": true, "repeatMs": 3000, "numbers": "digits"}}` |
+| `PUT` | `/api/v1/contest/keyer` | Merge the body's `keyer` object (or the body itself) over the stored set; keys left out are kept, a partial `voice` / `cw` / `rtty` object replaces only the arrays it carries, and every array is always 12 long (missing entries empty) |
 
 Over the WebSocket the browser sends `setContestKeyer {keyer}` (a partial
 object merges the same way) and every client receives

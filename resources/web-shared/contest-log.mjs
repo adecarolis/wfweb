@@ -22,7 +22,7 @@
 //   window.contestSessionsAdopt(msg)    rigInfo / contestSessions
 //   window.contestSessionsMessage(msg)  contestQsoAdded / Updated / Deleted
 import { createServerStore, createIdbStore } from '/contest-store.mjs';
-import { CONTESTS, FIELDS, contestById, checkSent, exchangeHint } from '/contest-catalog.mjs';
+import { CONTESTS, FIELDS, contestById, checkSent, exchangeHint, sendsSerial } from '/contest-catalog.mjs';
 import { toCabrillo, toAdif, CABRILLO_CHOICES } from '/contest-export.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -149,7 +149,7 @@ function renderSelector() {
     if (active) {
         const k = contestById(active.contest);
         info.textContent = (active.callsign || stationCall() || 'no callsign') + ' · ' + (active.count || 0) + ' QSO' + ((active.count || 0) === 1 ? '' : 's')
-            + (k.sent.indexOf('serial') >= 0 ? ' · next nr ' + (active.serialNext || 1) : '');
+            + (sendsSerial(k, active.sent) ? ' · next nr ' + (active.serialNext || 1) : '');
     } else info.textContent = sessions.sessions().length ? '' : 'contests keep a log of their own';
     $('contestLogEditBtn').hidden = !admin();
     $('contestLogMergeBtn').hidden = !admin();
@@ -306,7 +306,7 @@ function sentInputs(values) {
     const fields = k.sent.filter(f => f !== 'serial');
     let html = fields.map(f => '<label>SENT ' + esc(FIELDS[f].label.toUpperCase()) + ' <input class="wf-field" data-sent="' + f + '" maxlength="32" size="' + Math.max(5, FIELDS[f].width + 2)
         + '" placeholder="' + esc(FIELDS[f].hint) + '" value="' + esc((values && values[f]) || '') + '" autocapitalize="characters" spellcheck="false"></label>').join('');
-    if (k.sent.indexOf('serial') >= 0)
+    if (k.sent.some(f => f === 'serial' || f === 'stser'))
         html += '<label>NEXT SERIAL <input id="contestSfSerial" class="wf-field" type="number" min="1" max="99999" value="' + esc((values && values.__serial) || 1) + '"></label>';
     if (!html) html = '<span class="editor-progress">nothing to send but the report</span>';
     box.innerHTML = html;
