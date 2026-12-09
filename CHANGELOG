@@ -6,6 +6,107 @@ a built-in web interface. See https://gitlab.com/eliggett/wfview for the
 upstream wfview history.
 
 
+v0.9.7 (2026-12-08)
+--------------------
+
+Contesting (both builds, new):
+- A contest keyer modelled on N1MM Logger+'s Entry window: CALL / SNT /
+  RCVD / EXCH, F1-F12 messages for Run and Search & Pounce in N1MM's
+  `Label,text` form with its macros, Enter Sends Message, repeat CQ,
+  stacking, type-to-send, dupe flag and serial numbers. It follows the
+  rig's mode: the rig's CW keyer in CW, a voice in phone, AFSK through
+  the RTTY bar in RTTY.
+- A contest is started from the LOG window (the selector at its top,
+  New contest...) and has its own callsign, sent exchange, serial
+  counter, Cabrillo header and a log of its own, apart from the station
+  log. Forty contests by name (CQ WW, WPX, ARRL DX, Sweepstakes, 160,
+  Field Day, NAQP, CWT, WAE, RTTY Roundup...) plus generic templates,
+  each with its exchange and dupe rule. Scores are not counted.
+- The contest's log is edited in place and exported as Cabrillo or
+  ADIF; COPY TO STATION LOG puts its contacts into the station log when
+  you ask. Server build: contests and logs are kept on the server
+  (`--contest-dir`), shared by every browser. Standalone: in the browser.
+- In CW and RTTY the entry line sits inside the CW / RTTY bar, so the
+  decoder, tuning strip and transcript stay; a CONTEST tag over the
+  spectrum opens it. A decoded callsign, pressed, fills CALL.
+- CW: cut numbers (T / TN / ATN), 5NN, speed on PgUp / PgDn.
+- Voice: messages, callsigns, serials and exchanges are spoken from
+  recorded clips in one voice, in phonetics. An English set is shipped;
+  SETUP > CLIPS records your own letters, digits and whole words (your
+  callsign in one clip), with trimming and import. With clips off, or
+  in another language, a Piper text-to-speech voice (downloaded on
+  first use) says everything. The speed control keeps the pitch.
+- RTTY: its own message set, sent as one over through the AFSK channel;
+  CQ WW RTTY, CQ WPX RTTY and the ARRL RTTY Roundup. Tested on the
+  bench, not yet in a contest.
+- Shared Station: a contest and its callsign are the admin's to set up,
+  working and logging it need the seat, each contact records who made
+  it, and visitors see none of it.
+- `?m=CONTEST` in the URL opens the entry line.
+
+CW and RTTY:
+- Macro keys F1-F10 with a label each, in both bars. EDIT then a key
+  (or a right click, or a long press) edits that key as one
+  `label,message` line, with DEFAULT to put the stock message back. A
+  stock labelled set is there until you change it. In the CW bar the
+  function keys send the macros (F5 too).
+- A callsign in the CW decoder's text can be pressed to fill CALL.
+- Paddle: text goes to the rig's keyer a word at a time. Handed over a
+  character at a time, the rig stretched or swallowed the gaps between
+  letters ("C Q DE K 1ABC"); proven on the IC-7300.
+- A character typed just as the keyer finishes the one before no longer
+  runs into it (CHR mode).
+
+FT8 / FT4 / JS8:
+- A report between -0.5 and 0 dB went out as "R0", which is no report,
+  and the QSO stalled; reports are rounded first and written as WSJT-X
+  writes them ("-07", "+00"). JS8 rounds its SNR the same way.
+
+Shared Station:
+- The audit log in the page: an AUDIT tab for admins, filtered by kind
+  of event and by account, with each transmission on one line (#162).
+- ACCOUNTS shows when each account was last connected and when and
+  where it last transmitted.
+- `anonymous` and `rigctld` are refused as new account names.
+- A `--shared` server stopped with a browser connected no longer
+  crashes on the way out.
+
+rigctld (thanks to sq8bwm):
+- `set_powerstat` switches the rig on and off like the page's power
+  button (#165); `set_clock` / `get_clock` set and read the rig's clock
+  (#163), on the Yaesu FT-710 / FTX-1 too (#168).
+- While the rig is off, commands that would set it are refused
+  (RPRT -20) instead of being queued and sent, stale, when it comes
+  back on (#169).
+- Yaesu FT-710 and FTX-1 are identified again (their model IDs were cut
+  to 8 bits).
+
+LAN rigs:
+- RX audio no longer loses one packet in six after hours of running,
+  once the rig's clock had drifted from the server's (#161).
+- CI-V and audio streams the rig drops in mid-session (an IC-705 on a
+  poor Wi-Fi link) are asked for again; the server used to stay on its
+  dead streams until a restart.
+- RADE / FreeDV: the delay no longer grows with every over until audio
+  is dropped, and the sender catches up after a slow moment; the log
+  says how each over went (#167).
+- IC-9700: a memory recalled from memory mode no longer leaves the rig
+  in VFO mode (Pedro Mendes, #164).
+
+Standalone:
+- Closing the connection puts the rig back as it was: the modulation
+  inputs found at connect, and the compressor and transmit filter if a
+  digital over had changed them. A key queued as the port closed no
+  longer leaves the rig transmitting.
+
+Server and packaging:
+- macOS: the zip is self-contained (Qt, OpenSSL and the rest in its
+  `lib/` folder), no Homebrew needed to run it. It is not signed: see
+  the README for clearing the download flag.
+- A crash seconds after start, when two threads read the rig's
+  capabilities at once, is fixed.
+
+
 v0.9.6 (2026-11-22)
 --------------------
 
