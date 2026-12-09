@@ -265,6 +265,23 @@ what gets logged and the audit log's `key-down` and `tx` lines, which
 name the account behind every transmission a browser makes.
 The unattended APRS beacon is the station's and is not in it.
 
+### Contests
+
+A contest worked with the contest keyer (README, "Contesting") is a
+session with a callsign and a log of its own, kept apart from the club log
+under `--contest-dir` (`<data dir>/contests`). Its callsign is station
+identity, so making, changing, removing a session and copying its log into
+the station log are an admin's, from the LOG window, and need no seat.
+Choosing which contest is being worked, the keyer's messages and clips, and
+logging in it are `operate` with the seat. Each contact carries the account
+that made it; who logged it or an admin may change it. A contest worked
+under a call that is not the station's is not sent to the remote logger.
+Contests are the accounts': a visitor let in by the anonymous level is sent
+no session and no contest contact (a session holds the entrant's name,
+address and e-mail for the Cabrillo header). The voice keyer's key is speech,
+so the compressor stays as the operator set it, and TX inhibit, the closed
+bands and the time-out hold for it as for any key.
+
 ## The seat
 
 A thin strip under the top bar says whose seat it is on the left

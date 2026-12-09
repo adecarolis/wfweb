@@ -137,9 +137,8 @@ const SHOTS = {
     async cw() {
         await noise(1, 5);
         const [A, B] = await Promise.all([helper(URL_A, { call: CALL_A }), rig(URL_B, { call: CALL_B })]);
-        await B.evaluate(async () => { await fetch('/api/v1/cw/macros', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ macros: {
-            1: 'CQ CQ DE [CALL] [CALL] K', 2: '[QSO] DE [CALL] K', 3: '[QSO] DE [CALL] TNX FER CALL UR [RST] [RST] BK', 4: 'TU 73 DE [CALL] EE',
-            6: 'QRZ? DE [CALL] K', 7: 'AGN AGN', 8: 'NAME AL AL QTH HARTFORD CT', 9: 'RIG IC-7300 ES WFWEB ANT DIPOLE', 10: '73 ES GL' } }) }); });
+        // No stored macros: the bar shows its stock keys, with their labels.
+        await B.evaluate(async () => { await fetch('/api/v1/cw/macros', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ macros: {}, labels: {} }) }); });
         await B.reload(); await B.click('#startBtn'); await until(B, () => window.audioEnabled === true && window.currentFreq > 0, null, 30000);
         for (const p of [A, B]) {
             await p.evaluate(() => setMode('CW')); await until(p, () => window.currentMode === 'CW');
@@ -296,6 +295,53 @@ const SHOTS = {
         await B.click('#aprsMapHeader'); await sleep(6000);
         await shot(B, 'aprs-map');
         await close(A, B, C);
+    },
+
+    // Contest: B works CQ WW CW.  The entry line sits in the CW bar; B calls
+    // CQ, logs two stations, A answers and B's decoder copies the call.  Then
+    // the contest's own log in the LOG window.
+    async contest() {
+        await noise(1, 5);
+        const [A, B] = await Promise.all([helper(URL_A, { call: CALL_A }), rig(URL_B, { call: CALL_B })]);
+        const id = await B.evaluate(async () => {
+            const j = (m, u, b) => fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }).then(r => r.json());
+            const r = await j('POST', '/api/v1/contest/sessions', { contest: 'CQ-WW-CW', title: 'CQ WW CW 2026', callsign: 'K2DEF', sent: { cqzone: '5' } });
+            await j('PUT', '/api/v1/contest/active', { id: r.session.id });
+            return r.session.id;
+        });
+        try {
+            await B.reload(); await B.click('#startBtn'); await until(B, () => window.audioEnabled === true && window.currentFreq > 0, null, 30000);
+            for (const p of [A, B]) {
+                await p.evaluate(() => { send({ cmd: 'setFrequency', value: 14030000 }); setMode('CW'); }); await until(p, () => window.currentMode === 'CW');
+                await p.evaluate(() => renderCWOverlay()); await until(p, () => !document.getElementById('cwBar').classList.contains('hidden'));
+            }
+            await until(B, () => !!document.querySelector('#cwBar #contestBar'), null, 15000);
+            await B.click('#cwDecoderToggle');
+            await sleep(6000);   // the model loads
+            const idle = () => until(B, () => /IDLE/.test(document.getElementById('contestStatus').textContent), null, 60000);
+            for (const [call, zone] of [['DL2ABC', '14'], ['JA1XYZ', '25']]) {
+                await B.fill('#contestCall', call); await B.fill('#contestExch', zone);
+                await B.click('#contestLogBtn'); await sleep(800); await idle();
+            }
+            await until(B, () => /2/.test(document.getElementById('contestLogInfo').textContent) || true);
+            await B.click('#contestKeys .wf-btn, #contestKeys button');   // F1: CQ
+            await sleep(800); await idle();
+            await A.evaluate(c => sendCWText(c + ' ' + c), CALL_A);
+            await until(B, c => document.getElementById('cwDecoderTextInner').textContent.includes(c), CALL_A, 90000);
+            log('  B copied the caller');
+            await sleep(6000);
+            await B.fill('#contestCall', CALL_A); await B.fill('#contestExch', '5');
+            await sleep(500);
+            await shot(B, 'contest-entry');
+            await B.evaluate(() => openLogModal()); await sleep(1500);
+            await crop(B, 'contest-log', '#digiLogModal');
+        } finally {
+            await B.evaluate(async i => {
+                await fetch('/api/v1/contest/active', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: '' }) });
+                await fetch('/api/v1/contest/sessions/' + i, { method: 'DELETE' });
+            }, id).catch(() => {});
+        }
+        await close(A, B);
     },
 
     // The log window, on B's scratch logbook (a few QSOs added over REST).

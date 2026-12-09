@@ -187,8 +187,8 @@ The REST port is always web port + 1.
 
 The image points Qt's configuration and data roots at a single `/data`
 directory, so one volume persists everything: the settings file
-(`/data/wfweb/wfweb.conf`), the TLS certificate, the ADIF logbook, the SSTV
-gallery and, with `--shared`, the accounts and the audit log (all under
+(`/data/wfweb/wfweb.conf`), the TLS certificate, the ADIF logbook, the contest
+logs, the SSTV gallery and, with `--shared`, the accounts and the audit log (all under
 `/data/wfweb/wfweb/`).
 
 ```bash
@@ -318,6 +318,8 @@ Server:
   --no-remote-log         Disable remote logging even if enabled in settings
   --remote-log-decodes    Also forward FT8/FT4 decodes to the remote logger
   --sstv-dir <dir>        SSTV gallery (default /data/wfweb/wfweb/sstv)
+  --contest-dir <dir>     Contest sessions and their logs
+                          (default /data/wfweb/wfweb/contests)
   --cert <file> --key <file>  Serve HTTPS with your own certificate and key
   -n --name <tag>         Name shown in the top bar and the browser tab
   --no-autoconnect        Start with the LAN session closed (also
