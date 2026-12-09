@@ -252,6 +252,34 @@ https://www.gnu.org/licenses/gpl-3.0.html
 
 
 ================================================================================
+JTTY modem (OpenX6100) — GPL-3.0-or-later
+https://github.com/OpenX6100/x6100_gui
+================================================================================
+
+Copyright (c) 2026 Kris SP2KMO. Part of OpenX6100.
+
+The JTTY modem of the OpenX6100 firmware GUI (src/jtty/: frame search,
+soft-decision tail-biting decoder, source grammar, text packer, 4-GFSK
+modulator) is vendored under `resources/jtty-src/` and compiled to
+WebAssembly as `resources/web-standalone/wasm/jtty.mjs`. It was written from
+the JTTY protocol description published with WSJT-X and contains no WSJT-X
+code. The exact upstream commit and the one local patch are documented in
+`resources/jtty-src/README-vendoring.md`.
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+The full text of the GNU General Public License v3 is available at:
+https://www.gnu.org/licenses/gpl-3.0.html
+
+
+================================================================================
 QCustomPlot — GPLv3
 https://www.qcustomplot.com
 ================================================================================

@@ -24,6 +24,8 @@
         <file alias="sstv-panel.js">web-shared/sstv-panel.js</file>
         <file alias="sstv-panel.css">web-shared/sstv-panel.css</file>
         <file alias="sstv-worker.js">web-shared/sstv-worker.js</file>
+        <file alias="jtty.mjs">web-shared/jtty.mjs</file>
+        <file alias="jtty-worker.js">web-shared/jtty-worker.js</file>
         <file alias="rtty-decoder-worker.js">web-shared/rtty-decoder-worker.js</file>
         <file alias="models/deeprtty.onnx">web-shared/models/deeprtty.onnx</file>
         <file alias="models/deeprtty.onnx.json">web-shared/models/deeprtty.onnx.json</file>
@@ -314,6 +316,7 @@
         <file alias="aprs-symbols/aprs-symbols-24-1@2x.png">web-shared/aprs-symbols/aprs-symbols-24-1@2x.png</file>
         <file alias="wasm/js8.mjs">web-standalone/wasm/js8.mjs</file>
         <file alias="wasm/js8.wasm">web-standalone/wasm/js8.wasm</file>
+        <file alias="wasm/jtty.mjs">web-standalone/wasm/jtty.mjs</file>
         <file alias="wasm/sstv.wasm">web-standalone/wasm/sstv.wasm</file>
         <file alias="wasm/sstv-LICENSE">web-standalone/wasm/sstv-LICENSE</file>
         <file alias="wasm/sstv-codec.mjs">web-standalone/wasm/sstv-codec.mjs</file>
