@@ -9662,6 +9662,8 @@ function loadCWMacros() {
         var labels = localStorage.getItem('cwMacroLabels');
         if (labels) cwMacroLabels = JSON.parse(labels);
     } catch(e) {}
+    // Never stored a CW macro: the keys as shipped (macro-lines.js).
+    if (!cwMacros || !Object.keys(cwMacros).length) { var d = cwDefaultMacros(); cwMacros = d.macros; cwMacroLabels = d.labels; }
 }
 
 function saveCWMacros() {
@@ -9752,6 +9754,7 @@ function editCwMacro(slot) {
         title: 'F' + slot + ' · CW macro',
         hint: 'Label,message. The label is optional: with no comma the line is the message alone (write ,message when the message has a comma of its own). [CALL] and [QSO] are filled in.',
         text: formatMacroLine(cwMacroLabels[slot], cwMacros[slot]),
+        defaultText: cwDefaultMacroLine(slot),
         onSave: function(text) {
             var m = splitMacroLine(String(text || '').replace(/[\r\n]+/g, ' ').toUpperCase());
             if (m.text) cwMacros[slot] = m.text; else delete cwMacros[slot];

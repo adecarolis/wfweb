@@ -11373,6 +11373,9 @@ function adoptCWMacros(macros, migrate, labels) {
     }
     cwMacros = serverSet;
     cwMacroLabels = labels || {};
+    // A server that has never stored a CW macro: the keys as shipped, sent
+    // to it with the first key the operator edits.
+    if (!Object.keys(cwMacros).length) { var d = cwDefaultMacros(); cwMacros = d.macros; cwMacroLabels = d.labels; }
     try { localStorage.removeItem('cwMacros'); } catch(e) {}
     updateMacroButtons();
 }
@@ -11458,6 +11461,7 @@ function editCwMacro(slot) {
         title: 'F' + slot + ' · CW macro',
         hint: 'Label,message. The label is optional: with no comma the line is the message alone (write ,message when the message has a comma of its own). [CALL] and [QSO] are filled in.',
         text: formatMacroLine(cwMacroLabels[slot], cwMacros[slot]),
+        defaultText: cwDefaultMacroLine(slot),
         onSave: function(text) {
             var m = splitMacroLine(String(text || '').replace(/[\r\n]+/g, ' ').toUpperCase());
             if (m.text) cwMacros[slot] = m.text; else delete cwMacros[slot];

@@ -152,13 +152,26 @@ try {
     if (line !== undefined) { await page.fill('#cwMacroText', line); await page.click('#cwMacroSave'); await settle(SERVER_URL ? 800 : 200); await page.click(editBtn); }
     return was;
   };
+  // the keys as shipped while none has been stored
+  const stock = await page.evaluate(() => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => document.getElementById('cwMacro' + i).textContent).join('|'));
+  check(stock === 'CQ|ANSWER|RST|73|MYCALL|QRZ?|AGN?|QRL?|CQ DX|TU', 'a CW bar with no macro stored has the stock keys: ' + stock);
+  await page.click('#cwMacro4', { button: 'right' });
+  await settle();
+  check(await visible(page, '#cwMacroDefault') && (await page.inputValue('#cwMacroText')) === '73,TNX FER QSO 73 [QSO] DE [CALL] <SK>', 'a stock key opens as label,message, with DEFAULT: ' + await page.inputValue('#cwMacroText'));
+  await page.fill('#cwMacroText', 'x');
+  await page.click('#cwMacroDefault');
+  check((await page.inputValue('#cwMacroText')) === '73,TNX FER QSO 73 [QSO] DE [CALL] <SK>', 'DEFAULT puts the stock line back');
+  await page.click('#cwMacroCancel');
+  await settle();
+  // the rest works on an empty set
+  await page.evaluate(() => { cwMacros = {}; cwMacroLabels = {}; updateMacroButtons(); });
   await page.click('#cwMacroEditBtn');
   check(await page.evaluate(() => document.getElementById('cwBar').classList.contains('macro-editing') && document.getElementById('cwMacroEditBtn').classList.contains('active')) && !(await visible(page, '#cwMacroEditor')),
         'EDIT arms the keys, nothing opens yet');
   await page.click('#cwMacro1');
   await settle();
-  check(await visible(page, '#cwMacroEditor') && /F1 . CW macro/.test(await page.textContent('#cwMacroTitle')) && !(await visible(page, '#cwMacroDefault')) &&
-        await page.evaluate(() => document.getElementById('cwBar').classList.contains('macro-editing')), 'then a key opens the editor on that key alone (no DEFAULT: the CW keys have none), EDIT stays on: ' + await page.textContent('#cwMacroTitle'));
+  check(await visible(page, '#cwMacroEditor') && /F1 . CW macro/.test(await page.textContent('#cwMacroTitle')) &&
+        await page.evaluate(() => document.getElementById('cwBar').classList.contains('macro-editing')), 'then a key opens the editor on that key alone, EDIT stays on: ' + await page.textContent('#cwMacroTitle'));
   await page.fill('#cwMacroText', 'cq,cq de [call]');
   await page.click('#cwMacroSave');
   await settle(SERVER_URL ? 800 : 200);
@@ -430,30 +443,35 @@ try {
   check(after.list.join() === 'ARRL 160 2026 N1MM 2' && after.active === '', 'a reload finds the session and its contacts, no contest open: ' + JSON.stringify(after));
 
   // ---- the RTTY bar's keys: F1-F10, EDIT next to the RST fields ------------------------
-  await page.evaluate(() => { localStorage.removeItem('wfRttyMacros'); localStorage.removeItem('wfRttyMacroLabels'); setMode('RTTY'); });
+  // a station that never stored an RTTY macro: the stock set, with its labels
+  await page.evaluate(() => { localStorage.removeItem('wfRttyMacros'); localStorage.removeItem('wfRttyMacroLabels'); localStorage.removeItem('wfRttyMacroLabelsV'); });
+  await start(page);
+  await page.evaluate(() => setMode('RTTY'));
   await page.waitForFunction(() => window.RttyPanel && window.RttyPanel.visible(), null, { timeout: 10000 });
   await settle();
+  const rttyStock = await page.evaluate(() => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => document.getElementById('rttyMacro' + i).textContent).join('|'));
+  check(rttyStock === 'CQ|ANSWER|RST|73|MYCALL|QRZ?|AGN?|CQ TEST|DE …|RY TEST', 'RTTY: the stock keys, labelled: ' + rttyStock);
   check((await page.evaluate(() => [...document.querySelectorAll('#rttyMacroGrid .rtty-macro-btn')].map(b => b.dataset.fkey).join())) === 'F1,F2,F3,F4,F5,F6,F7,F8,F9,F10', 'RTTY: ten keys F1-F10, no EDIT/SET');
   const r1 = await editKey('#rttyMacroEditBtn', '#rttyMacro1');
-  check(await visible(page, '#cwMacroEditor') && /F1 . RTTY macro/.test(await page.textContent('#cwMacroTitle')) && r1 === ',CQ CQ CQ DE [CALL] [CALL] [CALL] PSE K' && await visible(page, '#cwMacroDefault'),
+  check(await visible(page, '#cwMacroEditor') && /F1 . RTTY macro/.test(await page.textContent('#cwMacroTitle')) && r1 === 'CQ,CQ CQ CQ DE [CALL] [CALL] [CALL] PSE K' && await visible(page, '#cwMacroDefault'),
         'RTTY: EDIT then a key opens the same editor on that key, with DEFAULT: ' + r1);
   await page.fill('#cwMacroText', 'cq,cq test de [call]');
   await page.click('#cwMacroDefault');
   check((await page.inputValue('#cwMacroText')) === r1, 'RTTY: DEFAULT puts the stock message back');
-  await page.fill('#cwMacroText', 'CQ,' + r1.slice(1));
+  await page.fill('#cwMacroText', r1);
   await page.click('#cwMacroSave');
   await settle();
   await page.click('#rttyMacroEditBtn');
   check(!(await visible(page, '#cwMacroEditor')) && await page.evaluate(() => document.getElementById('rttyBar').style.opacity !== '0'), 'RTTY: SAVE closes it and the bar is back');
-  await page.click('#rttyMacro5');                       // empty by default
+  await page.click('#rttyMacro5', { button: 'right' });
   await settle();
-  check(/F5 . RTTY macro/.test(await page.textContent('#cwMacroTitle')) && (await page.inputValue('#cwMacroText')) === '' && !(await visible(page, '#cwMacroDefault')), 'RTTY: an empty key pressed opens its editor (F5 has no default)');
+  check(/F5 . RTTY macro/.test(await page.textContent('#cwMacroTitle')) && (await page.inputValue('#cwMacroText')) === 'MYCALL,DE [CALL] [CALL] [CALL] K' && await visible(page, '#cwMacroDefault'), 'RTTY: F5 has a stock message too: ' + await page.inputValue('#cwMacroText'));
   await page.fill('#cwMacroText', 'QRZ,QRZ? DE [CALL] K');
   await page.click('#cwMacroSave');
   await settle();
   await editKey('#rttyMacroEditBtn', '#rttyMacro9', 'KN,[QSO] DE [CALL] [HOLD]');
   const rttyFaces = await page.evaluate(() => [1, 2, 5, 9].map(i => document.getElementById('rttyMacro' + i).textContent));
-  check(rttyFaces[0] === 'CQ' && rttyFaces[2] === 'QRZ' && rttyFaces[3] === 'KN …' && /^\s*DE K1FM K$|DE K1FM/.test(rttyFaces[1]), 'RTTY: labels on the keys, a [HOLD] key keeps its ellipsis: ' + rttyFaces.join('|'));
+  check(rttyFaces.join('|') === 'CQ|ANSWER|QRZ|KN …', 'RTTY: labels on the keys, a [HOLD] key keeps its ellipsis: ' + rttyFaces.join('|'));
   check(await page.evaluate(() => JSON.parse(localStorage.getItem('wfRttyMacroLabels'))[5] === 'QRZ' && JSON.parse(localStorage.getItem('wfRttyMacros'))[5] === 'QRZ? DE [CALL] K'), 'RTTY: text and labels stored apart');
   await page.evaluate(() => { localStorage.removeItem('wfRttyMacros'); localStorage.removeItem('wfRttyMacroLabels'); });
 

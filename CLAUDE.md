@@ -1742,7 +1742,12 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   `formatMacroLine`; `tests/macro_lines_sim.mjs`) splits at the first comma,
   reads a line with no comma as a message with no label, and writes a key
   back as `label,message` (`,message` without a label), so commas in a
-  message round-trip. All ten slots are macros (F5 sends its macro while the
+  message round-trip. **Stock sets**: the CW bar shows `CW_DEFAULT_MACROS`
+  (CQ, ANSWER, RST, 73, MYCALL, QRZ?, AGN?, QRL?, CQ DX, TU, with labels)
+  while no CW macro is stored (server: `[CW]` has none; Standalone:
+  localStorage has none), and stores them with the first key edited; the
+  RTTY bar's `DEFAULT_MACROS` has all ten slots and `DEFAULT_LABELS`, given
+  once (`wfRttyMacroLabelsV`) to a stock macro saved without a label. All ten slots are macros (F5 sends its macro while the
   CW bar has the keyboard, the operator's choice). A key's face is its
   label, else its message filled in. **The label is stored apart from the
   text**, never as one string: macros saved before labels existed hold
@@ -1926,7 +1931,7 @@ defaultText, onSave, onClear, onClose})` in both `index.html` is
 contest keys. `defaultText` shows DEFAULT, which puts the key's stock
 message back in the box (SAVE keeps it): the contest keys pass their line
 of `DEFAULT_MC_*`, the RTTY bar its `DEFAULT_MACROS` slot, the CW bar
-nothing (its keys start empty). In the contest rows EDIT then a key (button
+its line of `CW_DEFAULT_MACROS` (`macro-lines.js`, `cwDefaultMacroLine`). In the contest rows EDIT then a key (button
 or F key), a right click or a long press opens it on that key of the set on
 screen as one `Label,text` line (`editKey`; a voice message keeps its
 case). SETUP (Alt+K) is the old editor window: voice, clips, options and a

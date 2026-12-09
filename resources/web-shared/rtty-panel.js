@@ -68,12 +68,15 @@
         2: '[QSO] [QSO] DE [CALL] [CALL] [CALL] K',
         3: '[QSO] DE [CALL] R R TNX FER CALL UR RST [RST] [RST] [RST] BTU [QSO] DE [CALL] K',
         4: '[QSO] DE [CALL] R R QSL TNX FER QSO 73 73 [QSO] DE [CALL] SK',
+        5: 'DE [CALL] [CALL] [CALL] K',
         6: 'QRZ? DE [CALL] [CALL] K',
         7: '[QSO] DE [CALL] AGN AGN PSE K',
         8: 'CQ TEST CQ TEST DE [CALL] [CALL] TEST',
         9: '[QSO] DE [CALL] [HOLD]',
         10: 'RYRYRYRYRY RYRYRYRYRY RYRYRYRYRY DE [CALL]',
     };
+    // Their faces: the filled-in text of a long macro does not fit a key.
+    var DEFAULT_LABELS = { 1: 'CQ', 2: 'ANSWER', 3: 'RST', 4: '73', 5: 'MYCALL', 6: 'QRZ?', 7: 'AGN?', 8: 'CQ TEST', 9: 'DE', 10: 'RY TEST' };
 
     var S = {
         visible: false, suspended: false,
@@ -260,6 +263,12 @@
             if (lab && typeof lab === 'object' && !Array.isArray(lab)) S.macroLabels = lab;
         } catch (e) { /* no storage */ }
         if (!S.macros) { S.macros = {}; for (var k in DEFAULT_MACROS) S.macros[k] = DEFAULT_MACROS[k]; }
+        // Once (wfRttyMacroLabelsV): a stock macro with no label gets its
+        // stock label, for sets saved before the labels existed.  A macro the
+        // operator changed keeps its face, and so does a label taken off later.
+        var seen = false;
+        try { seen = localStorage.getItem('wfRttyMacroLabelsV') === '1'; localStorage.setItem('wfRttyMacroLabelsV', '1'); } catch (e) { /* no storage */ }
+        if (!seen) for (var n in DEFAULT_LABELS) if (S.macros[n] === DEFAULT_MACROS[n] && !S.macroLabels[n]) S.macroLabels[n] = DEFAULT_LABELS[n];
     }
     function savePrefs() {
         try {
@@ -852,7 +861,7 @@
             title: 'F' + slot + ' \u00b7 RTTY macro',
             hint: MACRO_HINT,
             text: formatMacroLine(S.macroLabels[slot], S.macros[slot]),
-            defaultText: DEFAULT_MACROS[slot] ? formatMacroLine('', DEFAULT_MACROS[slot]) : undefined,
+            defaultText: DEFAULT_MACROS[slot] ? formatMacroLine(DEFAULT_LABELS[slot], DEFAULT_MACROS[slot]) : undefined,
             onSave: function (text) {
                 var m = splitMacroLine(String(text || '').replace(/[\r\n]+/g, ' ').toUpperCase());
                 put(m.label, m.text);
