@@ -156,10 +156,18 @@ def test_contest_keyer_survives_in_settings_file(rest_url):
                     "rtty": {"run": ["", rtty_marker]},
                     "repeatMs": 12300, "cutNumbers": "ATN"})
     # The test server runs with HOME=/tmp/wfweb-test (conftest) and the default
-    # settings location; find the one file carrying the [Contest] group.
-    home = Path("/tmp/wfweb-test")
-    files = [p for p in home.rglob("*.conf") if "[Contest]" in p.read_text(errors="replace")]
-    assert files, f"no settings file with a [Contest] group under {home}"
+    # settings location: under XDG_CONFIG_HOME when that is set (GitHub's
+    # runners set it), else under HOME.  macOS keeps the default settings in a
+    # property list, not an .ini file: the REST round trip above is its check.
+    import os, sys
+    if sys.platform == "darwin":
+        pytest.skip("default settings are a property list on macOS")
+    roots = [Path("/tmp/wfweb-test")]
+    if os.environ.get("XDG_CONFIG_HOME"):
+        roots.insert(0, Path(os.environ["XDG_CONFIG_HOME"]) / "wfweb")
+    files = [p for r in roots if r.is_dir() for p in r.rglob("*.conf")
+             if marker in p.read_text(errors="replace")]
+    assert files, f"no settings file with the stored message under {roots}"
     cfg = configparser.RawConfigParser(strict=False)
     cfg.optionxform = str
     cfg.read(files[0])

@@ -911,8 +911,16 @@ private:
         bool clips = true;              // splice callsigns from the clip library
         int repeatMs = 3000;
         QString numbers = QStringLiteral("digits");   // digits | natural
+        // Not QList::operator==: Qt 5.15's uses stdext::make_checked_array_iterator
+        // under MSVC, which the current MSVC STL no longer has (C2653, CI 2026-12-09).
+        static bool same(const QStringList &a, const QStringList &b) {
+            if (a.size() != b.size()) return false;
+            for (int i = 0; i < a.size(); ++i) if (a.at(i) != b.at(i)) return false;
+            return true;
+        }
         bool operator==(const ContestKeyerConfig &o) const {
-            return voiceRun == o.voiceRun && voiceSp == o.voiceSp && cwRun == o.cwRun && cwSp == o.cwSp && rttyRun == o.rttyRun && rttySp == o.rttySp
+            return same(voiceRun, o.voiceRun) && same(voiceSp, o.voiceSp) && same(cwRun, o.cwRun) && same(cwSp, o.cwSp)
+                && same(rttyRun, o.rttyRun) && same(rttySp, o.rttySp)
                 && cutNumbers == o.cutNumbers && voiceName == o.voiceName && voiceUrl == o.voiceUrl
                 && rate == o.rate && esm == o.esm && bigGun == o.bigGun && workDupes == o.workDupes && clips == o.clips
                 && repeatMs == o.repeatMs && numbers == o.numbers;
