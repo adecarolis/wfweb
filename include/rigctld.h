@@ -104,7 +104,10 @@ enum rig_errcode_e {
     RIG_BUSBUSY,		/*!< Collision on the bus */
     RIG_EARG,		/*!< NULL RIG handle or any invalid pointer parameter in get arg */
     RIG_EVFO,		/*!< Invalid VFO */
-    RIG_EDOM		/*!< Argument out of domain of func */
+    RIG_EDOM,		/*!< Argument out of domain of func */
+    RIG_EDEPRECATED,	/*!< Function deprecated */
+    RIG_ESECURITY,		/*!< Security error */
+    RIG_EPOWER		/*!< Rig not powered on */
 };
 
 class rigCtlD : public QTcpServer
@@ -116,6 +119,9 @@ public:
     // True once cwRequested is connected to the web server; false keeps
     // send_morse going straight to the rig.
     bool routeCw = false;
+    // True once powerRequested is connected to the web server; false keeps
+    // set_powerstat going straight to the rig.
+    bool routePower = false;
     virtual ~rigCtlD();
 
     Q_INVOKABLE int startServer(qint16 port);
@@ -129,6 +135,10 @@ signals:
     void pttRequested(bool on);
     // send_morse text, for the same reason (set routeCw when connected).
     void cwRequested(QString text);
+    // set_powerstat, for the same reason as the web page's power button: the
+    // rig is woken (preamble, baud reset) and polling is stopped / restarted
+    // by servermain, not by a plain CI-V set (set routePower when connected).
+    void powerRequested(bool on);
     void onStarted();
     void onStopped();
     void sendData(QString data);
@@ -191,7 +201,7 @@ protected:
 
 private:
     cachingQueue* queue;
-    rigCapabilities* rigCaps=Q_NULLPTR;
+    const rigCapabilities* rigCaps=Q_NULLPTR;
     rigCtlD* parent;
     bool chkVfoEecuted=false;
     unsigned long crcTable[256];
@@ -219,6 +229,9 @@ private:
     int getSubCommand(QStringList& response, bool extended, const commandStruct cmd, const subCommandStruct sub[], QStringList params);
     int dumpState(QStringList &response, bool extended);
     int dumpCaps(QStringList &response, bool extended);
+    bool rigIsOff();
+    int setClock(const QStringList& params);
+    int getClock(QStringList& response);
     QStringList buildPrefixes(commandStruct cmd, bool extended);
     vfo_t currentVfo = vfoUnknown;
     vfo_t splitVfo = vfoUnknown;

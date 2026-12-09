@@ -520,7 +520,32 @@ body.access-listen #freqDisplay, body.access-listen #modeBtn { opacity: 0.55; }
 .shared-panel .sp-seg .wf-btn:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
 .shared-panel .sp-seg .wf-btn:last-child { border-radius: 0 4px 4px 0; }
 .shared-panel .sp-switch { min-width: 52px; }
+/* ACCOUNTS: when the account was last here and last on the air. */
+.shared-panel .sp-activity { grid-column: 1 / -1; color: #789; font-size: 12px; overflow-wrap: anywhere; }
+.shared-panel .sp-activity .here { color: #3d3; }
+/* AUDIT: the log as a table, newest first, a heading per day (UTC). */
+.shared-panel .sp-audit-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.shared-panel .sp-audit-bar select { flex: 0 1 190px; }
+.shared-panel .sp-audit-row { display: grid; grid-template-columns: 64px minmax(80px, 150px) minmax(110px, 160px) 1fr; gap: 2px 10px;
+    padding: 3px 4px; border-bottom: 1px solid #0a2240; font-size: 12px; align-items: baseline; }
+.shared-panel .sp-audit-time { color: #789; font-variant-numeric: tabular-nums; }
+.shared-panel .sp-audit-who { color: #dff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shared-panel .sp-audit-ev { color: #9ab; }
+.shared-panel .sp-audit-ev.tx { color: #f88; }
+.shared-panel .sp-audit-ev.seat { color: #ee0; }
+.shared-panel .sp-audit-ev.login { color: #8cf; }
+.shared-panel .sp-audit-ev.admin { color: #d9f; }
+.shared-panel .sp-audit-ev.log { color: #8d8; }
+.shared-panel .sp-audit-what { color: #9ab; overflow-wrap: anywhere; min-width: 0; }
+.shared-panel .sp-audit-ip { color: #678; }
 @media (max-width: 520px) {
+    .sp-tabs { gap: 3px; }
+    .sp-tabs .wf-tab { padding: 6px 1px; font-size: clamp(9px, 2.9vw, 12px); }
+    .shared-panel .sp-audit-bar .sp-seg { width: 100%; }
+    .shared-panel .sp-audit-bar .sp-seg .wf-btn { flex: 1; padding-left: 2px; padding-right: 2px; justify-content: center; text-align: center; }
+    .shared-panel .sp-audit-bar select { flex: 1; }
+    .shared-panel .sp-audit-row { grid-template-columns: 60px 1fr auto; }
+    .shared-panel .sp-audit-what { grid-column: 2 / -1; }
     .shared-panel .sp-item { grid-template-columns: auto 1fr; }
     .shared-panel .sp-item-info { text-align: right; }
     .shared-panel .sp-item-acts { grid-column: 1 / -1; flex-wrap: wrap; justify-content: flex-start; }
@@ -737,6 +762,9 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     box-sizing: border-box;
     text-transform: uppercase;
 }
+#cwMacroEditor .editor-hint.warn { color: var(--warn, #fa0); }
+#cwMacroEditor #cwMacroDefault { display: none; }
+#cwMacroEditor.has-default #cwMacroDefault { display: block; }
 #cwMacroEditor .editor-buttons {
     margin-top: 12px;
     display: flex;
@@ -787,6 +815,7 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
         height: 50px;
         font-size: 12px;
     }
+    #cwMacroEditor .editor-dialog { max-height: none; }
     #cwMacroEditor .editor-buttons button {
         padding: 8px 4px;
         font-size: 10px;
@@ -982,7 +1011,7 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     .cw-callsign-row { padding: 3px 6px; gap: 4px; }
     .cw-callsign-label { font-size: 10px; }
     .cw-callsign-input { font-size: 12px; padding: 5px 4px; max-width: 120px; min-height: 28px; box-sizing: border-box; min-width: 0; flex: 1 1 0; }   /* shrink to leave PADDLE room */
-    .cw-paddle-btn { padding: 5px 5px; font-size: 10px; min-height: 28px; }
+    .cw-paddle-btn, .cw-macro-edit-btn { padding: 5px 5px; font-size: 10px; min-height: 28px; }
 }
 .cw-speed-ctrl {
     display: flex;
@@ -1114,6 +1143,7 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     text-transform: uppercase;
 }
 .cw-paddle-btn { margin-left: auto; flex: 0 0 auto; }
+.cw-macro-edit-btn { flex: 0 0 auto; }
 .cw-callsign-input:focus {
     outline: none;
     background: #002a00;
@@ -1146,20 +1176,21 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     color: #333;
     font-style: italic;
 }
-.cw-macro-btn.editable {
-    border: 2px solid #ff0;
-    animation: pulse-border 1.5s ease-in-out infinite;
+/* The F key that sends it (slot n is Fn).  The face is the key's label,
+   or its message with [CALL] / [QSO] filled in when it has none. */
+.cw-macro-btn[data-fkey]::before {
+    content: attr(data-fkey);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-style: normal;
+    color: var(--text-faint);
+    margin-right: 5px;
+    flex: none;
 }
-.cw-macro-btn.edit-set-btn {
-    background: var(--mode-accent-bg);
-    border: 1px solid var(--mode-accent-dim);
-    color: var(--mode-accent-dim);
-    font-size: 10px;
-}
-.cw-macro-btn.edit-set-btn.editing {
-    background: var(--mode-accent-dim);
-    color: var(--on-accent);
-}
+.cw-macro-btn { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* contest-panel.css pulses its keys in edit mode with this */
+/* EDIT pressed: the next macro key pressed is edited, not sent. */
+#cwBar.macro-editing .cw-macro-btn { border: 2px solid #ff0; animation: pulse-border 1.5s ease-in-out infinite; }
 @keyframes pulse-border {
     0%, 100% { border-color: #ff0; }
     50% { border-color: #aa0; }
@@ -2571,6 +2602,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <!-- RTTY bar styles — resources/web-shared/rtty-panel.css, both builds. -->
 <link rel="stylesheet" href="rtty-panel.css">
 <link rel="stylesheet" href="sstv-panel.css">
+<link rel="stylesheet" href="contest-panel.css">
 </head>
 <body>
 <!-- Start screen: a translucent sheet over the live page (CSS: #startupOverlay).
@@ -2955,6 +2987,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
                 <span class="cw-callsign-label">QSO:</span>
                 <input type="text" id="cwQsoInput" class="cw-callsign-input wf-field" maxlength="10" placeholder="">
                 <button id="cwPaddleBtn" class="cw-paddle-btn wf-btn" title="Paddle: keyer options (iambic A / B, swap) and the adapter it comes through -- a MIDI controller's paddle jack or a USB keyboard adapter (VBand).">PADDLE</button>
+                <button id="cwMacroEditBtn" class="cw-macro-edit-btn wf-btn" title="Edit a macro key: press EDIT, then the key (or right-click the key, or hold it)">EDIT</button>
             </div>
 
             <div class="cw-display" id="cwDisplay"></div>
@@ -3157,12 +3190,13 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
         <!-- Macro editor popup -->
         <div id="cwMacroEditor" class="overlay" style="display:none;">
             <div class="editor-dialog">
-                <div class="editor-title">Edit Macro Button</div>
-                <div class="editor-hint">Use [CALL] and [QSO] as placeholders</div>
-                <textarea id="cwMacroText"></textarea>
+                <div class="editor-title" id="cwMacroTitle">Edit Macro Button</div>
+                <div class="editor-hint" id="cwMacroHint">Use [CALL] and [QSO] as placeholders</div>
+                <textarea id="cwMacroText" spellcheck="false"></textarea>
                 <div class="editor-buttons">
                     <button id="cwMacroSave">SAVE</button>
                     <button id="cwMacroClear">CLEAR</button>
+                    <button id="cwMacroDefault" title="Put the default message of this key back in the box (SAVE to keep it)">DEFAULT</button>
                     <button id="cwMacroCancel">CANCEL</button>
                 </div>
             </div>
@@ -3349,6 +3383,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <script src="recorder.js"></script>
 <script src="rx-jitter.js"></script>
 <script src="cw-keyer.js"></script>
+<script src="macro-lines.js"></script>
 <script src="cw-paddle.js"></script>
 <script src="midi.js"></script>
 <script src="paddle-panel.js"></script>
@@ -4142,6 +4177,7 @@ function resetSharedUi() {
     sharedView.users = []; sharedView.connections = []; sharedView.reservations = [];
     sharedView.upcoming = []; sharedView.active = null; sharedView.importResult = null;
     sharedView.pwFor = null; sharedView.notesFor = null; sharedView.confirmDel = null;
+    sharedView.audit = auditEmpty();
     hideSeatMenu();
     updateSeatUi();
 }
@@ -4518,7 +4554,7 @@ function hideUserMenu() {
 // pushes policy changes back as sharedPolicy, so the window re-renders from
 // what it answers, never from what it hoped.
 var sharedView = { tab: 'now', users: [], connections: [], max: 0, pwFor: null, confirmDel: null, confirmTimer: null,
-                   reservations: [], upcoming: [] };
+                   reservations: [], upcoming: [], skewMs: 0, audit: auditEmpty() };
 
 // ---- The schedule (everyone with an account) ----
 function whenText(iso, withDate) {
@@ -4600,6 +4636,7 @@ function openSharedModal() {
     setPanel('default');
     document.getElementById('sharedOverlay').classList.add('visible');
     sharedReload();
+    if (sharedView.tab === 'audit') auditLoad();
 }
 
 function closeSharedModal() {
@@ -4611,6 +4648,7 @@ function sharedReload() {
                  sharedApi('GET', '/api/v1/shared/reservations')])
         .then(function (res) {
             sharedView.users = res[0].users || [];
+            sharedView.skewMs = res[0].now ? Date.parse(res[0].now) - Date.now() : 0;
             sharedView.connections = res[1].connections || [];
             sharedView.max = res[1].max || 0;
             sharedView.reservations = res[2].reservations || [];
@@ -4660,11 +4698,11 @@ function sharedBtn(label, cls, onclick) {
     return b;
 }
 
-// The window is four tabs: NOW (the seat, TX inhibit, who is connected),
-// ACCOUNTS, SCHEDULE (reservations) and RULES (the policy).  Every rule is a
-// labelled row with its unit and a line saying what it does, and applies
-// when it is changed.
-var SHARED_TABS = [['now', 'NOW'], ['accounts', 'ACCOUNTS'], ['schedule', 'SCHEDULE'], ['rules', 'RULES']];
+// The window is five tabs: NOW (the seat, TX inhibit, who is connected),
+// ACCOUNTS, SCHEDULE (reservations), RULES (the policy) and AUDIT (the audit
+// log).  Every rule is a labelled row with its unit and a line saying what it
+// does, and applies when it is changed.
+var SHARED_TABS = [['now', 'NOW'], ['accounts', 'ACCOUNTS'], ['schedule', 'SCHEDULE'], ['rules', 'RULES'], ['audit', 'AUDIT']];
 
 function sharedSetTab(tab) {
     sharedView.tab = tab;
@@ -4673,6 +4711,7 @@ function sharedSetTab(tab) {
     sharedView.importResult = null;
     sharedView.confirmDel = null;
     renderSharedOverlay();
+    if (tab === 'audit') auditLoad();
 }
 
 // Two presses to delete: no confirm() dialog, it would stall the audio.
@@ -4747,7 +4786,7 @@ function renderSharedOverlay() {
     });
     var scroll = panel.scrollTop;
     panel.innerHTML = '';
-    ({ now: renderSharedNow, accounts: renderSharedAccounts, schedule: renderSharedSchedule, rules: renderSharedRules })[sharedView.tab](panel, accessState.policy || {});
+    ({ now: renderSharedNow, accounts: renderSharedAccounts, schedule: renderSharedSchedule, rules: renderSharedRules, audit: renderSharedAudit })[sharedView.tab](panel, accessState.policy || {});
     panel.scrollTop = scroll;
 }
 
@@ -4821,6 +4860,32 @@ function renderSharedNow(panel, pol) {
 }
 
 // ---- ACCOUNTS ----
+// "2 h ago" by the server's clock: this browser's may be off.
+function agoText(iso) {
+    var t = Date.parse(iso);
+    var s = Math.max(0, (Date.now() + sharedView.skewMs - t) / 1000);
+    if (s < 90) return 'just now';
+    if (s < 5400) return Math.round(s / 60) + ' min ago';
+    if (s < 36 * 3600) return Math.round(s / 3600) + ' h ago';
+    if (s < 14 * 86400) return Math.round(s / 86400) + ' days ago';
+    return 'on ' + new Date(t).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+}
+// When the account was last here and last on the air.
+function sharedActivity(u) {
+    var line = sharedEl('div', 'sp-activity');
+    var seen = u.connected ? sharedEl('span', 'here', 'connected now')
+        : sharedEl('span', '', u.lastSeen ? 'seen ' + agoText(u.lastSeen) : 'never logged in');
+    if (u.lastSeen) seen.title = utcText(u.lastSeen);
+    line.appendChild(seen);
+    if (u.lastTx) {
+        var tx = sharedEl('span', '', ' \u00b7 last TX ' + agoText(u.lastTx) + (u.lastTxOn ? ', ' + u.lastTxOn : ''));
+        tx.title = utcText(u.lastTx);
+        line.appendChild(tx);
+    } else if (u.role === 'operate' || u.role === 'admin') {
+        line.appendChild(sharedEl('span', '', ' \u00b7 no TX on record'));
+    }
+    return line;
+}
 function renderSharedAccounts(panel, pol) {
     var roles = ['listen', 'control', 'operate', 'admin'];
     if (pol.seat === false && sharedView.users.some(function (u) { return u.onAir === 'own'; }))
@@ -4874,6 +4939,7 @@ function renderSharedAccounts(panel, pol) {
             sharedApi('DELETE', '/api/v1/shared/users/' + u.id).then(sharedReload).catch(function (e) { accessToast(e.message); sharedReload(); });
         }));
         row.appendChild(a);
+        row.appendChild(sharedActivity(u));
         if (sharedView.pwFor === u.id) {
             var pwRow = sharedEl('div', 'sp-item-extra');
             var pw = sharedEl('input', 'wf-field'); pw.type = 'password'; pw.placeholder = 'new password for ' + u.name; pw.autocomplete = 'new-password';
@@ -4950,6 +5016,139 @@ function renderSharedAccounts(panel, pol) {
         res.skipped.forEach(function (k) { box.appendChild(sharedEl('div', '', (k.username || '(no name)') + ': ' + k.reason)); });
         panel.appendChild(box);
     }
+}
+
+// ---- AUDIT: the audit log, newest first.  Read a page at a time: the
+// server looks at a bounded piece of the file per request, so a filter that
+// matches little comes back short with more to come, and the next pieces are
+// asked for until the page is full, a few of them per press.  Times are UTC,
+// as in the file and in the QSO log. ----
+var AUDIT_PAGE = 100, AUDIT_STEPS = 10;
+var AUDIT_KINDS = [['', 'ALL'], ['tx', 'TX'], ['seat', 'SEAT'], ['login', 'LOGINS'], ['admin', 'ADMIN'], ['log', 'LOG']];
+function auditEmpty() {
+    return { kind: '', name: '', entries: [], next: 0, reached: '', loading: false, error: '', gen: 0, names: {} };
+}
+function utcText(iso) { return String(iso).replace('T', ' ').replace('Z', '') + ' UTC'; }
+
+function auditLoad(more) {
+    var v = sharedView.audit;
+    if (more && (v.loading || !v.next)) return;
+    var gen = ++v.gen;
+    if (!more) { v.entries = []; v.next = 0; v.reached = ''; }
+    v.loading = true;
+    v.error = '';
+    var want = v.entries.length + AUDIT_PAGE, steps = 0;
+    var shown = function () {
+        var so = document.getElementById('sharedOverlay');
+        return so && so.classList.contains('visible') && sharedView.tab === 'audit';
+    };
+    var step = function () {
+        var q = ['limit=' + (want - v.entries.length)];
+        if (v.next) q.push('before=' + v.next);
+        if (v.kind) q.push('kind=' + v.kind);
+        if (v.name) q.push('name=' + encodeURIComponent(v.name));
+        sharedApi('GET', '/api/v1/shared/audit?' + q.join('&')).then(function (r) {
+            // Another filter was picked, or somebody else is logged in now.
+            if (gen !== v.gen || v !== sharedView.audit) return;
+            v.entries = v.entries.concat(r.entries || []);
+            v.next = r.next || 0;
+            v.reached = r.reached || v.reached;
+            v.entries.forEach(function (e) { v.names[e.name] = true; });
+            if (v.next && v.entries.length < want && ++steps < AUDIT_STEPS && shown()) { step(); return; }
+            v.loading = false;
+            if (shown()) renderSharedOverlay();
+        }).catch(function (e) {
+            if (gen !== v.gen || v !== sharedView.audit) return;
+            v.loading = false;
+            v.error = e.message;
+            if (shown()) renderSharedOverlay();
+        });
+    };
+    step();
+    if (shown()) renderSharedOverlay();
+}
+
+// Who the filter can name: the accounts, the names that are not accounts,
+// and any other the log has shown (an account removed since).
+function auditNames() {
+    var v = sharedView.audit, out = [['', 'everyone']], known = {};
+    var add = function (name, label) {
+        var key = name.toLowerCase();
+        if (known[key]) return;
+        known[key] = true;
+        out.push([name, label]);
+    };
+    ['anonymous', 'rigctld', '-', '?'].forEach(function (n) { known[n] = true; });
+    sharedView.users.forEach(function (u) { add(u.name, u.name); });
+    Object.keys(v.names).concat(v.name || []).sort().forEach(function (n) { add(n, n + ' (no account)'); });
+    return out.concat([['anonymous', 'visitors'], ['rigctld', 'rigctld (local programs)'], ['-', 'the server itself']]);
+}
+
+// The rows to show: a key-down and the key-up that follows it are one over.
+function auditRows(entries) {
+    var rows = [], up = null;
+    entries.forEach(function (e) {
+        // Newest first: the key-up comes before its key-down.
+        if (e.event === 'key-up') {
+            up = { time: e.time, event: e.event, kind: e.kind, name: e.name, ip: e.ip, detail: e.detail };
+            rows.push(up);
+        } else if (e.event === 'key-down' && up && up.name === e.name) {
+            var i = rows.indexOf(up);
+            rows.splice(i, 1);
+            rows.push({ time: e.time, event: e.event, kind: e.kind, name: e.name, ip: e.ip,
+                        detail: (e.detail ? e.detail + ' \u00b7 ' : '') + up.detail });
+            up = null;
+        } else {
+            if (e.event === 'key-down') up = null;
+            rows.push(e);
+        }
+    });
+    return rows;
+}
+
+function renderSharedAudit(panel) {
+    var v = sharedView.audit;
+    var bar = sharedEl('div', 'sp-audit-bar');
+    var seg = sharedEl('div', 'sp-seg');
+    AUDIT_KINDS.forEach(function (k) {
+        seg.appendChild(sharedBtn(k[1], 'toggle' + (v.kind === k[0] ? ' active' : ''), function () { v.kind = k[0]; auditLoad(); }));
+    });
+    bar.appendChild(seg);
+    var sel = sharedEl('select', 'wf-field');
+    sel.title = 'whose lines';
+    auditNames().forEach(function (n) {
+        var o = sharedEl('option', '', n[1]); o.value = n[0]; if (n[0] === v.name) o.selected = true; sel.appendChild(o);
+    });
+    sel.onchange = function () { v.name = sel.value; auditLoad(); };
+    bar.appendChild(sel);
+    bar.appendChild(sharedBtn('REFRESH', '', function () { auditLoad(); }));
+    panel.appendChild(bar);
+
+    var list = sharedEl('div', 'sp-audit'), day = '';
+    auditRows(v.entries).forEach(function (e) {
+        var d = String(e.time).slice(0, 10);
+        if (d !== day) {
+            list.appendChild(sharedEl('h4', day ? '' : 'first', d + ' UTC'));
+            day = d;
+        }
+        var row = sharedEl('div', 'sp-audit-row');
+        row.appendChild(sharedEl('span', 'sp-audit-time', String(e.time).slice(11, 19)));
+        row.appendChild(sharedEl('span', 'sp-audit-who', e.name === 'anonymous' ? 'visitor' : e.name === '-' ? '\u2013' : e.name));
+        row.appendChild(sharedEl('span', 'sp-audit-ev ' + (e.kind || ''), e.event));
+        var what = sharedEl('span', 'sp-audit-what', e.detail);
+        if (e.ip) what.appendChild(sharedEl('span', 'sp-audit-ip', (e.detail ? ' \u00b7 ' : '') + e.ip));
+        row.appendChild(what);
+        list.appendChild(row);
+    });
+    panel.appendChild(list);
+
+    if (v.error) panel.appendChild(sharedEl('div', 'sp-empty', 'The log could not be read: ' + v.error));
+    else if (v.loading) panel.appendChild(sharedEl('div', 'sp-empty', 'reading\u2026'));
+    else if (!v.entries.length) panel.appendChild(sharedEl('div', 'sp-empty', v.next ? 'nothing so far' : 'nothing'));
+    var foot = sharedEl('div', 'sp-form-foot');
+    foot.appendChild(sharedEl('span', 'sp-dim', v.loading ? '' : v.next ? 'Read back to ' + utcText(v.reached) + '.' : 'The log begins here.'));
+    if (v.next && !v.loading) foot.appendChild(sharedBtn('OLDER', '', function () { auditLoad(true); }));
+    panel.appendChild(foot);
 }
 
 function sharedExportUsers() {
@@ -5147,7 +5346,7 @@ function sendRefused(cmd) {
     if (accessState.denied[cmd]) return true;
     return !!(seatState.enabled && !seatState.mine && accessState.needsSeat[cmd]);
 }
-window.sendRefused = sendRefused;   // rtty-panel.js asks before its automatic AFSK
+window.sendRefused = sendRefused;   // rtty-panel.js asks before its automatic AFSK; contest-panel.mjs before it keys
 function sendQuiet(obj) {
     if (obj && sendRefused(obj.cmd)) return false;
     return send(obj);
@@ -5225,7 +5424,10 @@ function handleMessage(msg) {
                 }
                 if (msg.stationGrid) adoptStationGrid(msg.stationGrid);
             }
-            if (msg.cwMacros !== undefined) adoptCWMacros(msg.cwMacros, true);
+            if (msg.cwMacros !== undefined) adoptCWMacros(msg.cwMacros, true, msg.cwMacroLabels);
+            if (msg.contestKeyer !== undefined) adoptContestKeyer(msg.contestKeyer);
+            if (msg.contestClips !== undefined) adoptContestClips(msg.contestClips);
+            if (msg.contestSessions !== undefined) adoptContestSessions({ sessions: msg.contestSessions, active: msg.contestActive || '' });
             if (msg.remoteLogTarget !== undefined) {
                 remoteLogStatus = { enabled: !!msg.remoteLogEnabled, target: msg.remoteLogTarget || '', decodes: !!msg.remoteLogDecodes };
                 updateRemoteLogStatus();
@@ -5504,7 +5706,25 @@ function handleMessage(msg) {
             break;
         case 'cwMacrosChanged':
             // A browser (or a script) edited the CW macros.
-            adoptCWMacros(msg.macros, false);
+            adoptCWMacros(msg.macros, false, msg.labels);
+            break;
+        case 'contestKeyerChanged':
+            // A browser (or a script) changed the contest keyer configuration.
+            adoptContestKeyer(msg.keyer);
+            break;
+        case 'contestClipsChanged':
+            // A browser recorded or generated a clip of the spelling library.
+            adoptContestClips(msg.clips);
+            break;
+        case 'contestSessions':
+            // The contest sessions or the one being worked changed.
+            adoptContestSessions(msg);
+            break;
+        case 'contestQsoAdded':
+        case 'contestQsoUpdated':
+        case 'contestQsoDeleted':
+            // A contact in a contest's own log (contest-log.mjs keeps it).
+            if (typeof window.contestSessionsMessage === 'function') window.contestSessionsMessage(msg);
             break;
         case 'logbookMerged':
             loadWorkedIndex();
@@ -5585,6 +5805,8 @@ function handleMessage(msg) {
             // button does not go on saying "TX LOCKED" for three minutes.
             if (msg.cmd === 'setPTT') { pttSentHere = false; dropPttLatch(); }
             if (msg.cmd === 'enableMic' && (micEnabled || micStarting)) stopMic();
+            // The contest keyer stops its message instead of playing it to nobody.
+            if (/^(setPTT|enableMic|sendCW|txAudio)$/.test(msg.cmd) && window.contestKeyerRefused) window.contestKeyerRefused();
             break;
         case 'seat':
             seatState = msg;
@@ -5601,6 +5823,7 @@ function handleMessage(msg) {
             pttSentHere = false;
             dropPttLatch();
             if (micEnabled || micStarting) stopMic();
+            if (window.contestKeyerRefused) window.contestKeyerRefused();
             break;
         case 'seatNotice':
             accessToast(msg.text);
@@ -5798,6 +6021,8 @@ function updateMode(mode) {
 // If a non-default panel is open, defer the bar via cwBarSuspended so it
 // reappears when the overlay closes.
 function autoOpenCwBarOnModeEntry() {
+    // (In a contest the CW bar opens in its contest layout: contest-panel.mjs
+    // docks the entry line and the F keys in it.)
     if (currentPanel === 'default') {
         renderCWOverlay();
     } else {
@@ -7461,6 +7686,9 @@ function renderFuncOverlay() {
             if (send({ cmd: 'setTxBandwidth', value: want }) !== false) updateTxBandwidth(want);
         }));
     }
+    // (No CONTEST tile: a contest is chosen in the LOG window, and while one
+    // is on the CW bar opens in its contest layout; on phone the Entry window
+    // opens from the CONTEST tag over the spectrum -- contest-log.mjs.)
 
     // Meter face: follow the radio, or force the tile bar / the needle
     grid.appendChild(makeFuncBtn('METER', meterStyle.toUpperCase(), meterStyle !== 'auto', function() {
@@ -9234,6 +9462,11 @@ function closeOtherModesInner(except) {
     if (except !== 'sstv' && window.SstvPanel && (SstvPanel.visible() || SstvPanel.state.suspended)) {
         SstvPanel.hide();
     }
+    // Docked in the CW or the RTTY bar, the contest rows are that bar's and stay with it.
+    var contestInCw = ((except === 'cw' || except === 'rtty') && typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked());
+    if (except !== 'contest' && !contestInCw && typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible()) {
+        window.toggleContestBar();
+    }
 }
 window.closeOtherModes = closeOtherModes;
 
@@ -9466,7 +9699,10 @@ function rxVolumeGain() { var f = rxVolume / 100; return f * f; }
 // What the RX playback gain is set to: VOL, or nothing while the paddle
 // sends (setRxPaddleMute).
 var rxPaddleMuted = false;
-function rxPlaybackGain() { return rxPaddleMuted ? 0 : rxVolumeGain(); }
+// ... and nothing while the clip bench of the contest keyer has the
+// microphone open (setRxHold): the receiver would be in every recording.
+var rxHeld = false;
+function rxPlaybackGain() { return (rxPaddleMuted || rxHeld) ? 0 : rxVolumeGain(); }
 function setRxVolume(pct, save) {
     rxVolume = Math.max(0, Math.min(100, Math.round(pct) || 0));
     if (audioGainNode && audioCtx) audioGainNode.gain.setTargetAtTime(rxPlaybackGain(), audioCtx.currentTime, 0.01);
@@ -10211,9 +10447,10 @@ function resizeCanvases() {
     // decoding. The bar caps itself at 65% of the area (CSS), so the scope
     // always keeps at least the top 35%.
     var availH = areaRect.height;
-    // (The RTTY bar docks the same way.)
-    ['cwBar', 'rttyBar'].forEach(function (id) {
+    // (The RTTY bar and the contest keyer dock the same way.)
+    ['cwBar', 'rttyBar', 'contestBar'].forEach(function (id) {
         var dockedBar = document.getElementById(id);
+        if (dockedBar && dockedBar.classList.contains('docked')) return;   // inside the CW bar, counted with it
         if (dockedBar && !dockedBar.classList.contains('hidden')) {
             availH = Math.max(areaRect.height * 0.35, areaRect.height - dockedBar.getBoundingClientRect().height);
         }
@@ -11084,9 +11321,9 @@ var cwSentText = '';
 // The transcript (cwCharacters) and its timing belong to cwKeyer, below.
 
 // CW Macros
-var cwMacros = {}; // Macro templates for buttons
-var cwEditingMacro = null; // Currently editing macro index
-var cwEditMode = false; // Edit mode state
+var cwMacros = {};       // slot (1..10) -> message template
+var cwMacroLabels = {};  // slot -> the label on its key (optional)
+var CW_MACRO_SLOTS = 10;
 
 // Server build: the macros are the server's ([CW] Macro1..Macro10 in its
 // settings file), one set for every browser.  localStorage only holds what
@@ -11101,10 +11338,32 @@ function loadCWMacros() {
 }
 
 function saveCWMacros() {
-    send({ cmd: 'setCWMacros', macros: cwMacros });
+    send({ cmd: 'setCWMacros', macros: cwMacros, labels: cwMacroLabels });
 }
 
-function adoptCWMacros(macros, migrate) {
+// Contest keyer configuration (messages, exchange, serial, voice): the
+// server's, one set for every browser, like the CW macros.  The panel module
+// (contest-panel.mjs) loads after this script, so a set that arrives first is
+// parked for it.
+function adoptContestKeyer(keyer) {
+    if (typeof window.contestKeyerAdopt === 'function') window.contestKeyerAdopt(keyer);
+    else window.pendingContestKeyer = keyer;
+}
+window.contestKeyerPersist = function(keyer, auto) { (auto ? sendQuiet : send)({ cmd: 'setContestKeyer', keyer: keyer }); };
+// The clip library index (letters files) lives on the server too; the page
+// fetches the clips over REST and learns of changes from this broadcast.
+// Contest sessions (each with a log of its own) and the active one:
+// contest-log.mjs, a module, may load after the first rigInfo.
+function adoptContestSessions(msg) {
+    if (typeof window.contestSessionsAdopt === 'function') window.contestSessionsAdopt(msg);
+    else window.pendingContestSessions = msg;
+}
+function adoptContestClips(clips) {
+    if (typeof window.contestClipsAdopt === 'function') window.contestClipsAdopt(clips);
+    else window.pendingContestClips = clips;
+}
+
+function adoptCWMacros(macros, migrate, labels) {
     var serverSet = macros || {};
     if (migrate && !Object.keys(serverSet).length && Object.keys(cwMacros).length) {
         // the server adopts this browser's set and echoes it back (an
@@ -11113,6 +11372,10 @@ function adoptCWMacros(macros, migrate) {
         return;
     }
     cwMacros = serverSet;
+    cwMacroLabels = labels || {};
+    // A server that has never stored a CW macro: the keys as shipped, sent
+    // to it with the first key the operator edits.
+    if (!Object.keys(cwMacros).length) { var d = cwDefaultMacros(); cwMacros = d.macros; cwMacroLabels = d.labels; }
     try { localStorage.removeItem('cwMacros'); } catch(e) {}
     updateMacroButtons();
 }
@@ -11133,50 +11396,88 @@ function substituteMacro(template) {
     return template.replace(/\[CALL\]/g, call).replace(/\[QSO\]/g, qso);
 }
 
-function toggleEditMode() {
-    cwEditMode = !cwEditMode;
-    var editBtn = document.getElementById('cwMacro5'); // Button 5 is EDIT/SET
-
-    if (cwEditMode) {
-        editBtn.classList.add('editing');
-    } else {
-        editBtn.classList.remove('editing');
-    }
-
-    // Update all macro button classes (except button 5 which is EDIT/SET)
-    for (var i = 1; i <= 10; i++) {
-        if (i === 5) continue; // Skip EDIT/SET button
-        var btn = document.getElementById('cwMacro' + i);
-        if (!btn) continue;
-
-        if (cwEditMode) {
-            btn.classList.add('editable');
-        } else {
-            btn.classList.remove('editable');
-        }
-    }
-}
-
 function updateMacroButtons() {
-    for (var i = 1; i <= 10; i++) {
-        if (i === 5) continue; // Skip EDIT/SET button
+    for (var i = 1; i <= CW_MACRO_SLOTS; i++) {
         var btn = document.getElementById('cwMacro' + i);
         if (!btn) continue;
-
         var template = cwMacros[i] || '';
-        if (template) {
-            btn.textContent = substituteMacro(template);
-            btn.classList.remove('empty');
-        } else {
-            btn.textContent = 'M' + i;
-            btn.classList.add('empty');
-        }
+        var text = template ? substituteMacro(template) : '';
+        btn.textContent = template ? (cwMacroLabels[i] || text) : '';
+        btn.classList.toggle('empty', !template);
+        btn.title = template ? 'F' + i + ': ' + text : 'F' + i + ' is empty: EDIT to set it';
     }
 }
 
-function showMacroEditor(index) {
-    cwEditingMacro = index;
-    document.getElementById('cwMacroText').value = cwMacros[index] || '';
+// The one message editor, one key at a time: the CW bar's macros, the RTTY
+// bar's (rtty-panel.js) and the contest F keys (contest-panel.mjs) all open
+// it through openMacroEditor({title, hint, text, upper, defaultText,
+// onSave(text), onClear(), onClose()}).  defaultText, when there is one,
+// shows DEFAULT, which puts it back in the box for SAVE to keep.
+var cwMacroEditorClient = null;
+function openMacroEditor(opts) {
+    cwMacroEditorClient = opts || null;
+    document.getElementById('cwMacroTitle').textContent = opts.title || 'Edit Message';
+    document.getElementById('cwMacroHint').textContent = opts.hint || '';
+    document.getElementById('cwMacroHint').classList.remove('warn');
+    document.getElementById('cwMacroText').value = opts.text || '';
+    document.getElementById('cwMacroEditor').classList.toggle('has-default', typeof opts.defaultText === 'string');
+    showMacroEditorDialog();
+}
+window.openMacroEditor = openMacroEditor;
+// EDIT in the CW bar, as in the contest keys and the RTTY bar: EDIT, then
+// the key to edit (a right click or a long press on the key does the same,
+// and so does pressing an empty key).  One line, label,message
+// (macro-lines.js); the label is optional.
+// EDIT stays on, key after key, until it is pressed again.
+// A right click or a 600 ms hold on a macro key edits it (the click that
+// ends the hold is swallowed: macroKeyLongPressed).
+function bindMacroKeyEdit(btn, edit) {
+    var timer = null;
+    btn.addEventListener('contextmenu', function(e) { e.preventDefault(); edit(); });
+    btn.addEventListener('pointerdown', function(e) {
+        if (e.button) return;
+        clearTimeout(timer);
+        timer = setTimeout(function() { timer = null; btn.dataset.longPressed = '1'; edit(); }, 600);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function(ev) {
+        btn.addEventListener(ev, function() { clearTimeout(timer); timer = null; });
+    });
+}
+function macroKeyLongPressed(btn) {
+    if (!btn.dataset.longPressed) return false;
+    delete btn.dataset.longPressed;
+    return true;
+}
+window.bindMacroKeyEdit = bindMacroKeyEdit;
+window.macroKeyLongPressed = macroKeyLongPressed;
+var cwMacroEditMode = false;
+function setCwMacroEditMode(on) {
+    cwMacroEditMode = !!on;
+    document.getElementById('cwBar').classList.toggle('macro-editing', cwMacroEditMode);
+    document.getElementById('cwMacroEditBtn').classList.toggle('active', cwMacroEditMode);
+}
+function editCwMacro(slot) {
+    openMacroEditor({
+        title: 'F' + slot + ' · CW macro',
+        hint: 'Label,message. The label is optional: with no comma the line is the message alone (write ,message when the message has a comma of its own). [CALL] and [QSO] are filled in.',
+        text: formatMacroLine(cwMacroLabels[slot], cwMacros[slot]),
+        defaultText: cwDefaultMacroLine(slot),
+        onSave: function(text) {
+            var m = splitMacroLine(String(text || '').replace(/[\r\n]+/g, ' ').toUpperCase());
+            if (m.text) cwMacros[slot] = m.text; else delete cwMacros[slot];
+            if (m.text && m.label) cwMacroLabels[slot] = m.label; else delete cwMacroLabels[slot];
+            saveCWMacros();
+            updateMacroButtons();
+        },
+        onClear: function() {
+            delete cwMacros[slot];
+            delete cwMacroLabels[slot];
+            saveCWMacros();
+            updateMacroButtons();
+        }
+    });
+}
+function showMacroEditorDialog() {
     document.getElementById('cwMacroEditor').style.display = 'flex';
     // Hide CW bar while editing to prevent overlap
     document.getElementById('cwBar').style.opacity = '0';
@@ -11186,10 +11487,14 @@ function showMacroEditor(index) {
 
 function hideMacroEditor() {
     document.getElementById('cwMacroEditor').style.display = 'none';
+    document.getElementById('cwMacroEditor').classList.remove('has-default');
+    document.getElementById('cwMacroHint').classList.remove('warn');
     // Restore CW bar
     document.getElementById('cwBar').style.opacity = '1';
     document.getElementById('cwBar').style.pointerEvents = 'auto';
-    cwEditingMacro = null;
+    var closed = cwMacroEditorClient && cwMacroEditorClient.onClose;
+    cwMacroEditorClient = null;
+    if (closed) closed();
 }
 
 // CW keyer.  The timing model, the pacing of the text to the radio's keyer
@@ -11349,15 +11654,15 @@ function cwStopRig() { cwKeyer.cut(); }
 // A controller's knob and buttons call the same functions as the page's own
 // controls; the MIDI window (FUNC > MIDI) holds the map. The paddle is text
 // entry: its keyer is heard at once through the CW bar's TONE, each decoded
-// character goes to the rig's keyer through cwKeyer like a typed one (one
-// character behind the fist), with no second tone for it. Timing lives in
+// word goes to the rig's keyer through cwKeyer like typed text (one word
+// behind the fist), with no second tone for it. Timing lives in
 // cw-paddle.js, coalescing of knob ticks in WfMidiTuner.
 // ------------------------------------------------------------
 var cwPaddle = new WfCwPaddle({
     dot: function() { return cwKeyer.dot(); },
     sidetone: cwSidetone,
-    onChar: function(ch) { cwKeyer.sendText(ch, { tone: false }); },
-    // The radio's own sidetone comes back a character late (it keys only
+    onText: function(text) { cwKeyer.sendText(text, { tone: false }); },
+    // The radio's own sidetone comes back a word late (it keys only
     // decoded text): cut the RX audio from the first element until that
     // echo has played out -- the radio's keying, the jitter buffer, margin.
     onRxMute: setRxPaddleMute,
@@ -11373,6 +11678,17 @@ function setRxPaddleMute(on) {
     g.setValueAtTime(g.value, t);
     g.linearRampToValueAtTime(rxPlaybackGain(), t + (on ? 0.003 : 0.03));   // out at once, back with a short fade
 }
+// RX playback held silent, with a ramp both ways so the hold itself is not
+// heard (clip-bench.mjs: the whole recording sitting, not each take).
+function setRxHold(on) {
+    rxHeld = !!on;
+    if (!audioGainNode || !audioCtx) return;
+    var g = audioGainNode.gain, t = audioCtx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(rxPlaybackGain(), t + 0.03);
+}
+window.setRxHold = setRxHold;
 var midi = new WfMidi();
 var midiTuner = new WfMidiTuner({
     getFreq: function() { return currentFreq; },
@@ -11394,8 +11710,9 @@ function midiPtt(on) {
 }
 
 // Paddle / key contacts: only in CW (outside it the rig's keyer sends
-// nothing); the first one opens the CW bar so the transcript shows. A
-// release always goes through so nothing stays latched.
+// nothing); the first one opens the CW bar so the transcript shows -- unless
+// the contest keyer is up, which keys through the same cwKeyer and must stay
+// open mid-QSO. A release always goes through so nothing stays latched.
 function midiCwContact(closed, fn) {
     var isCW = (currentMode === 'CW' || currentMode === 'CW-R');
     if (closed && !isCW) return;
@@ -11554,6 +11871,8 @@ function toggleCWBar() {
 function focusCwInput() {
     if (startScreenUp()) return;
     if (document.getElementById('cwBar').classList.contains('hidden')) return;
+    // In a contest the keyboard belongs to the entry line.
+    if (typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked()) { window.contestKeyerFocus(); return; }
     document.getElementById('cwInput').focus();
 }
 
@@ -11750,42 +12069,48 @@ function initCWHandlers() {
     loadCWMacros();
     loadCWCallsign();
 
-    for (var i = 1; i <= 10; i++) {
+    for (var i = 1; i <= CW_MACRO_SLOTS; i++) {
         var grid = i <= 5 ? document.getElementById('cwMacroGrid1') : document.getElementById('cwMacroGrid2');
         var btn = document.createElement('button');
         btn.id = 'cwMacro' + i;
-
-        // Button 5 (top right) is the EDIT/SET button
-        if (i === 5) {
-            btn.className = 'cw-macro-btn edit-set-btn wf-btn';
-            btn.textContent = 'EDIT/SET';
-            btn.addEventListener('click', toggleEditMode);
-        } else {
-            btn.className = 'cw-macro-btn empty wf-btn';
-            btn.textContent = 'M' + i;
-
-            // Click to edit (if in edit mode) or send (if not in edit mode)
-            btn.addEventListener('click', (function(index) {
-                return function() {
-                    if (cwEditMode) {
-                        // Edit mode - open editor
-                        showMacroEditor(index);
-                    } else {
-                        // Normal mode - send macro
-                        var template = cwMacros[index];
-                        if (template) {
-                            var text = substituteMacro(template);
-                            if (text) sendCWText(text + ' ');
-                        }
-                    }
-                };
-            })(i));
-        }
-
+        btn.className = 'cw-macro-btn empty wf-btn';
+        btn.dataset.fkey = 'F' + i;
+        btn.addEventListener('click', (function(index) {
+            return function() {
+                if (macroKeyLongPressed(this)) return;
+                var template = cwMacros[index];
+                if (cwMacroEditMode || !template) { editCwMacro(index); return; }
+                var text = substituteMacro(template);
+                if (text) sendCWText(text + ' ');
+            };
+        })(i));
+        bindMacroKeyEdit(btn, (function(index) { return function() { editCwMacro(index); }; })(i));
         grid.appendChild(btn);
     }
+    document.getElementById('cwMacroEditBtn').addEventListener('click', function() { setCwMacroEditMode(!cwMacroEditMode); });
 
     updateMacroButtons();
+
+    // The keyboard's F keys press the macro buttons: slot n is Fn, F1-F10
+    // (F5 is a macro too, by the operator's choice: it no longer reloads the
+    // page while the CW bar has the keyboard).  Only while the CW bar is up
+    // in its own layout (in a contest the F keys are the contest keyer's)
+    // and the keyboard is the bar's or nobody's.
+    document.addEventListener('keydown', function(e) {
+        var m = /^F([1-9]|10)$/.exec(e.key);
+        if (!m || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.repeat) return;
+        var bar = document.getElementById('cwBar');
+        if (bar.classList.contains('hidden') || bar.classList.contains('contest-state')) return;
+        if (document.getElementById('cwMacroEditor').style.display !== 'none') return;
+        if (typeof startScreenUp === 'function' && startScreenUp()) return;
+        var t = e.target;
+        if (t !== document.body && !bar.contains(t)) return;
+        var btn = document.getElementById('cwMacro' + m[1]);
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        btn.click();
+    }, true);
 
     // Callsign inputs - update buttons when changed
     document.getElementById('cwCallInput').addEventListener('input', function() {
@@ -11806,20 +12131,36 @@ function initCWHandlers() {
     // Macro editor buttons
     document.getElementById('cwMacroSave').addEventListener('click', function() {
         var text = document.getElementById('cwMacroText').value.trim();
-        if (text) {
-            cwMacros[cwEditingMacro] = text;
-        } else {
-            delete cwMacros[cwEditingMacro];
+        if (cwMacroEditorClient) {
+            // onSave may refuse: a string is why, shown in place of the hint
+            var saved = cwMacroEditorClient.onSave;
+            var refused = saved ? saved(text) : null;
+            if (typeof refused === 'string') {
+                var hint = document.getElementById('cwMacroHint');
+                hint.textContent = refused;
+                hint.classList.add('warn');
+                return;
+            }
+            hideMacroEditor();
+            return;
         }
-        saveCWMacros();
-        updateMacroButtons();
         hideMacroEditor();
     });
 
+    document.getElementById('cwMacroDefault').addEventListener('click', function() {
+        if (!cwMacroEditorClient || typeof cwMacroEditorClient.defaultText !== 'string') return;
+        var ta = document.getElementById('cwMacroText');
+        ta.value = cwMacroEditorClient.defaultText;
+        ta.focus();
+    });
+
     document.getElementById('cwMacroClear').addEventListener('click', function() {
-        delete cwMacros[cwEditingMacro];
-        saveCWMacros();
-        updateMacroButtons();
+        if (cwMacroEditorClient) {
+            var cleared = cwMacroEditorClient.onClear;
+            hideMacroEditor();
+            if (cleared) cleared();
+            return;
+        }
         hideMacroEditor();
     });
 
@@ -11829,6 +12170,7 @@ function initCWHandlers() {
 
     // Force uppercase in macro editor textarea
     document.getElementById('cwMacroText').addEventListener('input', function(e) {
+        if (cwMacroEditorClient && cwMacroEditorClient.upper === false) return;   // a voice message keeps its case
         var start = this.selectionStart;
         var end = this.selectionEnd;
         this.value = this.value.toUpperCase();
@@ -12826,8 +13168,7 @@ function digiRowSelect(el, ev) {
         var msgToMe = myCall && parts[0].toUpperCase() === myCall.toUpperCase();
         if (msgToMe) {
             digiQsoPartnerBusyWith = '';
-            var roundedSnr = Math.round(snr);
-            var ourSnrStr = (roundedSnr >= 0 ? '+' : '') + roundedSnr;
+            var ourSnrStr = digiReportText(snr);
             if (/\bRR73\b/i.test(msg) || /\bRRR\b/i.test(msg)) {
                 digiQsoState = 'RRR';
                 // RR73/RRR carries no report: keep the one we already have
@@ -12957,8 +13298,7 @@ function digiCqAutoAnswer(decodes, decodedSlotIndex) {
     digiQsoPartnerBusyWith = '';
     digiQsoState = 'ANSWERED';
     digiTheirReport = '';
-    var snr = Math.round(decode.snr || 0);
-    digiOurReport = (snr >= 0 ? '+' : '') + snr;
+    digiOurReport = digiReportText(decode.snr || 0);
     armMessageForQsoState(slotIndex);
     updateDigiMsgRows();
     return true;
@@ -13049,8 +13389,7 @@ function getDigiBaseMsgTexts() {
     // digiTheirReport = their report of our signal (used in Tx1.5 plain report, fallback)
     var rpt = digiOurReport || digiTheirReport || '';
     var rptNum = parseInt(rpt, 10);
-    if (isNaN(rptNum)) rptNum = 0;
-    var report = (rptNum >= 0 ? '+' : '') + rptNum;
+    var report = digiReportText(isNaN(rptNum) ? 0 : rptNum);
     var dash = '\u2014'; // em-dash placeholder when no DX
     var cq = digiCqText(myCall, myGrid);
     var q = dxCall ? digiQsoTexts(dxCall, myCall, myGrid, report) : null;
@@ -13401,8 +13740,7 @@ function handleDigiAutoQso(decodes, decodedSlotIndex) {
                 // Preserve their report to us
                 digiTheirReport = digiReportFromToken(parts[2]);
                 // Our reply uses OUR SNR (how well we received them), not their report
-                var ourSnr = decodes[i].snr;
-                digiOurReport = (ourSnr >= 0 ? '+' : '') + Math.round(ourSnr);
+                digiOurReport = digiReportText(decodes[i].snr);
                 digiTxAttempts = 0;
                 digiTxQueued = digiQsoTexts(digiQsoPartner, myCall, myGrid, digiOurReport).rreport;
                 digiTxSlotParity = (dSlot + 1) % 2; // TX on slot OPPOSITE to their slot
@@ -14644,8 +14982,7 @@ function logDigiQso(dxCall, rstSent, rstRcvd, txFreq) {
         mode: digiMode,
         df:   df,
         grid: ((document.getElementById('digiGrid') || {}).value || '').toUpperCase(),
-        rstSent: (rstSent !== undefined && rstSent !== null) ?
-                 ((rstSent >= 0 ? '+' : '') + Math.round(rstSent)) : '',
+        rstSent: (rstSent !== undefined && rstSent !== null) ? digiReportText(rstSent) : '',
         rstRcvd: (rstRcvd !== undefined ? rstRcvd : digiTheirReport) || ''
     };
     if (!commitQsoLogEntry(entry)) return;
@@ -14685,6 +15022,10 @@ function addQsoLogEntry(fields) {
         rstSent: fields.rstSent || '',
         rstRcvd: fields.rstRcvd || ''
     };
+    // Contest exchange (contest keyer): serial sent / received, free text.
+    if (fields.stx !== undefined) entry.stx = fields.stx;
+    if (fields.srx !== undefined) entry.srx = fields.srx;
+    if (fields.exch) entry.exch = fields.exch;
     return commitQsoLogEntry(entry);
 }
 window.addQsoLogEntry = addQsoLogEntry;
@@ -14785,7 +15126,7 @@ function digiLogRowHtml(q, editing) {
             '<span class="digi-log-del" title="Cancel" onclick="cancelEditDigiQso()">&#x2715;</span>' +
             '</div>';
     }
-    var rstSentDisp = q.rstSent !== undefined ? q.rstSent : (q.snr !== undefined ? ((q.snr>=0?'+':'')+Math.round(q.snr)) : '');
+    var rstSentDisp = q.rstSent !== undefined ? q.rstSent : (q.snr !== undefined ? digiReportText(q.snr) : '');
     return '<div class="digi-log-row">' +
         '<span class="digi-log-date">' + escapeHtml(dateDisp) + '</span>' +
         '<span class="digi-log-time">' + escapeHtml(timeDisp) + '</span>' +
@@ -15645,6 +15986,8 @@ window.dispatchEvent(new Event('ft8tsReady'));
 <!-- JS8 messenger panel — markup + state machine live in
      resources/web-shared/js8-panel.mjs so both builds share them. -->
 <script type="module" src="js8-panel.mjs"></script>
+<!-- Contest keyer (N1MM-style Entry window: the rig's CW keyer in CW, a synthetic voice on phone): resources/web-shared/contest-panel.mjs -->
+<script type="module" src="contest-panel.mjs"></script>
 <script src="cw-decoder-stft.js"></script>
 <script src="cw-decoder-utils.js"></script>
 <script src="cw-decoder.js"></script>

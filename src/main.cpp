@@ -244,6 +244,7 @@ int main(int argc, char *argv[])
         "                          WFWEB_NO_TUI=1 in the environment\n"
         "  --logbook <file>        QSO logbook (ADIF; default: <data dir>/logbook.adi)\n"
         "  --sstv-dir <dir>        Received SSTV pictures (default: <data dir>/sstv)\n"
+        "  --contest-dir <dir>     Contest sessions and their logs (default: <data dir>/contests)\n"
         "  --cert <file> --key <file>  Serve HTTPS with this certificate and private key\n"
         "                          (PEM, unencrypted; the certificate file may carry its\n"
         "                          chain) instead of the generated self-signed one\n"
@@ -469,6 +470,11 @@ int main(int argc, char *argv[])
         {
             if (argc > c + 1) overrides.sstvDir = argv[++c];
             else { std::cout << "Error: --sstv-dir requires a directory\n"; return -1; }
+        }
+        else if (currentArg == "--contest-dir")
+        {
+            if (argc > c + 1) overrides.contestDir = argv[++c];
+            else { std::cout << "Error: --contest-dir requires a directory\n"; return -1; }
         }
         else if (currentArg == "--cert")
         {

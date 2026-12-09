@@ -109,6 +109,8 @@ servermain::servermain(const QString settingsFile, const cmdLineOverrides& overr
                                   Q_ARG(bool, cliOverrides.remoteLogDecodes));
         QMetaObject::invokeMethod(web, "configureSstvDir", Qt::QueuedConnection,
                                   Q_ARG(QString, cliOverrides.sstvDir));
+        QMetaObject::invokeMethod(web, "configureContestDir", Qt::QueuedConnection,
+                                  Q_ARG(QString, cliOverrides.contestDir));
         // Both before init(): the certificate is loaded there, and the first
         // connection must already be gated.
         QMetaObject::invokeMethod(web, "configureTls", Qt::QueuedConnection,
@@ -146,6 +148,10 @@ servermain::servermain(const QString settingsFile, const cmdLineOverrides& overr
                     web, &webServer::onRigCtlCw,
                     Qt::QueuedConnection);
             rigctl->routeCw = true;
+            connect(rigctl, &rigCtlD::powerRequested,
+                    web, &webServer::onRigCtlPower,
+                    Qt::QueuedConnection);
+            rigctl->routePower = true;
             // rigCtlClient::rigCtlClient subscribes to cachingQueue::rigCapsUpdated
             // directly per-connection, so we don't fan out from rigCtlD.
             QMetaObject::invokeMethod(rigctl, "startServer",
@@ -1223,6 +1229,15 @@ void servermain::powerRigOn()
 {
     qDebug(logSystem()) << "powerRigOn() called, current rigPoweredOn=" << rigPoweredOn;
 
+    // Already on: a rigctld client's set_powerstat 1 (many send one as they
+    // connect). The wake command does no harm, but the probe below would
+    // clear the queue and leave polling at the probe's 2 s for good: only
+    // the off -> on transition starts periodic polling again.
+    if (rigPoweredOn) {
+        emit sendPowerOn();
+        return;
+    }
+
     // A radio that started powered-off is CI-V-silent, so it was never
     // identified and the auto-baud probe (connectToRig) is still sweeping the
     // serial port through its fallback rates. If the wake-up preamble goes out
@@ -1277,7 +1292,7 @@ void servermain::initPeriodicPolling()
     // Restore the normal queue interval
     for (RIGCONFIG* radio : serverConfig.rigs) {
         if (radio->rigAvailable && radio->rigCaps != Q_NULLPTR) {
-            rigCapabilities* rigCaps = radio->rigCaps;
+            const rigCapabilities* rigCaps = radio->rigCaps;
             qDebug(logSystem()) << "initPeriodicPolling() rig=" << rigCaps->modelName << " numReceiver=" << rigCaps->numReceiver << " numVFO=" << rigCaps->numVFO << " hasCommand29=" << rigCaps->hasCommand29;
 
             if (usingLAN) {
@@ -1309,7 +1324,7 @@ void servermain::initPeriodicPolling()
 
             // Re-add periodic poll commands
             QSet<funcs> periodicFuncs;
-            foreach (auto cap, rigCaps->periodic) {
+            for (const periodicType &cap : rigCaps->periodic) {
                 if (cap.receiver == char(-1)) {
                     for (uchar v = 0; v < rigCaps->numReceiver; v++)
                         queue->add(queuePriority(cap.prioVal), cap.func, true, v);
@@ -1447,7 +1462,7 @@ void servermain::setManufacturer(manufacturersType_t man)
             rigSettings->beginGroup("Rig");
             manufacturersType_t manuf = rigSettings->value("Manufacturer",manufIcom).value<manufacturersType_t>();
             if (manuf == man) {
-                uchar civ = rigSettings->value("CIVAddress",0).toInt();
+                quint16 civ = rigSettings->value("CIVAddress",0).toInt();
                 QString model = rigSettings->value("Model","").toString();
                 QString path = systemRigDir.absoluteFilePath(rig);
 
@@ -1484,7 +1499,7 @@ void servermain::setManufacturer(manufacturersType_t man)
 
             manufacturersType_t manuf = rigSettings->value("Manufacturer",manufIcom).value<manufacturersType_t>();
             if (manuf == man) {
-                uchar civ = rigSettings->value("CIVAddress",0).toInt();
+                quint16 civ = rigSettings->value("CIVAddress",0).toInt();
                 QString model = rigSettings->value("Model","").toString();
                 QString path = userRigDir.absoluteFilePath(rig);
 

@@ -1,0 +1,391 @@
+/*
+ * Contest keyer panel — shared by the server build (resources/web/index.html
+ * via web.qrc) and the standalone build (resources/web-standalone/index.html
+ * via tools/build-static.sh).  The N1MM Logger+ Entry window as a wfweb
+ * panel: message keys, the call / report / exchange boxes, the Ctrl+K box.
+ *
+ * Same overlay slot as the CW bar: pinned to the bottom of #scopeArea, the
+ * spectrum and waterfall stay in the strip above it (resizeCanvases()).
+ * Colours come from .mode-contest in theme.css through the .wf-* kit.
+ */
+.contest-bar {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    max-height: 65%;
+    overflow-y: auto;
+    background: var(--bg-app);
+    font-family: var(--font-ui);
+}
+.contest-bar.hidden { display: none; }
+
+.contest-header { flex-wrap: wrap; row-gap: 4px; }       /* base = .wf-panel-header */
+.contest-header .wf-btn { font-size: var(--fs-xs); padding: 4px 8px; min-height: 26px; }
+.contest-header .spacer { flex: 1; }
+.contest-pill {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+    border: var(--border-w) solid var(--border-col);
+    border-radius: var(--radius);
+    padding: 3px 7px;
+    white-space: nowrap;
+}
+.contest-pill.tx { color: #000; background: var(--state-error); border-color: var(--state-error); font-weight: var(--fw-bold); }
+.contest-pill.busy { color: var(--state-busy); border-color: var(--state-busy); }
+.contest-pill.warn { color: var(--state-warn); border-color: var(--state-warn); }
+.contest-rate { display: flex; align-items: center; gap: 2px; }
+.contest-rate .contest-rate-val { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--mode-accent); min-width: 42px; text-align: center; }
+
+/* Message keys: F1–F12, two rows of six.  The key Enter would send next
+   (ESM) is lit; Shift held shows the other set's labels. */
+.contest-keys {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 4px;
+    padding: 6px 10px 2px;
+}
+.contest-key {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 3px 4px;
+    line-height: 1.15;
+    font-size: var(--fs-sm);
+    overflow: hidden;
+}
+.contest-key .contest-key-f { font-size: var(--fs-xs); color: var(--text-faint); font-family: var(--font-mono); }
+.contest-key .contest-key-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.contest-key.empty .contest-key-label { color: var(--text-faint); }
+/* a voice message with a word the one voice has no clip for: not sent */
+.contest-key.nosay { border-style: dashed; border-color: var(--warn, #fa0); }
+.contest-key.nosay .contest-key-label { color: var(--warn, #fa0); text-decoration: line-through; }
+.contest-key.next {
+    border-color: var(--mode-accent);
+    box-shadow: 0 0 0 1px var(--mode-accent), 0 0 10px var(--mode-accent-dim);
+}
+.contest-key.next .contest-key-f { color: var(--mode-accent); }
+.contest-key.playing { background: var(--mode-accent-dim); color: var(--on-accent, #000); }
+.contest-bar.other-set .contest-key .contest-key-f::after { content: ' ⇧'; }
+
+/* Entry row: CALL SNT RCVD EXCH, LOG, WIPE */
+.contest-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 10px;
+}
+.contest-entry label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--fs-xs);
+    color: var(--text-dim);
+    letter-spacing: 0.04em;
+}
+.contest-entry input.wf-field { text-transform: uppercase; padding: 5px 7px; }
+#contestCall { width: 11ch; font-size: var(--fs-lg); font-weight: var(--fw-bold); }
+#contestSnt, #contestRcvd { width: calc(3ch + 18px); }      /* 599 whole */
+#contestExch { width: 24ch; max-width: 100%; }              /* "123 A 72 CT", and room for the hint */
+.contest-dupe {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    color: #000;
+    background: var(--state-warn);
+    padding: 3px 6px;
+    border-radius: var(--radius);
+}
+.contest-dupe.hidden { display: none; }
+.contest-entry .contest-log-btn.next { border-color: var(--mode-accent); box-shadow: 0 0 0 1px var(--mode-accent); }
+
+/* Editor: CW / VOICE message-set tabs */
+.contest-set-tabs .wf-btn { padding: 6px 12px; }
+
+/* Editor: the clip library (letters files) */
+.contest-clips-pane { display: flex; flex-direction: column; gap: 10px; }
+.contest-clips-pane.hidden, .contest-editor textarea.hidden, .contest-editor .editor-warn.hidden { display: none; }
+.contest-clip-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 6px;
+    max-height: 46vh;
+    overflow-y: auto;
+    padding: 2px;
+}
+.contest-clip {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 6px;
+    align-items: center;
+    padding: 5px 7px;
+    border: var(--border-w) solid var(--border-col);
+    border-radius: var(--radius);
+    background: var(--bg-raised);
+    font-size: var(--fs-xs);
+}
+.contest-clip.voice { border-color: var(--mode-accent-dim); }
+.contest-clip.mic { border-color: var(--state-ok); }
+.contest-clip.stale { border-color: var(--state-warn); }
+.contest-clip { cursor: pointer; }
+.contest-clip.selected { border-color: var(--mode-accent); box-shadow: 0 0 0 1px var(--mode-accent); background: var(--bg-bar); }
+.contest-clip.word { grid-template-columns: 1fr; }
+.contest-clip.word .contest-clip-key { grid-row: auto; overflow: hidden; text-overflow: ellipsis; }
+.contest-clip.word .contest-clip-btns { grid-column: 1; }
+.contest-clip-grid.words { max-height: 22vh; }
+.contest-clip-head { color: var(--text-dim); font-size: var(--fs-xs); font-weight: var(--fw-bold); letter-spacing: 0.06em; }
+.contest-clip-none { color: var(--text-faint); font-size: var(--fs-xs); font-style: italic; grid-column: 1 / -1; }
+.contest-word-row input.wf-field { width: 16ch; text-transform: uppercase; }
+
+/* Editor: the clip bench (clip-bench.mjs) -- the selected word, its
+   waveform with a start and an end handle, REC / PLAY / SAVE */
+.clip-bench {
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 8px 10px;
+    border: var(--border-w) solid var(--mode-accent-dim);
+    border-radius: var(--radius);
+    background: var(--bg-raised);
+    outline: none;
+}
+.clip-bench:focus-within { border-color: var(--mode-accent); }
+.clip-bench.recording { border-color: var(--state-error); box-shadow: 0 0 0 1px var(--state-error); }
+.clip-bench .hidden { display: none; }
+.clip-bench-head { display: flex; align-items: baseline; gap: 10px; min-height: 30px; }
+.clip-bench-key { font-family: var(--font-mono); font-size: var(--fs-md); color: var(--mode-accent); }
+.clip-bench-word { font-size: var(--fs-lg, 20px); font-weight: var(--fw-bold); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip-bench-info { flex: 1; color: var(--text-faint); font-family: var(--font-mono); font-size: var(--fs-xs); }
+.clip-bench-rx { align-self: center; padding: 2px 8px; font-size: var(--fs-xs); }
+.clip-bench-wave {
+    position: relative; height: 96px;
+    border: var(--border-w) solid var(--border-col); border-radius: var(--radius);
+    background: var(--bg);
+    touch-action: none; user-select: none;
+}
+.clip-bench-wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+.clip-bench-handle {
+    position: absolute; top: 0; bottom: 0; width: 18px; margin-left: -9px;
+    cursor: ew-resize; outline: none; touch-action: none;
+}
+.clip-bench-handle::before { content: ''; position: absolute; top: 0; bottom: 0; left: 8px; width: 2px; background: var(--state-warn); }
+.clip-bench-handle::after {
+    content: ''; position: absolute; top: 0; left: 2px; width: 14px; height: 14px;
+    background: var(--state-warn); border-radius: 0 0 3px 3px;
+}
+.clip-bench-handle.end::after { top: auto; bottom: 0; border-radius: 3px 3px 0 0; }
+.clip-bench-handle.active::before, .clip-bench-handle.active::after { background: var(--mode-accent); }
+.clip-bench-handle:focus-visible::after { box-shadow: 0 0 0 2px var(--text); }
+.clip-bench-empty {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--text-faint); font-size: var(--fs-sm); pointer-events: none;
+}
+.clip-bench-meter { height: 4px; border-radius: 2px; background: var(--border-col); overflow: hidden; }
+.clip-bench-meter i { display: block; height: 100%; width: 0; background: var(--state-ok); transition: width 60ms linear; }
+.clip-bench-meter i.hot { background: var(--state-error); }
+.clip-bench-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.clip-bench-btns .wf-btn { padding: 6px 12px; }
+.clip-bench-btns .wf-btn:disabled { opacity: 0.4; cursor: default; }
+.clip-bench-btns .wf-btn.danger { background: var(--state-error); border-color: var(--state-error); color: #000; }
+.clip-bench-next { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-dim); margin-left: auto; }
+.clip-bench-next input { accent-color: var(--mode-accent); }
+.clip-bench-hint { color: var(--text-faint); font-size: var(--fs-xs); }
+.clip-bench-status { min-height: 1.3em; color: var(--text-dim); font-family: var(--font-mono); font-size: var(--fs-xs); }
+.clip-bench-status.warn { color: var(--state-warn); font-weight: var(--fw-bold); }
+@media (pointer: coarse) { .clip-bench-hint { display: none; } .clip-bench-handle { width: 32px; margin-left: -16px; } .clip-bench-handle::before { left: 15px; } .clip-bench-handle::after { left: 9px; } }
+.editor-progress#contestEdClipsStatus { color: var(--state-warn); font-weight: var(--fw-bold); }
+.contest-clip-key { grid-row: 1 / 3; font-family: var(--font-mono); font-size: var(--fs-md); color: var(--mode-accent); min-width: 2ch; }
+.contest-clip-word { color: var(--text); font-weight: var(--fw-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contest-clip-meta { color: var(--text-faint); font-family: var(--font-mono); }
+.contest-clip.mic .contest-clip-meta { color: var(--state-ok); }
+.contest-clip.missing .contest-clip-meta { color: var(--text-faint); font-style: italic; }
+.contest-clip-btns { grid-column: 1 / 3; display: flex; gap: 4px; margin-top: 4px; }
+.contest-clip-btns .wf-btn.sq { min-width: 30px; min-height: 26px; padding: 2px 6px; }
+
+/* Ctrl+K ad-lib box */
+.contest-kb { padding: 0 10px 6px; }
+.contest-kb.hidden { display: none; }
+.contest-kb input.wf-field { width: 100%; box-sizing: border-box; font-size: var(--fs-md); }
+
+/* What Enter does next, and what the last key said */
+.contest-hint {
+    padding: 2px 10px 6px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--text-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.contest-hint b { color: var(--text-dim); font-weight: normal; }
+
+/* The key lock padlock sits in the scope strip above the bar, like the CW bar;
+   resizeCanvases() lifts it (host). */
+
+/* Editor overlay: messages (.mc), exchange, serial, options, voice */
+.contest-editor {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 400;               /* above #scopeArea (300 on standalone) and the panels in it */
+    background: rgba(8,8,8,0.96);
+    padding: 20px;
+    align-items: flex-start;
+    justify-content: center;
+    overflow-y: auto;
+    font-family: var(--font-ui);
+}
+.contest-editor.visible { display: flex; }
+.contest-editor .editor-dialog {
+    background: var(--bg);
+    border: 2px solid var(--mode-accent-dim);
+    padding: 16px;
+    width: 640px;
+    max-width: 96%;
+    margin: 20px auto;
+    box-shadow: 0 4px 20px var(--mode-accent-bg);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.contest-editor .editor-title { color: var(--mode-accent); font-size: var(--fs-md); font-weight: var(--fw-bold); text-transform: uppercase; }
+.contest-editor .editor-hint { color: var(--text-faint); font-size: var(--fs-xs); line-height: 1.4; }
+.contest-editor .editor-hint code { color: var(--text-dim); font-family: var(--font-mono); }
+.contest-editor textarea {
+    width: 100%;
+    height: 240px;
+    background: var(--mode-accent-bg);
+    border: 1px solid var(--mode-accent-dim);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    padding: 8px;
+    resize: vertical;
+    box-sizing: border-box;
+}
+.contest-editor .editor-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.contest-editor .editor-row label { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-dim); }
+.contest-editor .editor-row input.wf-field, .contest-editor .editor-row select.wf-field { font-size: var(--fs-sm); padding: 4px 6px; }
+.contest-editor .editor-row input[type=number] { width: 6ch; }
+.contest-editor .editor-row input[type=range] { width: 120px; accent-color: var(--mode-accent); }
+.contest-editor .editor-row input[type=checkbox] { accent-color: var(--mode-accent); }
+#contestEdVoiceUrl { width: 100%; box-sizing: border-box; }
+.contest-editor .editor-warn { color: var(--state-warn); font-size: var(--fs-xs); font-family: var(--font-mono); white-space: pre-wrap; }
+.contest-editor .editor-progress { font-size: var(--fs-xs); color: var(--text-dim); font-family: var(--font-mono); }
+.contest-editor .editor-buttons { display: flex; gap: 8px; }
+.contest-editor .editor-buttons .wf-btn { flex: 1; padding: 10px 6px; }
+
+/* Phones: four columns of keys, compact header */
+@media (max-width: 600px) {
+    .contest-keys { grid-template-columns: repeat(4, 1fr); gap: 3px; padding: 4px 6px 2px; }
+    .contest-key { min-height: 34px; font-size: var(--fs-xs); }
+    .contest-header { gap: 3px; padding: 3px; }
+    .contest-header .wf-badge { display: none; }
+    .contest-header .contest-wide { display: none; }
+    .contest-entry { gap: 4px 8px; padding: 4px 6px; }
+    #contestCall { width: 9ch; font-size: var(--fs-md); }
+    .contest-hint { display: none; }
+}
+
+/* ---- Contest sessions in the LOG window (contest-log.mjs) --------------------
+   One line under the LOG window's title: which log.  With a contest chosen
+   the station log's own list and buttons give way to the contest's. */
+.contest-log-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; flex-wrap: wrap; }
+.contest-log-bar .spacer, .contest-log-actions .spacer { flex: 1; }
+.contest-log-bar select.wf-field { font-size: var(--fs-sm); padding: 4px 6px; max-width: 100%; min-width: 0; }
+.contest-log-info { font-size: var(--fs-xs); color: var(--text-dim); font-family: var(--font-mono); }
+.contest-log-msg { font-size: var(--fs-xs); color: var(--mode-accent); font-family: var(--font-mono); margin: 0 0 6px; }
+.contest-log-msg.warn { color: var(--state-warn); }
+.contest-log-view { display: none; flex-direction: column; min-height: 0; flex: 1; }
+.digi-log-modal.contest-log-on .contest-log-view { display: flex; }
+.digi-log-modal.contest-log-on > .digi-log-scroll,
+.digi-log-modal.contest-log-on > .digi-log-actions,
+.digi-log-modal.contest-log-on > #digiLogWarn,
+.digi-log-modal.contest-log-on #digiLogCount { display: none; }   /* the station log's count, not this log's */
+.contest-log-scroll { overflow-y: auto; min-height: 80px; flex: 1; }
+.contest-log-row {
+    display: grid;
+    grid-template-columns: 78px 44px minmax(70px, 1fr) 46px 44px minmax(70px, 1.2fr) minmax(70px, 1.2fr) 28px 28px;
+    gap: 6px; align-items: center; padding: 2px 4px;
+    font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text);
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+}
+.contest-log-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.contest-log-row .op { display: none; }
+.contest-log-view.has-ops .contest-log-row { grid-template-columns: 78px 44px minmax(70px, 1fr) 46px 44px minmax(70px, 1.2fr) minmax(70px, 1.2fr) 64px 28px 28px; }
+.contest-log-view.has-ops .contest-log-row .op { display: block; color: var(--text-dim); }
+.contest-log-row.header { color: var(--text-faint); text-transform: uppercase; position: sticky; top: 0; background: #000820; }
+.contest-log-row .call { color: var(--mode-accent); font-weight: var(--fw-bold); }
+/* the button fills its column and no more: wider than it, the cell's overflow cut its right edge off */
+.contest-log-row .wf-btn.sq { display: block; width: 100%; min-width: 0; box-sizing: border-box; padding: 0; height: 20px; font-size: var(--fs-xs); text-align: center; }
+.contest-log-row.editing input.wf-field { width: 100%; box-sizing: border-box; font-size: var(--fs-xs); padding: 1px 3px; text-transform: uppercase; }
+.contest-log-row.editing > span { display: flex; gap: 3px; overflow: visible; }
+.contest-log-row.editing input[size="3"] { flex: 0 0 4ch; }
+.contest-log-empty { padding: 14px 6px; color: var(--text-faint); font-size: var(--fs-xs); text-align: center; }
+.contest-log-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.contest-log-actions .wf-btn, .contest-log-bar .wf-btn { font-size: var(--fs-xs); padding: 5px 8px; }
+[hidden].wf-btn, .contest-log-bar [hidden], .contest-log-actions [hidden] { display: none !important; }
+
+/* The session form: the contest editor's dialog, one step above the LOG window. */
+.contest-session-form { z-index: 420; }
+.contest-sf-list { width: 100%; box-sizing: border-box; font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--mode-accent-bg); color: var(--text); }
+.contest-sf-cab summary { cursor: pointer; color: var(--text-dim); font-size: var(--fs-xs); text-transform: uppercase; margin-bottom: 8px; }
+.contest-sf-cab .editor-row { margin-bottom: 8px; }
+.contest-session-form textarea.wf-field { height: auto; flex: 1; font-size: var(--fs-xs); }
+.contest-session-form [hidden] { display: none !important; }
+
+/* While a contest is on: its tag over the spectrum, its button in the CW bar. */
+.scope-tags > .contest-tag { color: #f5a; cursor: pointer; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contest-title { cursor: pointer; background: transparent; color: var(--mode-accent); max-width: 36ch; overflow: hidden; text-overflow: ellipsis; }
+.contest-entry label[hidden] { display: none; }
+
+@media (max-width: 600px) {
+    .contest-log-row, .contest-log-view.has-ops .contest-log-row { grid-template-columns: 40px minmax(60px, 1fr) minmax(54px, 1fr) minmax(54px, 1fr) 24px 24px; }
+    .contest-log-row > span:nth-child(1), .contest-log-row > span:nth-child(4), .contest-log-row > span:nth-child(5), .contest-log-row .op,
+    .contest-log-view.has-ops .contest-log-row .op { display: none; }
+    .contest-title { max-width: 18ch; }
+    #contestExch { width: 13ch; }
+}
+
+/* ---- docked in the CW bar ---------------------------------------------------------
+ * CW with a contest on: these rows sit inside #cwBar (contest-panel.mjs sync()),
+ * which keeps its decoder, tuning strip, WPM, BK-IN, TONE and transcript and
+ * gives up the rows the contest replaces: the macro grid, the CALL / QSO row,
+ * the type-to-send box with its CHR / WRD / LN keys, LOG QSO (the station
+ * log's) and its STOP (the contest row has the one that also ends a stack). */
+.contest-bar.docked {
+    position: static;
+    z-index: auto;
+    max-height: none;
+    overflow: visible;
+    flex: none;
+}
+.contest-bar.docked .contest-header > .wf-badge,
+.contest-bar.docked #contestKeyerPill,
+.contest-bar.docked .contest-rate,
+.contest-bar.docked #contestCloseBtn { display: none; }
+.cw-bar.contest-state .cw-macro-grid,
+.cw-bar.contest-state .cw-callsign-row,
+.cw-bar.contest-state #cwInput,
+.cw-bar.contest-state .cw-mode-btns,
+.cw-bar.contest-state #cwLogBtn,
+.cw-bar.contest-state #cwStopBtn { display: none; }
+.cw-bar.contest-state { overflow-y: auto; }
+/* RTTY with a contest on: the same rows in #rttyBar, in place of its CALL /
+ * QSO row, its macro keys and the compose row; LOG QSO (the station log's)
+ * and its STOP go too.  Decoder, strip, AFSK, REV, the text stay. */
+.rtty-bar.contest-state .rtty-callsign-row,
+.rtty-bar.contest-state .rtty-macro-grid,
+.rtty-bar.contest-state .rtty-compose-row,
+.rtty-bar.contest-state #rttyLogBtn,
+.rtty-bar.contest-state #rttyStopBtn { display: none; }
+.rtty-bar.contest-state { overflow-y: auto; }
+
+/* EDIT pressed: the next key pressed is edited, not sent (as the CW macros). */
+.contest-bar.editing .contest-key {
+    border: 2px solid #ff0;
+    animation: pulse-border 1.5s ease-in-out infinite;
+}

@@ -93,7 +93,7 @@ other.** No Direct/Server runtime gates: each `index.html` is single-purpose.
 |-----|---------|----------|
 | `resources/web/` | C++ server build (`wfweb.pro`) | Server-only `index.html`, `transport/websocket-transport.js` |
 | `resources/web-standalone/` | Static bundle (`tools/build-static.sh`) | Standalone `index.html`, `transport/serial-transport.js`, `civ/`, `wasm/` |
-| `resources/web-shared/` | Both | `index.html`-side modules and pure assets: `favicon.svg`, `theme.css` (design tokens + `.wf-*` kit), `packet.js`, `recorder.js` (+ vendored `lamejs/`), `needle-meter.js`, `rx-jitter.js`, `digi-msg.js`, `cw-keyer.js`, `cw-paddle.js`, `midi.js`, `paddle-panel.js`, `transport/rig-transport.js` (base class), CW decoder JS family (+ `ort/` ONNX Runtime Web and `models/deepcw.onnx`), JS8 family (`js8.mjs`, `js8-panel.mjs`, `js8-panel.css`), `models/`, `digits/`, `digits-sprite.png` |
+| `resources/web-shared/` | Both | `index.html`-side modules and pure assets: `favicon.svg`, `theme.css` (design tokens + `.wf-*` kit), `packet.js`, `recorder.js` (+ vendored `lamejs/`), `needle-meter.js`, `rx-jitter.js`, `digi-msg.js`, `cw-keyer.js`, `cw-paddle.js`, `midi.js`, `paddle-panel.js`, `transport/rig-transport.js` (base class), CW decoder JS family (+ `ort/` ONNX Runtime Web and `models/deepcw.onnx`), JS8 family (`js8.mjs`, `js8-panel.mjs`, `js8-panel.css`), contest keyer family (`contest-keyer.mjs`, `contest-clips.mjs`, `clip-bench.mjs`, `contest-panel.mjs`, `contest-panel.css`, `voice-tts.mjs`, `piper/`, `contest-letters/`), `models/`, `digits/`, `digits-sprite.png` |
 
 The CW decoder is the DeepCW neural model (`resources/web-shared/models/deepcw.onnx`
 + `.json` metadata, AGPL-3.0, from e04/deepcw-engine) run by ONNX Runtime Web
@@ -229,11 +229,12 @@ open it appends (no preamble) and ends the over unless it carries
 `[HOLD]` at the end (`splitHold`), which leaves the channel open --
 "[QSO] DE [CALL] [HOLD]" is default slot 9, shown with a trailing
 ellipsis and a dashed border. Macros are laid out and edited like the CW
-bar's: ten slots in two rows, slot 5 is EDIT/SET, a button shows its
-text with `[CALL]` `[QSO]` `[RST]` filled in, and in edit mode a press
-opens the `#rttyMacroEditor` overlay (SAVE / CLEAR / CANCEL, the bar
-fades out under it); `wfRttyMacros` (`{slot: text}`) is localStorage in
-both builds. LOG QSO -> `addQsoLogEntry({mode: 'RTTY'})`; `defaultLogMode()`
+bar's: ten keys F1-F10 in two rows, a key shows its label or else its
+text with `[CALL]` `[QSO]` `[RST]` filled in, and EDIT at the end of the
+CALL row then a key opens the page's message editor on that key
+(`label,message`, see "Macro keys" below; DEFAULT puts the stock macro
+back, the bar fades out under it); `wfRttyMacros` (`{slot: text}`) and `wfRttyMacroLabels` are
+localStorage in both builds. The RTTY bar has no F-key handler. LOG QSO -> `addQsoLogEntry({mode: 'RTTY'})`; `defaultLogMode()`
 says RTTY while the bar is open. The recorder draws the bar's lines under
 the scope (`rttyView` / `drawRttyPanel`). Tests:
 `tests/rtty_decoder_sim.mjs` (via `tests/test_rtty_decoder.py`) runs the
@@ -487,11 +488,11 @@ Station sits in the top bar: the two tiles there overflowed a phone
 (451 px on a 390 px screen, 2026-11-14) and did not say which name was the
 seat's. Body classes `access-listen` / `access-notx` / `access-admin` /
 `tx-inhibit` dim PTT etc. STATION SETTINGS opens `#sharedOverlay`
-(`renderSharedOverlay`, no FUNC tile any more), four tabs
+(`renderSharedOverlay`, no FUNC tile any more), five tabs
 (`sharedView.tab`): NOW (seat card with TAKE IT / CLEAR, TX inhibit, the
 connection list with KICK, `/api/v1/shared/connections`), ACCOUNTS,
 SCHEDULE (reservations), RULES (the policy: one labelled row per knob with
-a line saying what it does, applied on change). Only NOW is redrawn by the
+a line saying what it does, applied on change), AUDIT (below). Only NOW is redrawn by the
 seat's one-second countdown; the other tabs hold forms. `--shared` without TLS is refused unless
 `--trust-proxy <cidr>` names the proxy whose `X-Forwarded-For/-Proto` to
 believe; logins are refused on the plain REST port. The client address is
@@ -658,6 +659,42 @@ on the ACCOUNTS tab's rows; no `mergeLogbook` in shared mode.
 Tests: `tests/test_shared_logbook.py` (its own server with a UDP socket as
 the remote logger), the `onAir` and tally parts of `access_test.cpp` /
 `logbook_test.cpp`. Next: proxy identity (phase 5).
+**The audit log in the page, and an account's activity** (#162).
+`AccessControl::auditPage` reads `audit.log` backwards from a byte offset
+(`before` / `next`), at most `kAuditScanBytes` (512 KB) a call whether the
+lines match or not: it runs on the web thread and the file has no size
+limit, so a filtered page may be short or empty with more to come, and the
+page's `auditLoad` goes on by itself, `AUDIT_STEPS` requests a press. Only
+pruning shortens the file; a `before` past its end means the end.
+`GET /api/v1/shared/audit` is for admins with `via == "session"`, never a
+token. **A new audit event** goes in SHARED_STATION.md's table and needs a
+family (the word before its first `-`) in `kAuditFamilies`, which gives it
+its `kind`, the AUDIT tab's filter; `tests/test_access_audit.py` checks both
+against the source. The page shows event names as they are in the file and
+folds a key-up into its key-down (`auditRows`), in UTC.
+`AccessUser` has `lastSeen` (`noteSeen`: a page connecting or going, a
+request with the session cookie, once a minute for the pages that are open;
+never a token; kept to 5 min unless exact), `lastTx` and `lastTxOn`
+(`noteTx`: the key-down in `pttAccounting`, and `auditOnAir` ahead of its
+one-a-minute throttle, for CW / packet / APRS / a tune). Like `notes` they
+are in `AccessUser::toJson`, so admins only, never in the principal or the
+export. They are written by the `expireSessions()` sweep and by `~webServer`;
+a `users.json` without the `lastTx` key is an older server's and is filled
+once from the sessions and the log (`seedActivity`). `sharedUsersJson()`
+adds `connected`. The seeding fills only the accounts with no `lastTx`.
+**A new account goes through `AccessControl::nameAllowed()`**, not
+`validName` alone (the form, the setup, the import): it refuses `anonymous`
+and `rigctld`, the audit log's names for a visitor and a local program,
+which an account of that name could not be told from. Login keeps
+`validName`, so an account that already has such a name still gets in.
+`_find_free_port()` in `tests/conftest.py` hands out web ports between
+20000 and 30000, with the next one (the plain REST port) free too.
+**Never pick a server port with `bind(0)`**: Linux gives it odd ports and
+gives outgoing connections even ones from the same range, and a listener
+cannot bind a port a live connection is on, so web port + 1 was where the
+test run's own connections sat and the server ran without its plain port
+("Connection refused" in `test_schedule_rest`, one run in seven and on the
+Ubuntu runner, 2026-11-26).
 **The 2026-11-21 audit** (five reviews of the gate, the seat, the accounts
 code, the auth handlers and the page, then the fixes; the rules that came
 out of it, each from a defect found):
@@ -667,8 +704,8 @@ out of it, each from a defect found):
   path with it, so `DELETE /api/v1/logbook/` was a QSO-level route to the
   gate and "clear the log" to the router: an operate account cleared and
   imported the log. `restCapability` strips slashes too.
-- *What a token may not do.* `/api/v1/shared/users*`, `/auth/password` and
-  `/auth/tokens` need `ctx.who.via == "session"`: a token has no expiry
+- *What a token may not do.* `/api/v1/shared/users*`, `/api/v1/shared/audit`,
+  `/auth/password` and `/auth/tokens` need `ctx.who.via == "session"`: a token has no expiry
   and is taken on the plain port, and an admin's made itself an admin
   account and exported the hashes. Policy, connections and the seat stay
   open to an admin's token (the documented way for a script to set TX
@@ -893,8 +930,8 @@ packet are known to the backend) and the backend switches COMP off before
 the key and back on after the unkey: `holdCompressorForDigitalTx` /
 `releaseCompressorHold` on the server (every unkey site calls the release,
 including the vanished-client and shutdown paths), `_holdCompressor` /
-`_releaseCompressor` in `serial-transport.js` (`_restoreCompressorDirect`
-on close) and its mirror in `virtual-transport.js`. SSB only, never on an
+`_releaseCompressor` in `serial-transport.js` (`_takeCompressorRestore`
+on close, below) and its mirror in `virtual-transport.js`. SSB only, never on an
 unread state, never switched on if it was off, and a `setCompressor` during
 the over wins. A new digital TX path must send `digital: true`, and must
 bracket the over with `enableMic true` / `false` like FT8 does: that is
@@ -941,6 +978,24 @@ the tile): the rig takes the set while keyed and the power
 is back outside 500-2500 Hz. Tests: the TBW cases of
 `tests/test_compressor.py` (the mock keeps a setting per COMP state) and
 `tests/tbw_browser.mjs` (Web Serial transport against a fake IC-7300).
+
+**Standalone `close()` writes the rig back itself** (`_close()` in
+`serial-transport.js`): the unkey when the rig is keyed or a key / unkey is
+still queued, the held filter, COMP, then both mod inputs as read at connect
+(never a WLAN / LAN value), straight to the port, each write under
+`withDeadline`. What to write is settled before the first await and the
+command queue is dropped with it; `_closing` then keeps `sendCommand` and
+`_enqueue` out. Until 2026-11-26 none of it ran: `withDeadline` was called
+and never defined (it came from the unmerged multi-rig branch), the
+ReferenceError went into a best-effort `catch`, and the rig was left on USB
+inputs, COMP off and WIDE. With the helper in, the queue still drained
+while `close()` awaited: a key queued as the port closed went out behind
+the restore and left the rig on transmit, and an unkey's queued filter /
+COMP restore was dropped with the queue. **A setting the transport changes
+on the rig for its own use needs its way back in `_close()`**, and a test
+in `tests/tbw_browser.mjs` that closes the port and reads what the fake rig
+received. Not done there: the scope output stays on (the server leaves it
+on too), and a tab closed or reloaded runs no `close()` at all.
 
 **FUNC TBW tile** (after COMP, both forks, SSB only like the rig's key): the
 setting in use, WIDE / MID / NAR, a press steps to the next
@@ -1225,6 +1280,10 @@ modeInfo.filter = 1;
 // second or more on the macOS runner, test_set_is_not_held_up_by_refresh_reads).
 // So never rely on a plain read queued before a set going out first: a read
 // that must see the old value has to be answered before the set is queued.
+// Bare actions (VFO mode select, VFO A/B/Main/Sub select, swap, equalize,
+// memory to VFO) carry no value but are ordered like sets (isBareAction() in
+// cachingqueue.cpp): the IC-9700 memory recall queues VFO mode before the
+// freq / channel / memory-mode sets, and sent last it left the rig on VFO.
 
 // EXCEPTION: funcMemoryContents is addressed by channel, so two of them are
 // never duplicates. Use add() — addUnique() compares command+receiver only
@@ -1276,6 +1335,11 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/web-shared/cw-paddle.js` | Paddle / straight key as CW text entry: iambic A/B keyer, element decoder, adaptive straight-key decoder (both builds); `tests/cw_paddle_sim.mjs` |
 | `resources/web-shared/paddle-panel.js` | Paddle settings (keyer A/B, swap, `wfPaddleOpts`), USB keyboard paddle adapter (VBand: left / right Ctrl), the PADDLE window of the CW bar (both builds); `tests/paddle_input_sim.mjs` |
 | `resources/web-shared/midi.js` | Web MIDI controller: CTR2-MIDI presets, MIDI learn, knob-tick tuner, MIDI window body (both builds); `tests/midi_sim.mjs`, `tests/midi_browser.mjs` via `tests/test_midi.py` |
+| `resources/web-shared/contest-keyer.mjs` | Contest keyer core — N1MM `.mc` message sets (CW + voice), macros in CW and voice form, ESM, stacking, repeat CQ, the session being worked (both builds); `tests/contest_keyer_sim.mjs` under node via `tests/test_contest_keyer.py` |
+| `resources/web-shared/contest-catalog.mjs` / `contest-export.mjs` | The contests as data (exchange fields, two-sided exchanges, dupe rules) and the Cabrillo / ADIF writers (both builds); `tests/contest_catalog_sim.mjs` |
+| `resources/web-shared/contest-store.mjs` / `contest-log.mjs` | Contest sessions and their own logs: the server / IndexedDB stores, and the LOG window's selector, contest log view, session form, CONTEST tag and CW bar button (both builds); `tests/contest_store_sim.mjs`, `tests/contest_browser.mjs` |
+| `resources/web-shared/contest-panel.mjs` | Contest keyer Entry window, CW sender over `cwKeyer`, RTTY sender over `RttyPanel.contest`, voice TX streamer (both builds), with `contest-panel.css` |
+| `resources/web-shared/voice-tts.mjs` | Piper TTS bridge (Worker, onnxruntime-web, voice download + cache); runtime vendored in `resources/web-shared/piper/` |
 | `resources/web-shared/js8-panel.mjs` | JS8 messenger panel — markup + state machine, QSO tabs, RX/TX, CMD palette (both builds) |
 | `resources/web-shared/js8.mjs` | JS8 WASM codec bridge — 8-FSK synth + encode/decode wrapper (both builds) |
 | `resources/web-shared/` | Files shared by both builds (CW + RTTY decoders, DeepCW / DeepRTTY models + ORT, sprites) |
@@ -1404,7 +1468,8 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   coalesced), the packet modem (`drainPacketLanTxBuffer`) and now the voice
   modems: `modemLanTxQueue` / `modemLanTxDrain` in
   `webserver.cpp`, a 10 ms timer that sends what the **wall clock** says is
-  due (at most two slices a tick), starting `MODEM_LAN_CUSHION_MS` (60)
+  due (at most `MODEM_LAN_CATCHUP_SLICES`, six, a tick: at two the drain
+  kept up only while ticks came at most 40 ms apart, #167), starting `MODEM_LAN_CUSHION_MS` (60)
   behind so the next frame is in before the last slice has gone, dropping
   the oldest audio past `MODEM_LAN_MAX_MS`. **A new TX source on the LAN
   path must reach the rig as 20 ms slices**, never as whole computed frames.
@@ -1413,9 +1478,15 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   every 120 ms (keyed test, 2026-11-19): the timing of the slices is not
   it. What is left is the shape of the packets, one 120 ms block cut into
   1364-byte UDP packets against 20 ms blocks cut 1364 + 556; untested.
-  The log says so once per mic session ("LAN modem TX - first frame from the
+  The log says so once per over ("LAN modem TX - first frame from the
   encoder ... pacing in 1920 byte slices") and sums up at its end ("15.0 s
-  sent in 751 slices, encoder ran dry 0 time(s)").
+  sent in 751 slices, encoder ran dry 0 time(s), longest tick gap 12 ms, at
+  most 0 ms behind the clock, 0 slow tick(s)"); a backlog drop says how far
+  the drain was behind the clock. **Read a backlog report by those**: behind
+  the clock = the drain did not get the slices out (a slow or busy machine);
+  not behind = more audio came in than real time. DM1FL's 0.9.6 log (#167,
+  Windows 10) hit the 1 s cap two seconds into the first over with the mic
+  arriving at real time; not reproduced on the operator's IC-705.
 - `tests/rade_lan_bench.py` (two-rig bench, by hand): a RADE over with real
   speech as the mic, the modem signal whole at the other rig, the EOO
   callsign decoded. The virtual rig takes TX audio in any shape, so the
@@ -1638,6 +1709,18 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   dry. `icomCommander` and `civ/icom.js` still split a longer frame at 30
   bytes as a backstop. Characters the keyer cannot send (not in `CW_MORSE`)
   are dropped before they reach the model or the radio.
+- **A letter must not reach an idle keyer around the end of the letter
+  before it.** The model counts the 3-dot character gap (and a word space)
+  with the unit before, so it took the keyer for busy there and sent at
+  once; the IC-7300 starts a letter that arrives within about half a dot of
+  the last element's end without any gap ("K*BC", "K1*C" for K1ABC typed in
+  CHR just behind the keyer, `tests/cw_rig_capture.mjs --chr`, 2026-11-28;
+  later in the gap it keeps the full gap itself). `_gapHold` in `_pump`
+  holds a frame due from shortly before that end (a dot, at least 60 ms)
+  until the model's start of its own first unit; the radio then copied
+  every word. The server's queue sends one item a tick (25 ms on a USB
+  IC-7300, 70 ms on the LAN bench), so a frame's trip to the rig varies by
+  up to a tick: the hold cannot be sharper than that.
 - Stop paths: `cwKeyer.stop()` (STOP, close: nothing keyed, nothing shown),
   `cwKeyer.cut()` (Escape, Backspace in CHR mode: cut the rig and the tone,
   drop what is pending, rewind the model clock to now so the next text starts
@@ -1646,6 +1729,33 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   `Macro1..Macro10`, `applyCwMacros`), pushed as `cwMacros` in `rigInfo` and
   `cwMacrosChanged`; the browser only migrates a pre-existing localStorage
   set to a server that has none. Standalone keeps them in localStorage.
+- **Macro keys F1-F10, edited one key at a time** (CW and RTTY bars and
+  the contest keys alike; the contest keys are the model, the operator's
+  word, 2026-12-07, after a day with a ten-line editor on the two bars):
+  EDIT, at the end of the CALL / QSO row, arms the keys
+  (`#cwBar.macro-editing`, `.rtty-bar.macro-editing`) and stays on until
+  pressed again; a key pressed then, a right click or a 600 ms hold on a key
+  (`bindMacroKeyEdit` / `macroKeyLongPressed` in both `index.html`), or an
+  empty key pressed, opens the page's one message editor on that key
+  (`editCwMacro`, `editMacro` in `rtty-panel.js`) as one `label,message`
+  line. `resources/web-shared/macro-lines.js` (`splitMacroLine`,
+  `formatMacroLine`; `tests/macro_lines_sim.mjs`) splits at the first comma,
+  reads a line with no comma as a message with no label, and writes a key
+  back as `label,message` (`,message` without a label), so commas in a
+  message round-trip. **Stock sets**: the CW bar shows `CW_DEFAULT_MACROS`
+  (CQ, ANSWER, RST, 73, MYCALL, QRZ?, AGN?, QRL?, CQ DX, TU, with labels)
+  while no CW macro is stored (server: `[CW]` has none; Standalone:
+  localStorage has none), and stores them with the first key edited; the
+  RTTY bar's `DEFAULT_MACROS` has all ten slots and `DEFAULT_LABELS`, given
+  once (`wfRttyMacroLabelsV`) to a stock macro saved without a label. All ten slots are macros (F5 sends its macro while the
+  CW bar has the keyboard, the operator's choice). A key's face is its
+  label, else its message filled in. **The label is stored apart from the
+  text**, never as one string: macros saved before labels existed hold
+  commas that are not separators. Server: `[CW] Label<n>` (24 chars),
+  `labels` in `setCWMacros` / `cwMacrosChanged` / `/api/v1/cw/macros`,
+  `cwMacroLabels` in `rigInfo`; a client that sends no `labels` keeps them
+  (`tests/test_cw_macro_labels.py`). Standalone: `localStorage
+  cwMacroLabels`.
 - Two sidetones, one at a time. TONE in the CW bar (`WfCwSidetone`,
   `localStorage wfCwSidetone`, on by default) is keyed from the model's
   element times, one oscillator with a 5 ms envelope in an AudioContext of
@@ -1683,8 +1793,17 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   against the virtual rig's **actual keyed audio** (a bench that compares the
   tone with the page's own model cannot see a model error). The virtual rig
   emulates a 30-byte keyer buffer (`civEmulator::keyerPending`) and NGs an
-  overflowing frame, so type-ahead bugs fail there. Run both after any change
-  to the module (`pytest tests/test_cw_keyer.py`).
+  overflowing frame, so type-ahead bugs fail there; and it keys a frame that
+  finds its buffer empty as the IC-7300 does (`onCwSendRequested`,
+  `cwToneEndMs`): within half a dot of the last element's end at once (the
+  letters run together), later in the gap after the rest of the 3-dot gap,
+  reckoned from the pump's next 20 ms tick (counted from the arrival, the
+  pump's padding put time the model does not know into every such gap and
+  the bench drifted behind the page). It used to start every such frame at
+  once, merging letters the radio keeps apart. Sections 7 (`--paddle`) and 8
+  (`--chr`, `WFWEB_BENCH_NO_GAP_HOLD=1` to see the fault) of `cw_bench.mjs`
+  read B's bursts by their gaps. Run both after any change to the module
+  (`pytest tests/test_cw_keyer.py`).
 
 ### MIDI controller and paddle (`midi.js`, `cw-paddle.js`)
 - Browser-only, both builds, no server command of its own: the controller
@@ -1722,13 +1841,25 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   2-dot gap, word after 5; a pattern that is no character is sent as its
   longest known head, one extra element dropped (`......` -> 5) and more
   decoded as further characters (`..-.--` -> F M), so a slip never leaves
-  a hole) and
-  each character goes to `cwKeyer.sendText(ch, {tone: false})` — the CHR-mode path — so the rig's
-  keyer sends it, one character behind the fist. `tone: false` marks the
-  units `noTone` so the text path never tones them a second time. Paddle input
-  is ignored outside CW / CW-R; the first contact opens the CW bar.
+  a hole) and the text goes to `cwKeyer.sendText(text, {tone: false})` (the
+  `onText` option of `WfCwPaddle`) **a word at a time**: the word and its
+  space once the word space is decided, or ten characters of a run without
+  one, so the rig's keyer sends it one word behind the fist. **Never hand it
+  over a character at a time**: the rig keyed each letter at its own speed
+  and ran dry waiting for the next, so the air carried the hand's gap plus
+  the difference in the two letters' lengths (K then 1: eight dots more) and
+  B copied "C Q DE K 1ABC K", "TEV" for TEST, with the paddle at the rig's
+  own speed; a letter arriving as the keyer ran dry went out with no gap at
+  all (found in civtop 2026-11-27, reproduced on the two-rig bench and on
+  the IC-7300 2026-11-28: `tests/cw_rig_capture.mjs --paddle`, BK-IN OFF,
+  keyed "C Q DE K 1* C K" and "TEST DE W 1AW 73 TU" the old way and every
+  over exactly a word at a time; the real keyer runs letters together after
+  running dry too). `stop()` drops the word not yet handed over. `tone: false`
+  marks the units `noTone` so the text path never tones them a second time.
+  Paddle input is ignored outside CW / CW-R; the first contact opens the CW
+  bar.
   The radio's own sidetone (in the RX audio over USB) therefore trails the
-  fist by a character (~0.9 s at 20 WPM on the bench): `WfCwRxMute` cuts the
+  fist by a word: `WfCwRxMute` cuts the
   RX playback gain (`setRxPaddleMute`, `rxPlaybackGain()`) on the first
   element and restores it once the radio's keying (`cwKeyer` model end) plus
   the jitter buffer and 300 ms have passed, so only the browser tone is heard. Timing
@@ -1751,11 +1882,398 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   contact, MIDI or keyboard, goes through the page's `paddleContact()`, which
   lights the window's CHECK lamps in any mode and keys only in CW / CW-R.
 - Tests: `tests/cw_paddle_sim.mjs` (decode at several speeds, A vs B squeeze,
-  swap, jittery straight key, sidetone on the paddle, rig text one character
-  behind), `tests/midi_sim.mjs` (encodings, presets, learn, hot-plug,
+  swap, jittery straight key, sidetone on the paddle, rig text a word at a
+  time, and what a modelled rig keyer then puts on the air read back by its
+  gaps), section 7 of `tests/cw_bench.mjs` (`--paddle` alone: paddle and
+  straight key at 15 / 20 / 25 WPM against the rig at 20, B's received
+  bursts read by their gaps must equal what A decoded), `tests/midi_sim.mjs` (encodings, presets, learn, hot-plug,
   tuner), `tests/paddle_input_sim.mjs` (keyboard adapter, settings, a CQ on
   the Ctrl keys), `tests/midi_browser.mjs` (Standalone on `?virtual=1` with a
   fake `requestMIDIAccess` and real key events; never a real radio).
+
+### Contest keyer
+The N1MM Logger+ Entry window with three keyers behind it: the rig's CW keyer
+in CW / CW-R, a Piper voice in LSB / USB / AM / FM, AFSK through the RTTY
+bar in RTTY, nothing in data (the panel says so). Both builds, browser-side; the server stores the
+configuration and, per contest, a session and its log (next section).
+**There is no FUNC tile**: the way in is the LOG window, see "Contest
+sessions".
+**In CW it is not a panel of its own** (the user's decision, 2026-12-06:
+a separate window took the CW bar's slot and with it the decoder). While a
+session is active and the rig is in CW / CW-R, `sync()` in
+`contest-panel.mjs` moves `#contestBar` *inside* `#cwBar`
+(`.contest-bar.docked`, `#cwBar.contest-state`, PADDLE moved into the
+contest row and back): the decoder, tuning strip, WPM, BK-IN, TONE,
+transcript and close button stay, and CSS takes out what the contest
+replaces (macro grid, CALL / QSO row, `#cwInput` with CHR / WRD / LN, LOG
+QSO, the bar's STOP). The CW bar therefore opens straight in the contest
+layout, at page load too; nothing is focused under the start screen
+(`startScreenUp`) or the LOG window (`modalUp`). `P.visible` then means
+"the CW bar is visible" (a MutationObserver on its class); hidden under
+FUNC / GAIN (`cwBarSuspended`) the keyer goes on, closed it stops. On
+phone the same element stands alone at the bottom of `#scopeArea`, opened
+from the CONTEST tag; a mode change in mid-contest carries it across
+(`P.dockShown`, the state one 300 ms tick ago, since `updateMode` hides
+the CW bar before the tick sees the new mode). `closeOtherModes('cw')`
+leaves a docked panel alone (`contestKeyerDocked()`), `resizeCanvases()`
+skips a docked `#contestBar` (it is counted with the CW bar), and
+`focusCwInput()` hands the focus to `contestKeyerFocus()`.
+**A decoded callsign pressed fills CALL** (`cw-decoder.js`: the contest
+entry line's through `contestKeyerSetCall` while docked, the QSO field
+otherwise). On `pointerdown`, not `click`: the text line is redrawn on
+every decoder pass and a redraw between press and release leaves a click
+with no span to land on. The pending tail is linked too, and a stroked
+call (`W1AW/1`, `N2IC/P`, `callIn`); the call we are on the air with is
+not (`ownCall`: the contest's while docked).
+**One message editor.** `openMacroEditor({title, hint, text, upper,
+defaultText, onSave, onClear, onClose})` in both `index.html` is
+`#cwMacroEditor`, one key at a time, for the CW bar, the RTTY bar and the
+contest keys. `defaultText` shows DEFAULT, which puts the key's stock
+message back in the box (SAVE keeps it): the contest keys pass their line
+of `DEFAULT_MC_*`, the RTTY bar its `DEFAULT_MACROS` slot, the CW bar
+its line of `CW_DEFAULT_MACROS` (`macro-lines.js`, `cwDefaultMacroLine`). In the contest rows EDIT then a key (button
+or F key), a right click or a long press opens it on that key of the set on
+screen as one `Label,text` line (`editKey`; a voice message keeps its
+case). SETUP (Alt+K) is the old editor window: voice, clips, options and a
+whole set as `.mc` text (DEFAULT MESSAGES there restores the whole set).
+**The regular CW bar's macros answer to the F keys**: slot n is Fn
+(`data-fkey`, F1-F4 and F6-F10). Slot 5 is EDIT/SET, so **F5 stays the
+browser's reload: a reload reflex must not put a message on the air**. The
+handler (capture phase, `initCWHandlers`) acts only while the bar is up
+outside the contest layout and the event's target is the bar or the body.
+- **RTTY** (2026-12-08): `keyerForMode` says `rtty` in RTTY / RTTY-R and
+  whenever the RTTY bar is open or suspended (AFSK keeps the rig on LSB).
+  The rows dock in `#rttyBar` exactly as in the CW bar (`sync()` / `dockHost()`,
+  `P.docked` is the host bar; `#rttyBar.contest-state` hides its CALL row,
+  macro keys, compose row, LOG QSO and STOP; `closeOtherModes('rtty')` leaves
+  them alone). A third message set, `rtty` (`DEFAULT_MC_RTTY`: the exchange
+  twice, `!` in the S&P F2 only, since Run's Enter is F5 + F2), server
+  `[Contest] RttyRun1..12` / `RttySP1..12`, an RTTY tab in SETUP. Expansion
+  form `rtty`: text like CW but no cut numbers and no 5NN (an N would shift
+  ITA2 for nothing), serials with three digits. It sends through
+  `RttyPanel.contest` (`rtty-panel.js`): `send(text)` queues on the open
+  channel (a CR LF first when it opens one) and resolves when the text's last
+  character is in the audio, so a stack is one over; the channel ends 60 ms
+  after the last message unless held (`{TX}`); the Ctrl+K box types into a
+  held channel (`type`, `backspace`, `release` on Enter). A decoded call
+  pressed in the RTTY text fills CALL (`pointerdown`, own call not linked).
+  Catalogue: CQ WW RTTY (`stdx`: state from W/VE, `DX` logged and never
+  sent, Cabrillo writes DX for a DX station via `rcvdFill`), CQ WPX RTTY,
+  ARRL RTTY Roundup (`stser`: a state, or `#` for the DX side's serial;
+  `sendsSerial()`). Test: `tests/contest_rtty_browser.mjs` (two Standalone
+  virtual rigs, A works a QSO, B decodes it; the listening page is fed quiet
+  noise between overs, since the virtual rig sends no audio on a quiet air
+  and the decoder settles a character only with audio after it). Not yet
+  proven on the air.
+- `resources/web-shared/contest-keyer.mjs` is the behaviour, pure and tested
+  under node (`tests/contest_keyer_sim.mjs` via `tests/test_contest_keyer.py`):
+  two message stores in N1MM `.mc` text (`Label,text`, 12 Run then 12 S&P
+  lines, positional like N1MM; `cw` = the N1MM generic CW file, `voice` =
+  the spoken phrasing), macro expansion in two forms (`ctx.form`: `cw` =
+  text for the rig's keyer, calls and numbers as written, `#` with leading
+  zeros (three digits keyed, two spoken: "zero one") then cut numbers per `cutNumbers` none/T/TN/ATN, `{SENTRSTCUT}` =
+  `5NN`, `~` dropped, `<` `>` warned; `voice` = phonetics: callsigns →
+  NATO with a short pause after each digit and after the whole call
+  ("Kilo one, Foxtrot Mike," — the letters flow, the digit lands, two calls
+  in a row stay apart; `tidySpoken` collapses the commas), a call spoken a
+  second time in the same message switches to the contest alternates
+  (`ALT_PHONETICS`, the user's list: America Florida Germany Honolulu Italy
+  Japan Kilowatt Mexico Ontario Portugal Radio United X-ray Yokohama
+  Zanzibar, other letters stay NATO: "Kilowatt one, Florida Mexico"), digit
+  groups digit by digit or natural, `[brackets]` spell a word,
+  2–3 letter capitals spelled, the CW abbreviations of an N1MM file — `cq tu
+  agn? nr? de 73` — spoken as a phone operator says them, English or Italian
+  from the voice's language), the contest being worked (`setSession()`: the
+  catalogue entry validates the received exchange for the ESM tables,
+  `{EXCH}` is the session's sent fields (voice: field by field through
+  `speakExchangeField`, **in phonetics**: a token of one to three letters
+  or of letters and digits is spelled like a call, "ENY" = Echo November
+  Yankee, "1D" = one Delta, never letter names and never a CW abbreviation,
+  since AR, SK and DE are sections; a name is a word, K / KW is
+  "Kilowatt"; `{GRID}` is in phonetics too), `{MYCALL}` its callsign, a contest
+  without a report has empty `{SENTRST}` and no SNT / RCVD boxes), the
+  **ESM tables** (Run: F1 / F5+F2 / F3+Log / F8 / F6 for dupes; S&P: F4 / F8
+  / F2+Log, Big Gun option; the corrected call precedes F3 when the call
+  changed after F5), stacking, `=` resend, `;` = F5+F2, `'` = F3+Log, repeat
+  CQ (pauses while a call is typed), Alt+W wipe with undo, serial numbers
+  reserved on first `#` and bumped on log (with the Call box empty `#` is the previous QSO's number, N1MM's rule, for the station just logged asking again: the exchange then trails the NR pill by one, on purpose), the Ctrl+K box (voice: each
+  completed word goes out at once), `speedStep` = voice rate ±10/5 % or the
+  rig's keyer ±2/1 WPM. `deps.keyer()` names the keyer for the rig's mode;
+  the pump sends through `deps.cw` or `deps.tx` + `deps.synth`; a message
+  queued for one keyer is dropped when the mode changes; 59 ↔ 599 defaults
+  follow the mode unless typed. Every dependency is injected, nothing in it
+  touches the DOM or audio.
+- `contest-panel.mjs` / `contest-panel.css` are the Entry window
+  (`#contestBar`, docked in the CW bar in CW and pinned to the bottom of
+  `#scopeArea` on phone, see above), the keys (F1–F12, Shift shows and sends the other set,
+  Alt+U Run/S&P, Ctrl+M ESM, Alt+R / Ctrl+R repeat, PgUp/PgDn speed, Ctrl+G
+  cut numbers, Alt+K editor with CONTEST / CUT NUMBERS and a CW / VOICE
+  message-set tab, Esc stops; Ctrl+W and F12 cannot be captured in Chromium,
+  so Alt+Shift+W is the hard wipe and WIPE is a button), persistence and the
+  two senders:
+  - **CW**: `CwSender` wraps the page's `cwKeyer` (`WfCwKeyer`, the CW bar's
+    instance, so its Icom dot table, 20-byte frames, sidetone and transcript
+    are reused): `sendText(text + ' ')`, done when the model's clock reaches
+    `base + nextTime`, Esc = `cut()`, `{TX}` = PTT held, WPM through
+    `clampCwSpeed` + `setCWSpeed`. Ctrl+K keys every character as typed, like
+    the CW bar's CHR mode. The rig keys itself (break-in), no PTT or mic.
+  - **Voice**: `VoiceTx`, one persistent pacer worklet per transmission that
+    posts tagged (`byte1 = 0x01`) 0x03 frames through `sendTxAudio`, keeps
+    posting silence between stacked messages so the single-writer rule keeps
+    the live mic muted, sends `enableMic true` first (mod input → USB/LAN, as
+    TUNE and FT8 do), keys PTT after ~100 ms of buffered audio, 200 ms of
+    lead silence, PTT off 300 ms after the last sample, `enableMic false`
+    only if the mic was off. **The TX AudioContext must be born in a user
+    gesture**: the host creates `digiTxCtx` only from the FT8/JS8/TUNE
+    buttons, so the panel calls `initDigiTxCtx()` + `resume()` (`armTxCtx`)
+    from every key press, pointerdown and on opening the window; a context created
+    after the asynchronous synthesis stays suspended under Safari's autoplay
+    policy and the pacer never runs (first bench on the IC-7300, 2026-10-24:
+    mod input switched, not one frame). A watchdog stops a transmission that
+    produces no chunk within 1.5 s and shows `AUDIO SUSPENDED` / `NO TX
+    AUDIO`. Both register as `activeDigiTxHalt`, so Esc, the padlock and
+    panel switches stop them. QSOs go through `addQsoLogEntry`, which carries
+    `stx` / `srx` / `exch` for the ADIF export; dupes are same call + band +
+    mode family (CW / phone / digital).
+  - Breadcrumbs: the panel writes `clientLog` lines to the server log
+    (`Web: client <ip> : contest: begin/end/warn ...`) so a phone or Mac on
+    the LAN can be diagnosed from the log.
+- `voice-tts.mjs` + `piper/`: Piper (VITS, ONNX) in a Worker on
+  onnxruntime-web (single-threaded SIMD build — the page is not cross-origin
+  isolated) with the piper-phonemize WASM (espeak-ng inside). The runtime is
+  vendored (`tools/vendor-piper.sh`, pinned); voices are downloaded on first
+  use from Hugging Face (`rhasspy/piper-voices`, overridable `voiceUrl`) and
+  cached in Cache Storage. `synth(text, {rate})` returns Float32 at 12 kHz;
+  a PCM cache makes repeats instant and the panel prewarms F1–F4.
+  `noise` / `noiseW` override the voice's own (noiseW 0 = the same timing
+  on every run). **The phonemizer is rebuilt every 40 calls** (`PHON_CALLS`,
+  `newPhonemizer`) and once on a failure, then the call is retried: it is a
+  `main()` program called again and again and died with "memory access out
+  of bounds" after 100-200 phrases in one page (2026-12-06), which a contest
+  with clips off would have reached.
+- **Clips** (`contest-clips.mjs`, the CLIPS tab of SETUP): calls, reports
+  and serials are spliced from one clip per letter word, like N1MM's letters
+  files. The keyer marks them in the spoken form: `⁅K 1 F M⁆` is a spelled
+  group, `⁅=K1FM|Kilo one, Foxtrot Mike,⁆` a **word clip** with what to say
+  without it (`parseSpoken` -> `{tts}` / `{clips}` / `{word, tts}`,
+  `assemble`; `plainSpoken` gives the fallback text). A word clip is a key of
+  2-16 characters of `A-Z 0-9 /` (file `w_<WORD>`, `/` as `-`; at most 200 on
+  the server, `kContestWordClips`), recorded or imported, never generated.
+  The keyer is told the set (`setWordClips`, from the store's index) and
+  emits the marker for the values of `*` / `{MYCALL}`, `!` / `{CALL}`, `#`,
+  `{SENTRST}`, `{GRID}` and for every plain word of a message or of ad-lib
+  text that equals one; case does not matter. **The server's clip index is
+  keyed by file name** (`K_alt`, `stroke`, `w_K1FM`) and the page's by key
+  (`K+`, `/`, `K1FM`): the server store translates (`clipKeyFromName` in
+  `setIndex` / `adoptIndex`); before that the alternates and `/` always read
+  as missing.
+- **The clip bench** (`clip-bench.mjs`): one recorder above the tiles. The
+  microphone is opened once per sitting (the page's `micStream` when it is
+  live, else `acquireMic()`), one AudioContext serves capture and playback
+  until the tab or the window is left, and RX is silent meanwhile
+  (`setRxHold` in both `index.html`, a second flag in `rxPlaybackGain()`;
+  the RX MUTED tag gives it back). The old recorder opened and closed the
+  device on every press, which was the bumps. A take ends on a second press,
+  0.7 s of silence after speech, or 6 s; the whole take is drawn with two
+  handles (pointer, or S / E and the arrows), proposed by `autoTrim` (floor
+  from the take's own quietest frames, speech = 30 ms above floor + 12 dB,
+  so a click or steady receiver noise is not speech; the old cut at 40 dB
+  under the peak found no silence with a receiver in the room). Space plays,
+  Enter saves (5 ms fades at the cuts, `cutClip`), R records again; IMPORT
+  takes a file; "SAVE goes to the next word" replaces RECORD ALL. Keys act
+  only while the bench has focus.
+- **Default letters are shipped, not generated**:
+  `resources/web-shared/contest-letters/<name>.wav` (52 clips, 12 kHz, about
+  0.9 MB, in `web.qrc` and `build-static.sh`), made once by
+  `tools/build-contest-letters.py` with Kokoro-82M (Apache-2.0, voice
+  `am_michael` at speed 1.3, model pinned by hash, downloaded to
+  `~/.cache/wfweb-tests/kokoro`). `generateClip` fetches the file and stores
+  it as the word's clip (`voice: letters-2`, `STOCK_LETTERS`: bump it when
+  the set changes and every station's default clips are replaced; recorded
+  clips never are). **Do not go back to making letters with the Piper
+  voice**: a sentence-trained voice cannot say a word on its own. "Mike."
+  came out in 170-335 ms and the operator heard "Life"; stretching it (the
+  length is flat up to a knee of its own per word, then grows) and cutting
+  it out of a carrier sentence were both tried and were no better (a local
+  Whisper, `faster-whisper` small, read back 30 / 31 / 26 of the 52 words,
+  45 of the Kokoro ones; it agreed with the operator's list of bad words,
+  so it is a usable instrument for this, 2026-12-06). The letters are
+  therefore in another voice than the free text, like an N1MM letters file.
+  English only: another language (`P.keyer.lang`, from the voice name) has
+  no shipped set and still gets the voice's own word.
+- **Free text is spoken from shipped clips too** (same script and voice,
+  `contest-letters/phrases.json`: `phrases` (the default messages' wording
+  whole: `p_*.wav`), `words` (a contest vocabulary, `v_*.wav`), `ask` (a
+  word ending a question, `q_*.wav`), `letters` (letter names for "C T",
+  "Q S O": `l_*.wav`), `digits`). The splicer's `tts` callback asks
+  `stockPhrase(text)` -> `phrasePlan(text, table)` first: a whole phrase is
+  one clip, otherwise every word is its own clip (a run of single letters
+  as letters, a lone `a` / `I` as the word, the last word of a question in
+  its asking form, 150 ms at a comma, 250 at an end of sentence), and a
+  piece with **any** word outside the vocabulary has no plan
+  (`phraseMissing` / `spokenMissing` name the words). **One voice per
+  station, strict** (the operator's decision, 2026-12-07: an edited message
+  came out in the Piper voice, and two voices in one contest confuse the
+  other end). `strict()` in `contest-panel.mjs` = clips on ("Speak from
+  clips (one voice)", SETUP > CLIPS) and the shipped English set: the
+  splicer's `tts` callback then never calls Piper, it throws `noClip` and
+  the message is not sent (`NO CLIP: <WORD>` in the status, "speech failed"
+  in the log); the key editor refuses such a message on SAVE and names the
+  words (`onSave` returning a string keeps `#cwMacroEditor` open with it as
+  the hint), SETUP's SAVE lists them, and the key is drawn `.nosay`. The
+  ways out are the operator's: other wording, a word clip recorded for the
+  word (ADD WORD), or clips off, where the Piper voice says everything,
+  calls included, as one sentence. `warmVoice()` is the one place the voice
+  is got ready: strict loads `phrases.json` and no Piper model at all.
+  **Do not bring back a per-piece fall-back to Piper**. Another language
+  has no shipped set and is the Piper voice's throughout. `phraseKey` ignores case, spacing,
+  `, . ; : !` and a leading `?` (the end of a spelled call before it: "{MYCALL}?
+  contest" left "? contest", which matched nothing). Speed 1.3 is the
+  operator's choice (Whisper 49 / 52 on the letters at 1.3, 45 at 1.0). Some
+  words alone come out clipped at 1.3 and use another speed or a "!"
+  (`WORD_SPEED`, `SAY_WORD`); "are", "copied", "how", "the", "us", "thank"
+  never read back right and are not in the vocabulary. Whisper on a lone
+  short word is a noisy judge (homophones, function words): a miss is a
+  word to listen to, not proof. **A change to `DEFAULT_MC_VOICE` needs its
+  wording in `PHRASES`** (`contest_clips_sim.mjs` fails otherwise); after
+  any regeneration bump `STOCK_LETTERS` and refresh the `contest-letters/`
+  lines of `web.qrc` (`test_default_letter_clips_are_shipped` checks them).
+  About 3.4 MB in all.
+- **The model does not ask.** Whatever the punctuation or intonation mark,
+  `am_michael` ends "Again?" 4 to 7 semitones below where it began, and on
+  the air it was a statement (the operator, 2026-12-08). The generator
+  therefore draws the rise itself (`rising()`: Praat overlap-add
+  resynthesis through `praat-parselmouth`, the last 300 ms up to 1.8 times
+  the median pitch) on the question phrases (`RISE_PHRASES`) and every
+  `q_` word. `--only a,b` regenerates the named clips alone. The default
+  voice messages ask with `again???`, `your number again???`, `your call
+  again???` (F8-F10), each one shipped clip: **a default message's wording
+  is a whole phrase clip, never spliced from words**. `phraseKey` folds
+  `???` to `?`.
+- **The speed control works on clips** (`timeStretch` in
+  `contest-clips.mjs`: WSOLA, 30 ms frames, pitch kept; in `synthOnce` the
+  one voice has the whole assembled message stretched, gaps included; next
+  to a Piper voice only the clips and the gaps are, Piper takes the rate
+  itself). Clips play as recorded at 100 %.
+- Tests: `contest_clips_sim.mjs`, `contest_keyer_sim.mjs`,
+  `clip_bench_browser.mjs` (Standalone virtual rig, Chromium's fake
+  microphone: one mic session for four takes, RX held and restored, trim by
+  keys, IMPORT, word clips on the air), all via `test_contest_keyer.py`;
+  `test_contest_clips_server.py`; `voice_tts_smoke.mjs` (300 phonemize
+  calls).
+- Configuration (`voice: {run, sp}`, `cw: {run, sp}`, `cutNumbers`, `voiceName`, `voiceUrl`,
+  `rate`, `esm`, `bigGun`, `workDupes`, `repeatMs`, `numbers`): server build
+  in the settings file under `[Contest]`, pushed as `rigInfo.contestKeyer`,
+  changed with `setContestKeyer` and broadcast as `contestKeyerChanged` (the
+  page's `contestKeyerPersist` / `contestKeyerAdopt` hooks; a set that
+  arrives before the module runs waits in `pendingContestKeyer`; twelve
+  empty messages mean "never stored", the page keeps its defaults and pushes
+  them); REST `GET/PUT /api/v1/contest/keyer`. Standalone: `localStorage
+  wfContestKeyer`. The TX level is per browser (`wfContestTxLevel`).
+- Never key the real radio from a test: the benches are the standalone
+  virtual rig (CW through the virtual rig's keyer buffer, voice with
+  `/voice-tts.mjs` stubbed or the real Piper) and the testrig server.
+- **Shared Station**: the keyer's set is the operator's, changed as the
+  contest goes, not station configuration like the CW macros: `setContestKeyer` and the REST writes (`/api/v1/contest/keyer`,
+  `/contest/clips/`) are Tx level and need the seat; `setContestKeyer` is
+  TX-inhibit exempt (it transmits nothing). `clientLog` is Control and
+  seat-exempt, sent with `sendQuiet`, its text cleaned to one line. The
+  page's automatic push of defaults goes through `contestKeyerPersist(cfg,
+  auto)` -> `sendQuiet`. The panel asks before it keys: the voice path stops
+  when `send({enableMic})` answers `false`, the CW path asks `sendRefused`
+  (`txRefused`) before the keyer model runs; what only the server knows (TX
+  inhibit, a closed band, the seat lost mid-message) comes back as `denied`
+  / `seatLost`, which the page hands to `window.contestKeyerRefused()`.
+  `{MYCALL}` is the session's callsign (an admin's to set), else
+  `App.callsign.get()`, which under `--shared` is the on-air call. The voice key is **not** `digital: true`: it is speech, COMP and the
+  rig's TX filter stay as the operator set them.
+
+### Contest sessions: catalogue, own logs, contest callsign, the way in
+Asked for on 2026-12-06 ("not even close to being ready to ship": eight
+exchange *types* instead of contests, ARRL 160 impossible, QSOs into the
+station log, no Cabrillo, no contest call, a FUNC tile every user saw).
+- **A session is a contest being worked**: `{id, contest, title, callsign,
+  sent {field: value}, serialNext, cabrillo {...}, created, count}` with a
+  log of its own. At most one is **active**; `''` is the station log. Only
+  the Entry window logs into the active session's log; FT8, the CW bar's LOG
+  QSO and the top-bar LOG keep the station log. **Contest QSOs never go to
+  the station log by themselves**: COPY TO STATION LOG (two presses) is the
+  way (`/merge` on the server, `window.contestMergeStation` on Standalone,
+  whose station log still keeps only its newest 500).
+- **Catalogue** `resources/web-shared/contest-catalog.mjs`, data only:
+  `FIELDS` (serial, cqzone, section, state, grid, power, name, check,
+  precedence, fdclass...) each with a validator, a hint and a Cabrillo
+  width, and `CONTESTS` (`sent` fields, `rcvd` as a list of alternatives for
+  the two-sided contests, `rst: false` where no report is sent, `dupe`
+  `band` | `band-mode` | `once`, `cabrillo` = the `CONTEST:` line, empty on
+  the generic templates where the operator types it). `parseExchange`
+  reads the one EXCH box (N1MM style, "123 A 72 CT"); ARRL 160's DX side is
+  typed as section `DX`. **A new contest is one line there**; scoring and
+  multipliers are not modelled. Some Cabrillo names are from memory and say
+  so in the file. `contest-export.mjs` writes Cabrillo 3.0 and ADIF from a
+  session and its QSOs, in the page, for both builds.
+- **Store** `contest-store.mjs`, one interface, two backends (the SSTV
+  gallery pattern): `createServerStore` (REST `/api/v1/contest/sessions`,
+  `/active`, `.../log`, `/adif`, `/merge`; `qsoLogged` / `updateQso` /
+  `deleteQso` with `contest: <id>`; `contestSessions`, `contestQsoAdded` /
+  `Updated` / `Deleted` and `rigInfo.contestSessions` / `contestActive`
+  routed by the page to `window.contestSessionsAdopt` /
+  `contestSessionsMessage`) and `createIdbStore` (IndexedDB
+  `wfweb-contest`, active id in `localStorage wfContestActive[.vN]`,
+  BroadcastChannel). It keeps the active session's whole log and answers
+  the dupe question by the catalogue's rule. Server: `<id>.json` +
+  `<id>.adi` under `--contest-dir` / `ContestDir=` / `<data dir>/contests`
+  (`scripts/testrig.sh` passes `.testrig/contest_<i>`), each log a second
+  `Logbook`, opened on first use; `contestQsoAdd` stamps `stationCall` =
+  the session's callsign and `contestId`, moves `serialNext` past the
+  serial used; a removed session's files are renamed `.bak`. The keyer
+  counts its serial locally and takes the store's value by `max()` (an echo
+  on its way never takes a number back) unless the form set it
+  (`setSession(s, {reset: true})`).
+- **The way in** (`contest-log.mjs`, which owns the store; no markup in the
+  pages, identical in both builds): the LOG window's header gets a log
+  selector, `Station log` + the sessions + `New contest...`. Choosing a
+  session makes it active: `#digiLogModal.contest-log-on` hides the station
+  log's list and buttons and shows the contest's (rows with sent / received
+  exchange, edit in place, two-press delete, CABRILLO, ADIF, COPY TO STATION
+  LOG, EDIT CONTEST, ENTRY WINDOW). While a session is active, and only
+  then, `#contestTag` (`CONTEST · <title>`, inside `#scopeTags`) opens the
+  entry line (the CW bar in its contest layout, or the window on phone;
+  the CW bar has no CONTEST button);
+  `toggleContestBar()` with no session opens the LOG window instead;
+  `?m=CONTEST` goes through it. The session form (`#contestSessionForm`):
+  searchable contest list, name, callsign, one input per sent field, next
+  serial, the Cabrillo header; the contest of a log with contacts cannot be
+  changed. No `confirm()` / `prompt()` (the repeat-CQ interval is a row of
+  the Entry window now).
+- **Contest callsign**: the session's, used by the Entry window's keyer and
+  the contest log only; MY CALL and the on-air call are untouched. Under
+  `--shared` creating, editing, removing and merging a session is Admin
+  (its callsign is station identity) and never needs the seat;
+  `PUT /contest/active` and logging are Tx with the seat; QSOs carry the
+  account (`operatorCall`, `userId`) and are changed by who logged them or
+  an admin; a contest worked under a call that is not the station's is not
+  forwarded to the remote logger. Audit: `contest-new` / `-edit` /
+  `-remove` / `-open` / `-close` / `-merge`. **Contests are the accounts',
+  never a visitor's** (`contestSees`): a visitor let in by the anonymous
+  policy gets an empty session list in `rigInfo`, in `/radio/info` and from
+  `GET /contest/sessions`, 403 `{need: "account"}` on a session, its log
+  and its ADIF, and none of the `contestSessions` / `contestQso*`
+  messages, which go out through `contestSend`, **never `sendJsonToAll`**.
+  Until 2026-12-06 all of it went to every socket: the session with the
+  entrant's name, address and e-mail for the Cabrillo header, and every
+  contact, while the station log was already closed to visitors
+  (`test_contests_are_not_for_visitors`, and the visitor page at the end
+  of `contest_shared_browser.mjs`).
+- Tests: `tests/contest_catalog_sim.mjs`, `contest_store_sim.mjs` (both
+  stores, an in-memory IndexedDB), `contest_keyer_sim.mjs`,
+  `contest_browser.mjs` (Standalone virtual rig; with `WFWEB_CONTEST_URL`
+  the Server page on the IC-7300 mock) via `tests/test_contest_keyer.py`
+  and `tests/test_contest_sessions_server.py`; the shared-mode rules in
+  `tests/test_shared_logbook.py::test_contest_session_under_shared`.
+  **Not tested in a browser under `--shared`** (the page hides the admin
+  entries by `body.access-admin`), and the voice path has not been re-run
+  with the real Piper since October.
 
 ### Shared station callsign
 - One callsign in the gear dialog feeds CW, FT8/FT4, JS8, FreeDV Reporter, APRS, and
@@ -1853,6 +2371,27 @@ the server's state to a stall that is the server's (thread stacks on macOS).
 `receiveRigCaps` sets that one from the same signal on its own thread, and
 when it ran first a `--no-web` server never polled its rig
 (`test_rig_server_meters.py`, twice in some thirty CI job runs).
+
+**The commander's `rigCaps` is read from every thread with no lock**
+(main, web, queue, pty) through the pointer `rigCapsUpdated` hands out.
+Hold it as `const rigCapabilities *` (the compiler then picks the
+non-detaching overloads), never copy the struct or pass it by value
+(`haveRigID` / `discoveredRigID` take a const reference), and look up in the
+commander with `constFind` / `value`. The rig thread's by-value
+`emit haveRigID(rigCaps)` made `commands` shared for a moment, the web
+thread's `rigCaps->commands[funcKeySpeed]` (cwSpeedRange) detached it and
+freed the old data while the main thread's `initPeriodicPolling()` walked it:
+SIGSEGV 2 s after start on the bench, once (2026-11-22, read off the core).
+
+**`~webServer` takes the browsers' sockets off its slots before it deletes
+them** (`c->disconnect(this)`): a `QWebSocket`'s destructor closes the
+socket and emits `disconnected`, and `onWsDisconnected` -> `seatOnDisconnect`
+-> `applyOnAirCall` reached the RADE processor, deleted a few lines up when
+its thread finished (`deleteLater` on `QThread::finished` runs inside
+`wait()`; the pointers are now nulled there). Every stop of a `--shared`
+server with a browser connected died with SIGSEGV (three cores, 2026-11-18
+and 2026-11-22; `tests/test_shutdown_clients.py`). Nothing in the destructor
+may call back into the server's own slots.
 
 ## Workflow Rules
 

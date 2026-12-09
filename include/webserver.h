@@ -154,6 +154,10 @@ public slots:
     // Where received SSTV pictures are kept (--sstv-dir, SstvDir= in the
     // settings file, default <data dir>/sstv); runs once on the web thread.
     void configureSstvDir(const QString &sstvDirOverride);
+    // Where contest sessions and their logs are kept (--contest-dir,
+    // ContestDir= in the settings file, default <data dir>/contests); runs
+    // once on the web thread.
+    void configureContestDir(const QString &contestDirOverride);
     // --cert/--key (or Web/CertFile, Web/KeyFile): serve this certificate
     // instead of the generated self-signed one.  Must run before init().
     void configureTls(const QString &certFile, const QString &keyFile);
@@ -167,6 +171,8 @@ public slots:
     // packet TX gating and ALC meter polling stay coherent.
     void onRigCtlPtt(bool on);
     void onRigCtlCw(QString text);
+    // rigctld's set_powerstat, through the page's setPower command.
+    void onRigCtlPower(bool on);
 private slots:
     // HTTP
     void onHttpConnection();
@@ -334,6 +340,7 @@ private:
                            const QByteArray &body, const RequestContext &ctx);
     void handleSharedUsersRequest(QTcpSocket *socket, const QString &method, const QString &path,
                                   const QByteArray &body, const RequestContext &ctx);
+    QJsonArray sharedUsersJson() const;
     QJsonObject authMeJson(const RequestContext &ctx) const;
     QByteArray sessionCookieHeader(const QByteArray &token, bool secure) const;
     void closeSessionClients(const QByteArray &sessionHash, const QString &reason);
@@ -394,6 +401,8 @@ private:
                                    const RequestContext &ctx);
     void handleSharedConnectionsRequest(QTcpSocket *socket, const QString &method, const QString &path,
                                         const RequestContext &ctx);
+    void handleSharedAuditRequest(QTcpSocket *socket, const QString &method, const QUrlQuery &query,
+                                  const RequestContext &ctx);
 
     // --- the gate ------------------------------------------------------------
     Access::Role clientRole(QWebSocket *client) const;    // Admin in open mode
@@ -516,8 +525,63 @@ private:
     // every browser (#141).  applyCwMacros replaces the whole set, persists
     // it and pushes it to every client.
     void loadCwMacros();
-    void applyCwMacros(const QJsonObject &macros, const char *who);
+    // labels: { slot: label } for the key faces; a QJsonValue that is not an
+    // object (a client that sends no labels) keeps the labels there are.
+    void applyCwMacros(const QJsonObject &macros, const QJsonValue &labels, const char *who);
     QJsonObject cwMacrosJson() const;
+    QJsonObject cwMacroLabelsJson() const;
+    // Contest keyer (N1MM-style Entry window: Run / S&P function keys for
+    // the voice in phone modes and for the rig's CW keyer in CW, sent
+    // exchange, serial number, TTS and ESM options): [Contest] in the
+    // settings file, one configuration for every browser, same plumbing as
+    // the CW macros.  applyContestKeyer merges a partial object over the
+    // stored set, persists and broadcasts.
+    void loadContestKeyer();
+    void applyContestKeyer(const QJsonObject &keyer, const char *who);
+    QJsonObject contestKeyerJson() const;
+    // Contest clip library ("letters files"): short 12 kHz mono 16-bit WAV
+    // recordings of letters, digits and "stroke" that the page splices into
+    // spoken callsigns and serials, and of whole words (w_<WORD>).  Stored under <AppData>/contest-clips/
+    // as <name>.wav plus index.json, shared by every browser.
+    void loadContestClips();
+    QJsonObject contestClipsIndex() const { return contestClips_; }
+    bool putContestClip(const QString &name, const QByteArray &wav, const QString &source,
+                        const QString &voice, QString *error);
+    bool removeContestClip(const QString &name);
+    void rebuildContestClipsIndex();
+    static bool contestClipNameValid(const QString &name);
+    // Contest sessions: a contest being worked, with its own callsign, sent
+    // exchange, Cabrillo header and its own log file (<id>.json + <id>.adi
+    // under contestDir_).  At most one is active: the one the Entry window
+    // keys for and logs into; none = the station log.  What a contest *is*
+    // (exchange, dupes, Cabrillo) lives in the page's contest-catalog.mjs;
+    // the server stores and stamps.
+    struct ContestSession {
+        QString id, contest, title, callsign, created;
+        QJsonObject sent;       // field -> value, as the catalogue names them
+        QJsonObject cabrillo;   // header lines: operator, power, club, name, ...
+        int serialNext = 1;
+    };
+    static bool contestSessionIdValid(const QString &id);
+    QJsonObject contestSessionJson(const ContestSession &s) const;
+    QJsonObject contestSessionsJson() const;     // {type, sessions[], active}
+    void contestSessionsChanged();               // persist the active id, tell every browser
+    bool contestSees(const AccessPrincipal *who) const;                 // Shared Station: accounts, never a visitor
+    QJsonObject contestSessionsFor(const AccessPrincipal *who) const;   // contestSessionsJson(), or none for a visitor
+    void contestSend(const QJsonObject &obj);    // to the browsers that may see the contests
+    bool contestSessionFill(ContestSession &s, const QJsonObject &in, QString *error) const;
+    bool contestSessionSave(const ContestSession &s);
+    Logbook *contestLog(const QString &id) const;   // opened on first use; nullptr = no such session
+    QString contestIdFor(const ContestSession &s) const;   // ADIF CONTEST_ID
+    void contestSetActive(const QString &id, const AccessPrincipal *who);
+    bool contestSessionRemove(const QString &id, const AccessPrincipal *who);
+    bool contestQsoAdd(const QString &session, QsoRecord &r, const AccessPrincipal *who);
+    bool contestQsoUpdate(const QString &session, const QString &id, QsoRecord r, const AccessPrincipal *who);
+    bool contestQsoRemove(const QString &session, const QString &id, const AccessPrincipal *who);
+    void handleContestSessionsRequest(QTcpSocket *socket, const QString &method, const QString &path, const QByteArray &body);
+    // Validates RIFF/WAVE, PCM 1, mono, 16-bit, 12000 Hz; returns the length
+    // of the data chunk in milliseconds, or -1 with `error` set.
+    static int contestClipWavMs(const QByteArray &wav, QString *error);
     std::unique_ptr<QSettings> openSettings() const;
     // Station logbook (see logbook.h).  These wrap the Logbook mutations
     // with the WebSocket delta events and the WSJT-X emission.
@@ -579,7 +643,7 @@ private:
     // A transmission with no key of its own (CW through the rig's keyer,
     // packet and APRS frames, a tune): a "tx" line in the audit log, at most
     // one a minute per account and kind.
-    void auditOnAir(const QString &kind, const QString &who);
+    void auditOnAir(const QString &kind, const QString &who, const QString &userId = QString());
     QHash<QString, qint64> onAirAudited_;
     QString onAirApplied_;
     QString onAirAppliedBy_;
@@ -617,7 +681,7 @@ private:
     QWebSocketServer *wsServer = nullptr;
     QList<QWebSocket *> wsClients;
     cachingQueue *queue = nullptr;
-    rigCapabilities *rigCaps = nullptr;
+    const rigCapabilities *rigCaps = nullptr;
     QTimer *statusTimer = nullptr;
     QMimeDatabase mimeDb;
     bool rigPoweredOn = true;
@@ -807,9 +871,18 @@ private:
     QTimer *modemLanTxTimer = nullptr;
     QElapsedTimer modemLanTxClock;
     qint64 modemLanTxSent = 0;      // bytes sent since the clock started
-    bool modemLanTxLogged = false;  // one line per mic session
-    int modemLanTxSlices = 0;       // sent this session, for the closing log line
+    bool modemLanTxLogged = false;  // one line per over (or mic session)
+    int modemLanTxSlices = 0;       // sent this over, for the closing log line
     int modemLanTxStarts = 0;       // clock starts: 1 + the times it ran dry
+    int modemLanTxKeyDowns = 0;     // PTT-ons: a delayed unkey resets only its own over
+    // The drain's own timing, per over, for the log (#167): the longest gap
+    // between two ticks, the furthest it fell behind the wall clock, and the
+    // ticks that came later than the catch-up can make up in one go.
+    qint64 modemLanTxLastTick = -1;
+    int modemLanTxMaxGapMs = 0;
+    int modemLanTxMaxLagMs = 0;
+    int modemLanTxSlowTicks = 0;
+    int modemLanTxLagMs() const;    // how far the slices sent trail the clock
     int lanTxChunkBytes() const;    // 20 ms of mono PCM at the rig rate
     void modemLanTxQueue(const QByteArray &pcm);
     void modemLanTxReset();
@@ -823,6 +896,43 @@ private:
     QString reporterCallsign;
     QString reporterGrid;
     QMap<int, QString> cwMacros_;       // slot (1..10) -> macro text
+    QMap<int, QString> cwMacroLabels_;  // slot -> the key's label (only slots with text)
+    struct ContestKeyerConfig {
+        QStringList voiceRun, voiceSp;  // 12 voice messages each, N1MM .mc form "Label,text"
+        QStringList cwRun, cwSp;        // 12 CW keyer messages each
+        QStringList rttyRun, rttySp;    // 12 RTTY messages each (AFSK through the RTTY bar)
+        QString cutNumbers = QStringLiteral("none");   // none | T | TN | ATN
+        QString voiceName = QStringLiteral("en_US-lessac-low");   // Piper voice key
+        QString voiceUrl;               // empty = built-in Hugging Face URL
+        int rate = 100;                 // percent
+        bool esm = true;
+        bool bigGun = false;
+        bool workDupes = true;
+        bool clips = true;              // splice callsigns from the clip library
+        int repeatMs = 3000;
+        QString numbers = QStringLiteral("digits");   // digits | natural
+        // Not QList::operator==: Qt 5.15's uses stdext::make_checked_array_iterator
+        // under MSVC, which the current MSVC STL no longer has (C2653, CI 2026-12-09).
+        static bool same(const QStringList &a, const QStringList &b) {
+            if (a.size() != b.size()) return false;
+            for (int i = 0; i < a.size(); ++i) if (a.at(i) != b.at(i)) return false;
+            return true;
+        }
+        bool operator==(const ContestKeyerConfig &o) const {
+            return same(voiceRun, o.voiceRun) && same(voiceSp, o.voiceSp) && same(cwRun, o.cwRun) && same(cwSp, o.cwSp)
+                && same(rttyRun, o.rttyRun) && same(rttySp, o.rttySp)
+                && cutNumbers == o.cutNumbers && voiceName == o.voiceName && voiceUrl == o.voiceUrl
+                && rate == o.rate && esm == o.esm && bigGun == o.bigGun && workDupes == o.workDupes && clips == o.clips
+                && repeatMs == o.repeatMs && numbers == o.numbers;
+        }
+    };
+    ContestKeyerConfig contestKeyer_;
+    QString contestClipsDir_;
+    QJsonObject contestClips_;          // name -> {source, voice, ms, updated}
+    QString contestDir_;                // contest sessions and logs; empty = unavailable
+    QMap<QString, ContestSession> contestSessions_;
+    QString contestActive_;             // session id, empty = the station log
+    mutable QHash<QString, QSharedPointer<Logbook>> contestLogs_;   // opened on first use
     bool reporterEnabled = false;       // FreeDV Reporter toggle
     bool pskReporterEnabled = false;    // pskreporter.info toggle (FT8/FT4)
     bool digiActive = false;            // browser DIGI panel open (FT8/FT4)

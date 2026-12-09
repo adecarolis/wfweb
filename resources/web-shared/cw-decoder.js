@@ -329,10 +329,20 @@
         const resizeObserver = new ResizeObserver(() => setupCanvasSizing());
         if (canvas) resizeObserver.observe(canvas);
 
-        // Callsign click: populate QSO field (event delegation on stable container)
-        for (const id of ['cwDecoderText', 'cwDecoderTextGg']) document.getElementById(id)?.addEventListener('click', function(e) {
+        // A decoded callsign pressed: in a contest it goes into the entry
+        // line's CALL (contest-panel.mjs, docked in this bar), otherwise into
+        // the QSO field.  On pointerdown, not click: the text is redrawn on
+        // every decoder pass, and a redraw between the press and the release
+        // leaves a click with no span to land on.  preventDefault keeps the
+        // keyboard where it was.
+        for (const id of ['cwDecoderText', 'cwDecoderTextGg']) document.getElementById(id)?.addEventListener('pointerdown', function(e) {
             const span = e.target.closest('.cw-decoded-call');
             if (!span) return;
+            e.preventDefault();
+            if (typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked()) {
+                if (typeof window.contestKeyerSetCall === 'function') window.contestKeyerSetCall(span.dataset.call);
+                return;
+            }
             const qsoInput = document.getElementById('cwQsoInput');
             if (qsoInput) {
                 qsoInput.value = span.dataset.call;
@@ -867,14 +877,34 @@
     // tail follows in a dimmer colour and is redrawn on every pass.
     // Words matching callsign format (and differing from CALL field) become clickable links
     // Decoded text as HTML: callsigns (other than the CALL field) become links.
+    // The call we are on the air with is not one to work: the contest's
+    // while its rows are in this bar, MY CALL otherwise.
+    function ownCall() {
+        if (typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked() && typeof window.contestKeyerState === 'function') {
+            const st = window.contestKeyerState();
+            if (st && st.myCall) return String(st.myCall).toUpperCase();
+        }
+        return (document.getElementById('cwCallInput')?.value || '').trim().toUpperCase();
+    }
+    // A word with a stroke is a call when exactly one of its parts is one and
+    // the others are a short prefix or suffix (W1AW/1, F/K1FM, DL1ABC/P).
+    function callIn(word) {
+        if (word.indexOf('/') < 0) return isCallsign(word) ? word : '';
+        const parts = word.split('/');
+        if (parts.length > 3 || parts.some(p => !p || p.length > 8)) return '';
+        const calls = parts.filter(isCallsign);
+        if (calls.length !== 1) return '';
+        return parts.every(p => p === calls[0] || p.length <= 4) ? word : '';
+    }
     function renderDecoded(text) {
-        const myCall = (document.getElementById('cwCallInput')?.value || '').trim().toUpperCase();
-        // Split on runs of alphanumeric chars (preserving separators between them)
-        const parts = text.split(/([A-Z0-9]+)/);
+        const myCall = ownCall();
+        // Split on runs of alphanumeric chars and strokes (preserving separators between them)
+        const parts = String(text || '').split(/([A-Z0-9/]+)/);
         let html = '';
         for (const part of parts) {
-            if (/^[A-Z0-9]+$/.test(part) && isCallsign(part) && part !== myCall) {
-                html += `<span class="cw-decoded-call" data-call="${part}">${part}</span>`;
+            const call = /^[A-Z0-9/]+$/.test(part) ? callIn(part) : '';
+            if (call && call !== myCall) {
+                html += `<span class="cw-decoded-call" data-call="${call}">${call}</span>`;
             } else {
                 html += escapeHtml(part);
             }
@@ -898,7 +928,8 @@
         let html = renderDecoded(decoderState.textBuffer);
 
         if (decoderState.pendingText) {
-            html += '<span class="cw-pending">' + escapeHtml(decoderState.pendingText) + '</span>';
+            // The pending tail can be pressed too: in a pile-up three seconds is long.
+            html += '<span class="cw-pending">' + renderDecoded(decoderState.pendingText) + '</span>';
         }
         inner.innerHTML = html;
         container.scrollLeft = container.scrollWidth;
@@ -1128,6 +1159,7 @@
     window.CWDecoder = {
         init: init,
         get state() { return decoderState; },
+        redraw: () => updateText(),      // tests: draw the text line from the state
         // 'auto' | 'deepcw' | 'ggmorse'; takes effect the next time the decoder starts.
         preferEngine(pref) { try { if (pref === 'auto') localStorage.removeItem(ENGINE_KEY); else localStorage.setItem(ENGINE_KEY, pref); } catch (e) {} },
         get slowTickMs() { return slowTickMs; },

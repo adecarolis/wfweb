@@ -294,6 +294,37 @@ https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 
 
 ================================================================================
+Piper text-to-speech runtime — MIT, with espeak-ng — GPL-3.0-or-later
+https://github.com/rhasspy/piper
+https://github.com/rhasspy/piper-phonemize
+https://github.com/espeak-ng/espeak-ng
+================================================================================
+
+The contest keyer's voice (resources/web-shared/voice-tts.mjs) runs Piper
+voices in the browser on ONNX Runtime Web (MIT, above; a second copy of the
+runtime is vendored with it).  The phonemizer is piper-phonemize (MIT,
+Copyright (c) 2023 Michael Hansen) built together with espeak-ng
+(GPL-3.0-or-later, the license of wfweb itself: see LICENSE) into
+resources/web-shared/piper/piper_phonemize.{js,wasm,data}, unmodified from the
+npm package @diffusionstudio/piper-wasm 1.0.0.  Sources, versions and hashes
+are in resources/web-shared/piper/README-vendoring.md; the license texts ship
+next to the files as LICENSE.piper-phonemize, COPYING.espeak-ng and
+LICENSE.onnxruntime.  Voice models are not shipped: the browser downloads the
+one the operator picks from https://huggingface.co/rhasspy/piper-voices, each
+under the license its model card states.
+
+================================================================================
+Contest keyer voice clips — generated with Kokoro-82M (Apache-2.0)
+https://huggingface.co/hexgrad/Kokoro-82M
+================================================================================
+
+The recordings under resources/web-shared/contest-letters/ (phonetic letters,
+digits, a contest vocabulary and whole phrases) are synthetic speech made once
+by tools/build-contest-letters.py with the Kokoro-82M model (Apache License
+2.0, voice am_michael) through the kokoro-onnx package.  The model itself is
+not shipped.
+
+================================================================================
 GNU Affero General Public License v3.0 — full text (applies to the DeepCW model)
 ================================================================================
 

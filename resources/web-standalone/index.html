@@ -534,6 +534,9 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     box-sizing: border-box;
     text-transform: uppercase;
 }
+#cwMacroEditor .editor-hint.warn { color: var(--warn, #fa0); }
+#cwMacroEditor #cwMacroDefault { display: none; }
+#cwMacroEditor.has-default #cwMacroDefault { display: block; }
 #cwMacroEditor .editor-buttons {
     margin-top: 12px;
     display: flex;
@@ -584,6 +587,7 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
         height: 50px;
         font-size: 12px;
     }
+    #cwMacroEditor .editor-dialog { max-height: none; }
     #cwMacroEditor .editor-buttons button {
         padding: 8px 4px;
         font-size: 10px;
@@ -779,7 +783,7 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     .cw-callsign-row { padding: 3px 6px; gap: 4px; }
     .cw-callsign-label { font-size: 10px; }
     .cw-callsign-input { font-size: 12px; padding: 5px 4px; max-width: 120px; min-height: 28px; box-sizing: border-box; min-width: 0; flex: 1 1 0; }   /* shrink to leave PADDLE room */
-    .cw-paddle-btn { padding: 5px 5px; font-size: 10px; min-height: 28px; }
+    .cw-paddle-btn, .cw-macro-edit-btn { padding: 5px 5px; font-size: 10px; min-height: 28px; }
 }
 .cw-speed-ctrl {
     display: flex;
@@ -911,6 +915,7 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     text-transform: uppercase;
 }
 .cw-paddle-btn { margin-left: auto; flex: 0 0 auto; }
+.cw-macro-edit-btn { flex: 0 0 auto; }
 .cw-callsign-input:focus {
     outline: none;
     background: #002a00;
@@ -943,20 +948,21 @@ body.meter-needle #meterCanvas { width: auto; height: 128px; aspect-ratio: 611 /
     color: #333;
     font-style: italic;
 }
-.cw-macro-btn.editable {
-    border: 2px solid #ff0;
-    animation: pulse-border 1.5s ease-in-out infinite;
+/* The F key that sends it (slot n is Fn).  The face is the key's label,
+   or its message with [CALL] / [QSO] filled in when it has none. */
+.cw-macro-btn[data-fkey]::before {
+    content: attr(data-fkey);
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-style: normal;
+    color: var(--text-faint);
+    margin-right: 5px;
+    flex: none;
 }
-.cw-macro-btn.edit-set-btn {
-    background: var(--mode-accent-bg);
-    border: 1px solid var(--mode-accent-dim);
-    color: var(--mode-accent-dim);
-    font-size: 10px;
-}
-.cw-macro-btn.edit-set-btn.editing {
-    background: var(--mode-accent-dim);
-    color: var(--on-accent);
-}
+.cw-macro-btn { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* contest-panel.css pulses its keys in edit mode with this */
+/* EDIT pressed: the next macro key pressed is edited, not sent. */
+#cwBar.macro-editing .cw-macro-btn { border: 2px solid #ff0; animation: pulse-border 1.5s ease-in-out infinite; }
 @keyframes pulse-border {
     0%, 100% { border-color: #ff0; }
     50% { border-color: #aa0; }
@@ -2424,6 +2430,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <!-- RTTY bar styles — resources/web-shared/rtty-panel.css, both builds. -->
 <link rel="stylesheet" href="rtty-panel.css">
 <link rel="stylesheet" href="sstv-panel.css">
+<link rel="stylesheet" href="contest-panel.css">
 </head>
 <body>
 <!-- Start screen (CSS: theme.css, "START SCREEN"; the .splash-* intro pieces
@@ -2834,6 +2841,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
                 <span class="cw-callsign-label">QSO:</span>
                 <input type="text" id="cwQsoInput" class="cw-callsign-input wf-field" maxlength="10" placeholder="">
                 <button id="cwPaddleBtn" class="cw-paddle-btn wf-btn" title="Paddle: keyer options (iambic A / B, swap) and the adapter it comes through -- a MIDI controller's paddle jack or a USB keyboard adapter (VBand).">PADDLE</button>
+                <button id="cwMacroEditBtn" class="cw-macro-edit-btn wf-btn" title="Edit a macro key: press EDIT, then the key (or right-click the key, or hold it)">EDIT</button>
             </div>
 
             <div class="cw-display" id="cwDisplay"></div>
@@ -3018,12 +3026,13 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
         <!-- Macro editor popup -->
         <div id="cwMacroEditor" class="overlay" style="display:none;">
             <div class="editor-dialog">
-                <div class="editor-title">Edit Macro Button</div>
-                <div class="editor-hint">Use [CALL] and [QSO] as placeholders</div>
-                <textarea id="cwMacroText"></textarea>
+                <div class="editor-title" id="cwMacroTitle">Edit Macro Button</div>
+                <div class="editor-hint" id="cwMacroHint">Use [CALL] and [QSO] as placeholders</div>
+                <textarea id="cwMacroText" spellcheck="false"></textarea>
                 <div class="editor-buttons">
                     <button id="cwMacroSave">SAVE</button>
                     <button id="cwMacroClear">CLEAR</button>
+                    <button id="cwMacroDefault" title="Put the default message of this key back in the box (SAVE to keep it)">DEFAULT</button>
                     <button id="cwMacroCancel">CANCEL</button>
                 </div>
             </div>
@@ -3241,6 +3250,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <script src="recorder.js"></script>
 <script src="rx-jitter.js"></script>
 <script src="cw-keyer.js"></script>
+<script src="macro-lines.js"></script>
 <script src="cw-paddle.js"></script>
 <script src="midi.js"></script>
 <script src="paddle-panel.js"></script>
@@ -4303,6 +4313,8 @@ function updateMode(mode) {
 // If a non-default panel is open, defer the bar via cwBarSuspended so it
 // reappears when the overlay closes.
 function autoOpenCwBarOnModeEntry() {
+    // (In a contest the CW bar opens in its contest layout: contest-panel.mjs
+    // docks the entry line and the F keys in it.)
     if (currentPanel === 'default') {
         renderCWOverlay();
     } else {
@@ -6055,6 +6067,9 @@ function renderFuncOverlay() {
             if (send({ cmd: 'setTxBandwidth', value: want }) !== false) updateTxBandwidth(want);
         }));
     }
+    // (No CONTEST tile: a contest is chosen in the LOG window, and while one
+    // is on the CW bar opens in its contest layout; on phone the Entry window
+    // opens from the CONTEST tag over the spectrum -- contest-log.mjs.)
 
     // Meter face: follow the radio, or force the tile bar / the needle
     grid.appendChild(makeFuncBtn('METER', meterStyle.toUpperCase(), meterStyle !== 'auto', function() {
@@ -7805,6 +7820,11 @@ function closeOtherModesInner(except) {
     if (except !== 'sstv' && window.SstvPanel && (SstvPanel.visible() || SstvPanel.state.suspended)) {
         SstvPanel.hide();
     }
+    // Docked in the CW or the RTTY bar, the contest rows are that bar's and stay with it.
+    var contestInCw = ((except === 'cw' || except === 'rtty') && typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked());
+    if (except !== 'contest' && !contestInCw && typeof window.contestKeyerVisible === 'function' && window.contestKeyerVisible()) {
+        window.toggleContestBar();
+    }
 }
 window.closeOtherModes = closeOtherModes;
 
@@ -8052,7 +8072,10 @@ function rxVolumeGain() { var f = rxVolume / 100; return f * f; }
 // What the RX playback gain is set to: VOL, or nothing while the paddle
 // sends (setRxPaddleMute).
 var rxPaddleMuted = false;
-function rxPlaybackGain() { return rxPaddleMuted ? 0 : rxVolumeGain(); }
+// ... and nothing while the clip bench of the contest keyer has the
+// microphone open (setRxHold): the receiver would be in every recording.
+var rxHeld = false;
+function rxPlaybackGain() { return (rxPaddleMuted || rxHeld) ? 0 : rxVolumeGain(); }
 function setRxVolume(pct, save) {
     rxVolume = Math.max(0, Math.min(100, Math.round(pct) || 0));
     if (audioGainNode && audioCtx) audioGainNode.gain.setTargetAtTime(rxPlaybackGain(), audioCtx.currentTime, 0.01);
@@ -8754,9 +8777,10 @@ function resizeCanvases() {
     // decoding. The bar caps itself at 65% of the area (CSS), so the scope
     // always keeps at least the top 35%.
     var availH = areaRect.height;
-    // (The RTTY bar docks the same way.)
-    ['cwBar', 'rttyBar'].forEach(function (id) {
+    // (The RTTY bar and the contest keyer dock the same way.)
+    ['cwBar', 'rttyBar', 'contestBar'].forEach(function (id) {
         var dockedBar = document.getElementById(id);
+        if (dockedBar && dockedBar.classList.contains('docked')) return;   // inside the CW bar, counted with it
         if (dockedBar && !dockedBar.classList.contains('hidden')) {
             availH = Math.max(areaRect.height * 0.35, areaRect.height - dockedBar.getBoundingClientRect().height);
         }
@@ -9627,20 +9651,25 @@ var cwSentText = '';
 // The transcript (cwCharacters) and its timing belong to cwKeyer, below.
 
 // CW Macros
-var cwMacros = {}; // Macro templates for buttons
-var cwEditingMacro = null; // Currently editing macro index
-var cwEditMode = false; // Edit mode state
+var cwMacros = {};       // slot (1..10) -> message template
+var cwMacroLabels = {};  // slot -> the label on its key (optional)
+var CW_MACRO_SLOTS = 10;
 
 function loadCWMacros() {
     try {
         var saved = localStorage.getItem('cwMacros');
         if (saved) cwMacros = JSON.parse(saved);
+        var labels = localStorage.getItem('cwMacroLabels');
+        if (labels) cwMacroLabels = JSON.parse(labels);
     } catch(e) {}
+    // Never stored a CW macro: the keys as shipped (macro-lines.js).
+    if (!cwMacros || !Object.keys(cwMacros).length) { var d = cwDefaultMacros(); cwMacros = d.macros; cwMacroLabels = d.labels; }
 }
 
 function saveCWMacros() {
     try {
         localStorage.setItem('cwMacros', JSON.stringify(cwMacros));
+        localStorage.setItem('cwMacroLabels', JSON.stringify(cwMacroLabels));
     } catch(e) {}
 }
 
@@ -9660,50 +9689,88 @@ function substituteMacro(template) {
     return template.replace(/\[CALL\]/g, call).replace(/\[QSO\]/g, qso);
 }
 
-function toggleEditMode() {
-    cwEditMode = !cwEditMode;
-    var editBtn = document.getElementById('cwMacro5'); // Button 5 is EDIT/SET
-
-    if (cwEditMode) {
-        editBtn.classList.add('editing');
-    } else {
-        editBtn.classList.remove('editing');
-    }
-
-    // Update all macro button classes (except button 5 which is EDIT/SET)
-    for (var i = 1; i <= 10; i++) {
-        if (i === 5) continue; // Skip EDIT/SET button
-        var btn = document.getElementById('cwMacro' + i);
-        if (!btn) continue;
-
-        if (cwEditMode) {
-            btn.classList.add('editable');
-        } else {
-            btn.classList.remove('editable');
-        }
-    }
-}
-
 function updateMacroButtons() {
-    for (var i = 1; i <= 10; i++) {
-        if (i === 5) continue; // Skip EDIT/SET button
+    for (var i = 1; i <= CW_MACRO_SLOTS; i++) {
         var btn = document.getElementById('cwMacro' + i);
         if (!btn) continue;
-
         var template = cwMacros[i] || '';
-        if (template) {
-            btn.textContent = substituteMacro(template);
-            btn.classList.remove('empty');
-        } else {
-            btn.textContent = 'M' + i;
-            btn.classList.add('empty');
-        }
+        var text = template ? substituteMacro(template) : '';
+        btn.textContent = template ? (cwMacroLabels[i] || text) : '';
+        btn.classList.toggle('empty', !template);
+        btn.title = template ? 'F' + i + ': ' + text : 'F' + i + ' is empty: EDIT to set it';
     }
 }
 
-function showMacroEditor(index) {
-    cwEditingMacro = index;
-    document.getElementById('cwMacroText').value = cwMacros[index] || '';
+// The one message editor, one key at a time: the CW bar's macros, the RTTY
+// bar's (rtty-panel.js) and the contest F keys (contest-panel.mjs) all open
+// it through openMacroEditor({title, hint, text, upper, defaultText,
+// onSave(text), onClear(), onClose()}).  defaultText, when there is one,
+// shows DEFAULT, which puts it back in the box for SAVE to keep.
+var cwMacroEditorClient = null;
+function openMacroEditor(opts) {
+    cwMacroEditorClient = opts || null;
+    document.getElementById('cwMacroTitle').textContent = opts.title || 'Edit Message';
+    document.getElementById('cwMacroHint').textContent = opts.hint || '';
+    document.getElementById('cwMacroHint').classList.remove('warn');
+    document.getElementById('cwMacroText').value = opts.text || '';
+    document.getElementById('cwMacroEditor').classList.toggle('has-default', typeof opts.defaultText === 'string');
+    showMacroEditorDialog();
+}
+window.openMacroEditor = openMacroEditor;
+// EDIT in the CW bar, as in the contest keys and the RTTY bar: EDIT, then
+// the key to edit (a right click or a long press on the key does the same,
+// and so does pressing an empty key).  One line, label,message
+// (macro-lines.js); the label is optional.
+// EDIT stays on, key after key, until it is pressed again.
+// A right click or a 600 ms hold on a macro key edits it (the click that
+// ends the hold is swallowed: macroKeyLongPressed).
+function bindMacroKeyEdit(btn, edit) {
+    var timer = null;
+    btn.addEventListener('contextmenu', function(e) { e.preventDefault(); edit(); });
+    btn.addEventListener('pointerdown', function(e) {
+        if (e.button) return;
+        clearTimeout(timer);
+        timer = setTimeout(function() { timer = null; btn.dataset.longPressed = '1'; edit(); }, 600);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function(ev) {
+        btn.addEventListener(ev, function() { clearTimeout(timer); timer = null; });
+    });
+}
+function macroKeyLongPressed(btn) {
+    if (!btn.dataset.longPressed) return false;
+    delete btn.dataset.longPressed;
+    return true;
+}
+window.bindMacroKeyEdit = bindMacroKeyEdit;
+window.macroKeyLongPressed = macroKeyLongPressed;
+var cwMacroEditMode = false;
+function setCwMacroEditMode(on) {
+    cwMacroEditMode = !!on;
+    document.getElementById('cwBar').classList.toggle('macro-editing', cwMacroEditMode);
+    document.getElementById('cwMacroEditBtn').classList.toggle('active', cwMacroEditMode);
+}
+function editCwMacro(slot) {
+    openMacroEditor({
+        title: 'F' + slot + ' · CW macro',
+        hint: 'Label,message. The label is optional: with no comma the line is the message alone (write ,message when the message has a comma of its own). [CALL] and [QSO] are filled in.',
+        text: formatMacroLine(cwMacroLabels[slot], cwMacros[slot]),
+        defaultText: cwDefaultMacroLine(slot),
+        onSave: function(text) {
+            var m = splitMacroLine(String(text || '').replace(/[\r\n]+/g, ' ').toUpperCase());
+            if (m.text) cwMacros[slot] = m.text; else delete cwMacros[slot];
+            if (m.text && m.label) cwMacroLabels[slot] = m.label; else delete cwMacroLabels[slot];
+            saveCWMacros();
+            updateMacroButtons();
+        },
+        onClear: function() {
+            delete cwMacros[slot];
+            delete cwMacroLabels[slot];
+            saveCWMacros();
+            updateMacroButtons();
+        }
+    });
+}
+function showMacroEditorDialog() {
     document.getElementById('cwMacroEditor').style.display = 'flex';
     // Hide CW bar while editing to prevent overlap
     document.getElementById('cwBar').style.opacity = '0';
@@ -9713,10 +9780,14 @@ function showMacroEditor(index) {
 
 function hideMacroEditor() {
     document.getElementById('cwMacroEditor').style.display = 'none';
+    document.getElementById('cwMacroEditor').classList.remove('has-default');
+    document.getElementById('cwMacroHint').classList.remove('warn');
     // Restore CW bar
     document.getElementById('cwBar').style.opacity = '1';
     document.getElementById('cwBar').style.pointerEvents = 'auto';
-    cwEditingMacro = null;
+    var closed = cwMacroEditorClient && cwMacroEditorClient.onClose;
+    cwMacroEditorClient = null;
+    if (closed) closed();
 }
 
 // CW keyer.  The timing model, the pacing of the text to the radio's keyer
@@ -9876,15 +9947,15 @@ function cwStopRig() { cwKeyer.cut(); }
 // A controller's knob and buttons call the same functions as the page's own
 // controls; the MIDI window (FUNC > MIDI) holds the map. The paddle is text
 // entry: its keyer is heard at once through the CW bar's TONE, each decoded
-// character goes to the rig's keyer through cwKeyer like a typed one (one
-// character behind the fist), with no second tone for it. Timing lives in
+// word goes to the rig's keyer through cwKeyer like typed text (one word
+// behind the fist), with no second tone for it. Timing lives in
 // cw-paddle.js, coalescing of knob ticks in WfMidiTuner.
 // ------------------------------------------------------------
 var cwPaddle = new WfCwPaddle({
     dot: function() { return cwKeyer.dot(); },
     sidetone: cwSidetone,
-    onChar: function(ch) { cwKeyer.sendText(ch, { tone: false }); },
-    // The radio's own sidetone comes back a character late (it keys only
+    onText: function(text) { cwKeyer.sendText(text, { tone: false }); },
+    // The radio's own sidetone comes back a word late (it keys only
     // decoded text): cut the RX audio from the first element until that
     // echo has played out -- the radio's keying, the jitter buffer, margin.
     onRxMute: setRxPaddleMute,
@@ -9900,6 +9971,17 @@ function setRxPaddleMute(on) {
     g.setValueAtTime(g.value, t);
     g.linearRampToValueAtTime(rxPlaybackGain(), t + (on ? 0.003 : 0.03));   // out at once, back with a short fade
 }
+// RX playback held silent, with a ramp both ways so the hold itself is not
+// heard (clip-bench.mjs: the whole recording sitting, not each take).
+function setRxHold(on) {
+    rxHeld = !!on;
+    if (!audioGainNode || !audioCtx) return;
+    var g = audioGainNode.gain, t = audioCtx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(rxPlaybackGain(), t + 0.03);
+}
+window.setRxHold = setRxHold;
 var midi = new WfMidi();
 var midiTuner = new WfMidiTuner({
     getFreq: function() { return currentFreq; },
@@ -9921,8 +10003,9 @@ function midiPtt(on) {
 }
 
 // Paddle / key contacts: only in CW (outside it the rig's keyer sends
-// nothing); the first one opens the CW bar so the transcript shows. A
-// release always goes through so nothing stays latched.
+// nothing); the first one opens the CW bar so the transcript shows -- unless
+// the contest keyer is up, which keys through the same cwKeyer and must stay
+// open mid-QSO. A release always goes through so nothing stays latched.
 function midiCwContact(closed, fn) {
     var isCW = (currentMode === 'CW' || currentMode === 'CW-R');
     if (closed && !isCW) return;
@@ -10269,42 +10352,48 @@ function initCWHandlers() {
     loadCWMacros();
     loadCWCallsign();
 
-    for (var i = 1; i <= 10; i++) {
+    for (var i = 1; i <= CW_MACRO_SLOTS; i++) {
         var grid = i <= 5 ? document.getElementById('cwMacroGrid1') : document.getElementById('cwMacroGrid2');
         var btn = document.createElement('button');
         btn.id = 'cwMacro' + i;
-
-        // Button 5 (top right) is the EDIT/SET button
-        if (i === 5) {
-            btn.className = 'cw-macro-btn edit-set-btn wf-btn';
-            btn.textContent = 'EDIT/SET';
-            btn.addEventListener('click', toggleEditMode);
-        } else {
-            btn.className = 'cw-macro-btn empty wf-btn';
-            btn.textContent = 'M' + i;
-
-            // Click to edit (if in edit mode) or send (if not in edit mode)
-            btn.addEventListener('click', (function(index) {
-                return function() {
-                    if (cwEditMode) {
-                        // Edit mode - open editor
-                        showMacroEditor(index);
-                    } else {
-                        // Normal mode - send macro
-                        var template = cwMacros[index];
-                        if (template) {
-                            var text = substituteMacro(template);
-                            if (text) sendCWText(text + ' ');
-                        }
-                    }
-                };
-            })(i));
-        }
-
+        btn.className = 'cw-macro-btn empty wf-btn';
+        btn.dataset.fkey = 'F' + i;
+        btn.addEventListener('click', (function(index) {
+            return function() {
+                if (macroKeyLongPressed(this)) return;
+                var template = cwMacros[index];
+                if (cwMacroEditMode || !template) { editCwMacro(index); return; }
+                var text = substituteMacro(template);
+                if (text) sendCWText(text + ' ');
+            };
+        })(i));
+        bindMacroKeyEdit(btn, (function(index) { return function() { editCwMacro(index); }; })(i));
         grid.appendChild(btn);
     }
+    document.getElementById('cwMacroEditBtn').addEventListener('click', function() { setCwMacroEditMode(!cwMacroEditMode); });
 
     updateMacroButtons();
+
+    // The keyboard's F keys press the macro buttons: slot n is Fn, F1-F10
+    // (F5 is a macro too, by the operator's choice: it no longer reloads the
+    // page while the CW bar has the keyboard).  Only while the CW bar is up
+    // in its own layout (in a contest the F keys are the contest keyer's)
+    // and the keyboard is the bar's or nobody's.
+    document.addEventListener('keydown', function(e) {
+        var m = /^F([1-9]|10)$/.exec(e.key);
+        if (!m || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.repeat) return;
+        var bar = document.getElementById('cwBar');
+        if (bar.classList.contains('hidden') || bar.classList.contains('contest-state')) return;
+        if (document.getElementById('cwMacroEditor').style.display !== 'none') return;
+        if (typeof startScreenUp === 'function' && startScreenUp()) return;
+        var t = e.target;
+        if (t !== document.body && !bar.contains(t)) return;
+        var btn = document.getElementById('cwMacro' + m[1]);
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        btn.click();
+    }, true);
 
     // Callsign inputs - update buttons when changed
     document.getElementById('cwCallInput').addEventListener('input', function() {
@@ -10325,20 +10414,36 @@ function initCWHandlers() {
     // Macro editor buttons
     document.getElementById('cwMacroSave').addEventListener('click', function() {
         var text = document.getElementById('cwMacroText').value.trim();
-        if (text) {
-            cwMacros[cwEditingMacro] = text;
-        } else {
-            delete cwMacros[cwEditingMacro];
+        if (cwMacroEditorClient) {
+            // onSave may refuse: a string is why, shown in place of the hint
+            var saved = cwMacroEditorClient.onSave;
+            var refused = saved ? saved(text) : null;
+            if (typeof refused === 'string') {
+                var hint = document.getElementById('cwMacroHint');
+                hint.textContent = refused;
+                hint.classList.add('warn');
+                return;
+            }
+            hideMacroEditor();
+            return;
         }
-        saveCWMacros();
-        updateMacroButtons();
         hideMacroEditor();
     });
 
+    document.getElementById('cwMacroDefault').addEventListener('click', function() {
+        if (!cwMacroEditorClient || typeof cwMacroEditorClient.defaultText !== 'string') return;
+        var ta = document.getElementById('cwMacroText');
+        ta.value = cwMacroEditorClient.defaultText;
+        ta.focus();
+    });
+
     document.getElementById('cwMacroClear').addEventListener('click', function() {
-        delete cwMacros[cwEditingMacro];
-        saveCWMacros();
-        updateMacroButtons();
+        if (cwMacroEditorClient) {
+            var cleared = cwMacroEditorClient.onClear;
+            hideMacroEditor();
+            if (cleared) cleared();
+            return;
+        }
         hideMacroEditor();
     });
 
@@ -10348,6 +10453,7 @@ function initCWHandlers() {
 
     // Force uppercase in macro editor textarea
     document.getElementById('cwMacroText').addEventListener('input', function(e) {
+        if (cwMacroEditorClient && cwMacroEditorClient.upper === false) return;   // a voice message keeps its case
         var start = this.selectionStart;
         var end = this.selectionEnd;
         this.value = this.value.toUpperCase();
@@ -11285,8 +11391,7 @@ function digiRowSelect(el, ev) {
         var msgToMe = myCall && parts[0].toUpperCase() === myCall.toUpperCase();
         if (msgToMe) {
             digiQsoPartnerBusyWith = '';
-            var roundedSnr = Math.round(snr);
-            var ourSnrStr = (roundedSnr >= 0 ? '+' : '') + roundedSnr;
+            var ourSnrStr = digiReportText(snr);
             if (/\bRR73\b/i.test(msg) || /\bRRR\b/i.test(msg)) {
                 digiQsoState = 'RRR';
                 // RR73/RRR carries no report: keep the one we already have
@@ -11416,8 +11521,7 @@ function digiCqAutoAnswer(decodes, decodedSlotIndex) {
     digiQsoPartnerBusyWith = '';
     digiQsoState = 'ANSWERED';
     digiTheirReport = '';
-    var snr = Math.round(decode.snr || 0);
-    digiOurReport = (snr >= 0 ? '+' : '') + snr;
+    digiOurReport = digiReportText(decode.snr || 0);
     armMessageForQsoState(slotIndex);
     updateDigiMsgRows();
     return true;
@@ -11508,8 +11612,7 @@ function getDigiBaseMsgTexts() {
     // digiTheirReport = their report of our signal (used in Tx1.5 plain report, fallback)
     var rpt = digiOurReport || digiTheirReport || '';
     var rptNum = parseInt(rpt, 10);
-    if (isNaN(rptNum)) rptNum = 0;
-    var report = (rptNum >= 0 ? '+' : '') + rptNum;
+    var report = digiReportText(isNaN(rptNum) ? 0 : rptNum);
     var dash = '\u2014'; // em-dash placeholder when no DX
     var cq = digiCqText(myCall, myGrid);
     var q = dxCall ? digiQsoTexts(dxCall, myCall, myGrid, report) : null;
@@ -11860,8 +11963,7 @@ function handleDigiAutoQso(decodes, decodedSlotIndex) {
                 // Preserve their report to us
                 digiTheirReport = digiReportFromToken(parts[2]);
                 // Our reply uses OUR SNR (how well we received them), not their report
-                var ourSnr = decodes[i].snr;
-                digiOurReport = (ourSnr >= 0 ? '+' : '') + Math.round(ourSnr);
+                digiOurReport = digiReportText(decodes[i].snr);
                 digiTxAttempts = 0;
                 digiTxQueued = digiQsoTexts(digiQsoPartner, myCall, myGrid, digiOurReport).rreport;
                 digiTxSlotParity = (dSlot + 1) % 2; // TX on slot OPPOSITE to their slot
@@ -12959,8 +13061,7 @@ function logDigiQso(dxCall, rstSent, rstRcvd, txFreq) {
         mode: digiMode,
         df:   df,
         grid: ((document.getElementById('digiGrid') || {}).value || '').toUpperCase(),
-        rstSent: (rstSent !== undefined && rstSent !== null) ?
-                 ((rstSent >= 0 ? '+' : '') + Math.round(rstSent)) : '',
+        rstSent: (rstSent !== undefined && rstSent !== null) ? digiReportText(rstSent) : '',
         rstRcvd: (rstRcvd !== undefined ? rstRcvd : digiTheirReport) || ''
     };
     qsoLog.unshift(entry);
@@ -13002,6 +13103,10 @@ function addQsoLogEntry(fields) {
         rstSent: fields.rstSent || '',
         rstRcvd: fields.rstRcvd || ''
     };
+    // Contest exchange (contest keyer): serial sent / received, free text.
+    if (fields.stx !== undefined) entry.stx = fields.stx;
+    if (fields.srx !== undefined) entry.srx = fields.srx;
+    if (fields.exch) entry.exch = fields.exch;
     qsoLog.unshift(entry);
     try { localStorage.setItem('qsoLog', JSON.stringify(qsoLog.slice(0, 500))); } catch(e) {}
     renderDigiLog();
@@ -13113,7 +13218,7 @@ function renderDigiLog() {
                 '<span class="digi-log-del" title="Cancel" onclick="cancelEditDigiQso()">&#x2715;</span>' +
                 '</div>';
         } else {
-            var rstSentDisp = q.rstSent !== undefined ? q.rstSent : (q.snr !== undefined ? ((q.snr>=0?'+':'')+Math.round(q.snr)) : '');
+            var rstSentDisp = q.rstSent !== undefined ? q.rstSent : (q.snr !== undefined ? digiReportText(q.snr) : '');
             html += '<div class="digi-log-row">' +
                 '<span class="digi-log-date">' + escapeHtml(dateDisp) + '</span>' +
                 '<span class="digi-log-time">' + escapeHtml(timeDisp) + '</span>' +
@@ -13214,6 +13319,30 @@ function deleteDigiQso(idx) {
     try { localStorage.setItem('qsoLog', JSON.stringify(qsoLog.slice(0, 500))); } catch(e) {}
     renderDigiLog();
 }
+
+// A contest's contacts copied into the station log (contest-log.mjs, COPY TO
+// STATION LOG): the ones already here (same date, time and call) are skipped.
+window.contestMergeStation = function(entries) {
+    var have = {}, added = 0, i;
+    for (i = 0; i < qsoLog.length; i++) have[qsoLog[i].date + '|' + qsoLog[i].time + '|' + qsoLog[i].call] = true;
+    for (i = 0; i < (entries || []).length; i++) {
+        var q = entries[i], key = q.date + '|' + q.time + '|' + q.call;
+        if (!q.call || have[key]) continue;
+        have[key] = true;
+        var e = { date: q.date, time: q.time, call: q.call, freq: q.freq, band: q.band, mode: q.mode, df: 0, grid: '', theirGrid: '',
+                  rstSent: q.rstSent || '', rstRcvd: q.rstRcvd || '' };
+        if (q.stx !== undefined && q.stx !== '') e.stx = q.stx;
+        if (q.srx !== undefined && q.srx !== '') e.srx = q.srx;
+        if (q.exch) e.exch = q.exch;
+        qsoLog.push(e);
+        added++;
+    }
+    qsoLog.sort(function(a, b) { return (String(b.date) + String(b.time)).localeCompare(String(a.date) + String(a.time)); });
+    try { localStorage.setItem('qsoLog', JSON.stringify(qsoLog.slice(0, 500))); } catch(e) {}
+    renderDigiLog();
+    return { added: added, skipped: (entries || []).length - added,
+             note: qsoLog.length > 500 ? 'The station log keeps its newest 500 contacts in this browser; the contest log keeps them all.' : '' };
+};
 
 function downloadAdif() {
     function adifField(tag, val) {
@@ -13957,6 +14086,8 @@ window.dispatchEvent(new Event('ft8tsReady'));
 <!-- JS8 messenger panel — markup + state machine live in
      resources/web-shared/js8-panel.mjs so both builds share them. -->
 <script type="module" src="js8-panel.mjs"></script>
+<!-- Contest keyer (N1MM-style Entry window: the rig's CW keyer in CW, a synthetic voice on phone): resources/web-shared/contest-panel.mjs -->
+<script type="module" src="contest-panel.mjs"></script>
 <script src="cw-decoder-stft.js"></script>
 <script src="cw-decoder-utils.js"></script>
 <script src="cw-decoder.js"></script>

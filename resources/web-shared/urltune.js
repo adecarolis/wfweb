@@ -11,6 +11,8 @@
 // path forces the right rig mode and closes competing panels):
 //   FT8 / FT4  — DIGI bar          JS8 — JS8 messenger
 //   RADE       — FreeDV/RADE       PKT (or PACKET) — packet terminal
+//   CONTEST    — the contest Entry window, when a contest is being worked
+//                (otherwise the LOG window, where one is chosen)
 //
 // Two stages, each at most once per page load (reconnects and rig
 // power-cycles never re-fire):
@@ -42,7 +44,7 @@
     var appReq = '';
 
     var APP_ALIASES = { FT8: 'FT8', FT4: 'FT4', JS8: 'JS8', RADE: 'RADE',
-                        PKT: 'PKT', PACKET: 'PKT' };
+                        PKT: 'PKT', PACKET: 'PKT', CONTEST: 'CONTEST' };
 
     try {
         var qp = new URLSearchParams(location.search);
@@ -116,6 +118,9 @@
                 break;
             case 'PKT':
                 if (window.Packet && !window.Packet.state.visible) window.Packet.show();
+                break;
+            case 'CONTEST':
+                if (window.toggleContestBar && !window.contestKeyerVisible()) window.toggleContestBar();
                 break;
         }
         reassertFreq();

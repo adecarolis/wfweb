@@ -35,12 +35,36 @@ WFWEB_BIN = PROJECT_ROOT / "wfweb"
 # ---------------------------------------------------------------------------
 
 
+_ports_given = set()
+
+
 def _find_free_port() -> int:
-    """Find a free TCP port for the web server."""
+    """A free TCP port for the web server, with the next one free too (the
+    plain REST port is web port + 1), below the range the system hands to
+    outgoing connections.
+
+    bind(0) was the wrong tool: Linux gives it odd ports and gives outgoing
+    connections even ones from the same range, so web port + 1 was a port any
+    live connection of the test run itself could be sitting on -- and a
+    listener cannot bind a port a connection uses.  The server then ran
+    without its plain port: "Connection refused" in test_schedule_rest, one
+    run in seven locally and on the Ubuntu runner (2026-11-26).  Ephemeral
+    ranges start at 32768 (Linux) or 49152 (macOS, Windows)."""
+    import random
     import socket
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    for _ in range(200):
+        port = random.randrange(20000, 30000, 2)
+        if port in _ports_given:
+            continue
+        try:
+            for p in (port, port + 1):
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.bind(("", p))
+        except OSError:
+            continue
+        _ports_given.add(port)
+        return port
+    raise RuntimeError("no two free TCP ports in a row")
 
 
 def _wait_for_rest(url: str, timeout: float = 15.0) -> bool:

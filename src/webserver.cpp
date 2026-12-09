@@ -14,9 +14,11 @@ static quint64 jsonHz(const QJsonValue &v);   // a Hz field from JSON, bounded; 
 #include <QStandardPaths>
 #include <QDir>
 #include <QDirIterator>
+#include <QSaveFile>
 #include <QCryptographicHash>
 #include <QProcess>
 #include <QSettings>
+#include <QRegularExpression>
 #include <QSslConfiguration>
 #include <QTimer>
 #include <QThread>
@@ -61,6 +63,10 @@ static constexpr int RADE_EOO_MS = 144;
 // mic stream before the oldest audio is dropped.
 static constexpr int MODEM_LAN_CUSHION_MS = 60;
 static constexpr int MODEM_LAN_MAX_MS = 1000;
+// Slices one drain tick may send to catch up with the clock: 120 ms, one
+// RADE frame, which the IC-705 took in one go (2026-11-19).  At two a tick
+// the drain kept up only while the ticks came at most 40 ms apart (#167).
+static constexpr int MODEM_LAN_CATCHUP_SLICES = 6;
 
 // Repeater duplex direction on the wire. The browser and the REST clients
 // speak these three names; the parser only ever caches simplex / DUP- / DUP+,
@@ -201,26 +207,33 @@ webServer::~webServer()
     if (freedvTxDrainTimer) {
         freedvTxDrainTimer->stop();
     }
+    // Each of these objects is deleted as its thread finishes (deleteLater
+    // on QThread::finished), inside wait(): the pointer goes with it.
     if (freedvThread) {
         freedvThread->quit();
         freedvThread->wait();
+        freedvProcessor = nullptr;
     }
     if (radeThread) {
         if (radeProcessor) radeProcessor->stopRequested.store(true);
         radeThread->quit();
         radeThread->wait();
+        radeProcessor = nullptr;
     }
     if (dwThread) {
         dwThread->quit();
         dwThread->wait();
+        dwProc = nullptr;
     }
     if (txConverterThread) {
         txConverterThread->quit();
         txConverterThread->wait();
+        txConverter = nullptr;
     }
     if (rxConverterThread) {
         rxConverterThread->quit();
         rxConverterThread->wait();
+        rxConverter = nullptr;
     }
 #ifdef Q_OS_MACOS
     if (tlsProxyWorker) {
@@ -241,6 +254,17 @@ webServer::~webServer()
         httpServer->close();
     }
     audioClients.clear();
+    // A QWebSocket's destructor closes its socket and emits disconnected.
+    // Not to us: onWsDisconnected would run the seat and on-air bookkeeping
+    // on a server half torn down (it reached the RADE processor deleted
+    // above: SIGSEGV on every stop of a --shared server with a browser
+    // connected, 2026-11-22).
+    for (QWebSocket *c : qAsConst(wsClients))
+        c->disconnect(this);
+    if (access_) {
+        for (QWebSocket *c : qAsConst(wsClients)) access_->noteSeen(wsInfo.value(c).who.userId, true);
+        access_->expireSessions();   // writes what the last minute changed
+    }
     qDeleteAll(wsClients);
     wsClients.clear();
 }
@@ -1095,6 +1119,8 @@ void webServer::onHttpReadyRead()
                 else if (p.startsWith("/api/v1/logbook")) limit = 4 * 1024 * 1024;        // /exported: its ids
                 else if (p.startsWith("/api/v1/sstv/images")) limit = 6 * 1024 * 1024;    // a 4 MB picture, in base64
                 else if (p.startsWith("/api/v1/shared/users/import")) limit = 2 * 1024 * 1024;
+                else if (p.startsWith("/api/v1/contest/clips/")) limit = 2 * 1024 * 1024;   // a recorded clip (contestClipWavMs)
+                else if (p == "/api/v1/contest/keyer") limit = 256 * 1024;                // four sets of twelve messages
             }
             const int cl = lowerHeaders.indexOf("content-length:");
             if (cl >= 0) {
@@ -1264,6 +1290,10 @@ void webServer::onHttpReadyRead()
                 handleSharedConnectionsRequest(socket, method, path, ctx);
                 return;
             }
+            if (path == "/api/v1/shared/audit") {
+                handleSharedAuditRequest(socket, method, query, ctx);
+                return;
+            }
             restPrincipal_ = &ctx.who;
             restIp_ = ctx.ip;
         }
@@ -1364,6 +1394,7 @@ void webServer::serveStaticFile(QTcpSocket *socket, const QString &path, const Q
     else if (path.endsWith(".svg")) contentType = "image/svg+xml";
     else if (path.endsWith(".ico")) contentType = "image/x-icon";
     else if (path.endsWith(".wasm")) contentType = "application/wasm"; // required for WebAssembly streaming compile
+    else if (path.endsWith(".wav")) contentType = "audio/wav";
     else if (path.endsWith(".onnx")) contentType = "application/octet-stream";
     else if (path.endsWith("LICENSE")) contentType = "text/plain; charset=utf-8";
 
@@ -1563,11 +1594,80 @@ void webServer::handleRestRequest(QTcpSocket *socket, const QString &method,
     // --- CW keyer macros: one set for every browser ---
     if (p == "/api/v1/cw/macros") {
         if (method == "GET") {
-            sendRestResponse(socket, 200, QJsonObject{{"macros", cwMacrosJson()}});
+            sendRestResponse(socket, 200, QJsonObject{{"macros", cwMacrosJson()}, {"labels", cwMacroLabelsJson()}});
         } else if (method == "PUT" || method == "POST") {
             const QJsonObject in = parseBody();
-            applyCwMacros(in.contains("macros") ? in.value("macros").toObject() : in, "REST");
-            sendRestResponse(socket, 200, QJsonObject{{"macros", cwMacrosJson()}});
+            if (in.contains("macros"))
+                applyCwMacros(in.value("macros").toObject(), in.value("labels"), "REST");
+            else
+                applyCwMacros(in, QJsonValue(), "REST");
+            sendRestResponse(socket, 200, QJsonObject{{"macros", cwMacrosJson()}, {"labels", cwMacroLabelsJson()}});
+        } else {
+            sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        }
+        return;
+    }
+
+    // --- Contest sessions: a contest's callsign, exchange and its own log ---
+    if (p == "/api/v1/contest/sessions" || p.startsWith("/api/v1/contest/sessions/") || p == "/api/v1/contest/active") {
+        handleContestSessionsRequest(socket, method, p, body);
+        return;
+    }
+
+    // --- Contest keyer: one configuration for every browser ---
+    if (p == "/api/v1/contest/keyer") {
+        if (method == "GET") {
+            sendRestResponse(socket, 200, QJsonObject{{"keyer", contestKeyerJson()}});
+        } else if (method == "PUT" || method == "POST") {
+            const QJsonObject in = parseBody();
+            applyContestKeyer(in.contains("keyer") ? in.value("keyer").toObject() : in, "REST");
+            sendRestResponse(socket, 200, QJsonObject{{"keyer", contestKeyerJson()}});
+        } else {
+            sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        }
+        return;
+    }
+
+    // --- Contest clip library: <name>.wav files shared by every browser ---
+    if (p == "/api/v1/contest/clips") {
+        if (method == "GET") sendRestResponse(socket, 200, QJsonObject{{"clips", contestClipsIndex()}});
+        else sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        return;
+    }
+    if (p.startsWith("/api/v1/contest/clips/")) {
+        QString name = p.mid(QStringLiteral("/api/v1/contest/clips/").size());
+        if (!name.endsWith(QLatin1String(".wav")) ) {
+            sendRestResponse(socket, 404, QJsonObject{{"error", "Not found"}});
+            return;
+        }
+        name.chop(4);
+        if (!contestClipNameValid(name)) {
+            sendRestResponse(socket, 404, QJsonObject{{"error", "No such clip"}});
+            return;
+        }
+        if (method == "GET") {
+            QFile f(QDir(contestClipsDir_).filePath(name + QLatin1String(".wav")));
+            if (!contestClips_.contains(name) || !f.open(QIODevice::ReadOnly)) {
+                sendRestResponse(socket, 404, QJsonObject{{"error", "No such clip"}});
+                return;
+            }
+            sendHttpResponse(socket, 200, "OK", "audio/wav", f.readAll());
+        } else if (method == "PUT" || method == "POST") {
+            // The body is the WAV itself, not JSON.
+            QString source = query.queryItemValue("source").toLower();
+            if (source != QLatin1String("tts")) source = QStringLiteral("mic");
+            QString error;
+            if (!putContestClip(name, body, source, query.queryItemValue("voice"), &error)) {
+                sendRestResponse(socket, error.startsWith("Cannot") ? 500 : 400, QJsonObject{{"error", error}});
+                return;
+            }
+            sendRestResponse(socket, 200, QJsonObject{{"clips", contestClipsIndex()}});
+        } else if (method == "DELETE") {
+            if (!removeContestClip(name)) {
+                sendRestResponse(socket, 404, QJsonObject{{"error", "No such clip"}});
+                return;
+            }
+            sendRestResponse(socket, 200, QJsonObject{{"clips", contestClipsIndex()}});
         } else {
             sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
         }
@@ -2436,6 +2536,7 @@ void webServer::onWsNewConnection()
         wsInfo.insert(pSocket, info);
         access_->audit("connect", AccessControl::who(who.authenticated ? who.name : QStringLiteral("anonymous"), ip),
                        Access::roleName(who.role));
+        access_->noteSeen(who.userId, true);
     }
 
     connect(pSocket, &QWebSocket::textMessageReceived, this, &webServer::onWsTextMessage);
@@ -2536,6 +2637,7 @@ void webServer::onWsDisconnected()
             gone = info.who;
             if (access_) access_->audit("disconnect", AccessControl::who(
                 info.who.authenticated ? info.who.name : QStringLiteral("anonymous"), info.ip));
+            if (access_) access_->noteSeen(info.who.userId, true);
         }
         wsClients.removeAll(pClient);
         wsRawSocket_.remove(pClient);
@@ -2872,7 +2974,7 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
     // log as a transmission, and the one-a-minute throttle then left the
     // real one out (2026-11-21).
     const auto onAirAudit = [this, client](const char *kind) {
-        if (client && sharedMode_) auditOnAir(QString::fromLatin1(kind), wsWho(client));
+        if (client && sharedMode_) auditOnAir(QString::fromLatin1(kind), wsWho(client), wsInfo.value(client).who.userId);
     };
 
     // The account behind a browser's log command (shared mode only).
@@ -2880,6 +2982,31 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
     if (client && sharedMode_) {
         const auto it = wsInfo.constFind(client);
         if (it != wsInfo.constEnd()) logWhoPtr = &it->who;
+    }
+    // A contest session's log: the same three commands with its id.
+    const QString contestLogId = cmd["contest"].toString();
+    if (!contestLogId.isEmpty() && (type == "qsoLogged" || type == "updateQso" || type == "deleteQso")) {
+        Logbook *log = contestLog(contestLogId);
+        if (!log) {
+            sendJsonTo(client, QJsonObject{{"type", "denied"}, {"cmd", type}, {"need", "contest"}, {"reason", "no such contest"}});
+            return;
+        }
+        if (type == "qsoLogged") {
+            QsoRecord r = QsoRecord::fromJson(cmd["qso"].toObject());
+            if (!contestQsoAdd(contestLogId, r, logWhoPtr))
+                qWarning() << "Web: contest qsoLogged ignored (invalid record or log not writable)";
+            return;
+        }
+        const QString id = cmd["id"].toString();
+        const QsoRecord *stored = log->find(id);
+        if (stored && logWhoPtr && !logMayChange(logWhoPtr, *stored)) {
+            sendJsonTo(client, QJsonObject{{"type", "denied"}, {"cmd", type}, {"need", "owner"},
+                {"reason", "only the operator who logged this QSO, or an admin, changes it"}});
+            return;
+        }
+        if (type == "updateQso") contestQsoUpdate(contestLogId, id, QsoRecord::fromJson(cmd["qso"].toObject(), id), logWhoPtr);
+        else contestQsoRemove(contestLogId, id, logWhoPtr);
+        return;
     }
     if (type == "qsoLogged") {
         QsoRecord r = QsoRecord::fromJson(cmd["qso"].toObject());
@@ -3106,14 +3233,25 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             QMetaObject::invokeMethod(radeProcessor, "sendEoo", Qt::BlockingQueuedConnection);
             pttClient = nullptr;   // the key is on its way up: nobody's to release any more
             qInfo() << "Web: queued RADE EOO frame, delaying unkey" << unkeyMs << "ms";
-            QTimer::singleShot(unkeyMs, this, [this]() {
+            const int keyDowns = modemLanTxKeyDowns;
+            QTimer::singleShot(unkeyMs, this, [this, keyDowns]() {
                 queue->add(priorityImmediate, queueItem(funcTransceiverStatus, QVariant::fromValue<bool>(false), false, uchar(0)));
                 queue->del(funcALCMeter, 0);
                 releaseCompressorHold();
                 qInfo() << "Web: RADE delayed unkey sent";
+                // The mic streams across overs, so the LAN pacer's clock
+                // never stops and the EOO frame went into it on top of the
+                // voice: 144 ms more delay every over, until the backlog
+                // cap dropped audio (#167).  What it holds now is speech
+                // from after PTT-off, which the rig does not send: empty it,
+                // and the next over starts a cushion behind like the first.
+                // Not if the operator keyed again meanwhile.
+                if (keyDowns == modemLanTxKeyDowns)
+                    modemLanTxReset();
             });
             return;
         }
+        if (on) modemLanTxKeyDowns++;
         queue->add(priorityImmediate, queueItem(funcTransceiverStatus, QVariant::fromValue<bool>(on), false, uchar(0)));
         if (!on) releaseCompressorHold();
         // Remember who keyed the rig so onWsDisconnected can unkey it if that
@@ -3562,6 +3700,15 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
                 usbAudioOutputDevice = nullptr;
             }
         }
+    }
+    else if (type == "clientLog") {
+        // A breadcrumb from the page (voice keyer TX path): the operator's
+        // browser is often a phone or a Mac on the LAN whose console nobody
+        // sees, so the page writes what it did into this log.
+        // One line whatever the page sent: no line break, no control byte.
+        QString text = cmd["text"].toString().left(300);
+        for (QChar &ch : text) if (ch.unicode() < 0x20 || ch.unicode() == 0x7f) ch = QLatin1Char(' ');
+        qInfo().noquote() << "Web: client" << (client ? client->peerAddress().toString() : QStringLiteral("-")) << ":" << text;
     }
     else if (type == "getStatus") {
         sendCurrentState(client);
@@ -4506,7 +4653,13 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
     else if (type == "setCWMacros") {
         // A browser edited a CW macro: the whole set comes back and
         // replaces the server's (persisted, pushed to every browser).
-        applyCwMacros(cmd["macros"].toObject(), "browser");
+        applyCwMacros(cmd["macros"].toObject(), cmd["labels"], "browser");
+    }
+    else if (type == "setContestKeyer") {
+        // A browser edited the contest keyer (a message, the exchange, the
+        // next serial after a logged QSO, an option): the object merges
+        // over the server's set, is persisted and pushed to every browser.
+        applyContestKeyer(cmd["keyer"].toObject(), "browser");
     }
     else if (type == "setDigiActive") {
         // Browser opens / closes the FT8/FT4 panel.  PSK Reporter only
@@ -4563,6 +4716,10 @@ QJsonObject webServer::restInfoJson() const
 {
     QJsonObject info = buildInfoJson();
     if (sharedMode_ && !(restPrincipal_ && restPrincipal_->role == Access::Role::Admin)) info.remove("logbookPath");
+    if (!contestSees(restPrincipal_)) {
+        info["contestSessions"] = QJsonArray();
+        info["contestActive"] = QString();
+    }
     return info;
 }
 
@@ -4577,6 +4734,14 @@ QJsonObject webServer::buildInfoJson() const
     info["stationGrid"] = reporterGrid;
     addOnAirInfo(info);
     info["cwMacros"] = cwMacrosJson();
+    info["cwMacroLabels"] = cwMacroLabelsJson();
+    info["contestKeyer"] = contestKeyerJson();
+    info["contestClips"] = contestClipsIndex();
+    {
+        const QJsonObject cs = contestSessionsJson();
+        info["contestSessions"] = cs.value("sessions");
+        info["contestActive"] = cs.value("active");
+    }
     info["version"] = QString(wfwebVersion());
     // Instance tag from --name; empty means "show the rig model".
     info["name"] = instanceName_;
@@ -4752,6 +4917,16 @@ void webServer::onRigCtlCw(QString text)
     queue->add(priorityImmediate, queueItem(funcSendCW, QVariant::fromValue<QString>(text)));
 }
 
+// rigctld's set_powerstat: the same setPower branch as the page's power
+// button (servermain::powerRigOn / powerRigOff).
+void webServer::onRigCtlPower(bool on)
+{
+    QJsonObject cmd;
+    cmd["cmd"] = "setPower";
+    cmd["value"] = on;
+    handleCommand(nullptr, cmd);
+}
+
 void webServer::sendCurrentState(QWebSocket *client)
 {
     QJsonObject info = buildInfoJson();
@@ -4773,6 +4948,10 @@ void webServer::sendCurrentState(QWebSocket *client)
     if (sharedMode_) {
         const auto wi = wsInfo.constFind(client);
         if (wi != wsInfo.constEnd()) viewer = &wi->who;
+    }
+    if (!contestSees(viewer)) {
+        info["contestSessions"] = QJsonArray();
+        info["contestActive"] = QString();
     }
     const QJsonObject summary = logbookSummary(viewer);
     info["logbookCount"] = summary.value("count");
@@ -7129,18 +7308,30 @@ int webServer::modemLanTxPendingMs() const
     return modemLanTxBuffer.size() * 20 / lanTxChunkBytes();
 }
 
+int webServer::modemLanTxLagMs() const
+{
+    if (!modemLanTxClock.isValid()) return 0;
+    return int(qMax<qint64>(0, modemLanTxClock.elapsed() - modemLanTxSent * 20 / lanTxChunkBytes()));
+}
+
 void webServer::modemLanTxReset()
 {
     if (modemLanTxTimer) modemLanTxTimer->stop();
     if (modemLanTxSlices > 0)
-        qInfo().noquote() << QStringLiteral("Web: LAN modem TX - %1 s sent in %2 slices, encoder ran dry %3 time(s)")
+        qInfo().noquote() << QStringLiteral("Web: LAN modem TX - %1 s sent in %2 slices, encoder ran dry %3 time(s), "
+                                            "longest tick gap %4 ms, at most %5 ms behind the clock, %6 slow tick(s)")
                                  .arg(modemLanTxSlices * 0.02, 0, 'f', 1).arg(modemLanTxSlices)
-                                 .arg(qMax(0, modemLanTxStarts - 1));
+                                 .arg(qMax(0, modemLanTxStarts - 1))
+                                 .arg(modemLanTxMaxGapMs).arg(modemLanTxMaxLagMs).arg(modemLanTxSlowTicks);
     modemLanTxBuffer.clear();
     modemLanTxSent = 0;
     modemLanTxSlices = 0;
     modemLanTxStarts = 0;
     modemLanTxLogged = false;
+    modemLanTxLastTick = -1;
+    modemLanTxMaxGapMs = 0;
+    modemLanTxMaxLagMs = 0;
+    modemLanTxSlowTicks = 0;
 }
 
 // FreeDV / RADE modem audio for a LAN rig.  The encoder emits a whole modem
@@ -7163,8 +7354,13 @@ void webServer::modemLanTxQueue(const QByteArray &pcm)
     const int maxBytes = chunk * (MODEM_LAN_MAX_MS / 20);
     if (modemLanTxBuffer.size() > maxBytes) {
         const int keep = chunk * ((MODEM_LAN_CUSHION_MS + 120) / 20);
-        qInfo() << "Web: LAN modem TX backlog" << modemLanTxPendingMs()
-                << "ms, dropping the oldest audio";
+        // Behind the clock: the drain did not get the slices out in time.
+        // Not behind: more audio came in than real time.
+        qInfo().noquote() << QStringLiteral("Web: LAN modem TX backlog %1 ms, dropping the oldest audio "
+                                            "(drain %2 ms behind the clock, longest tick gap %3 ms)")
+                                 .arg(modemLanTxPendingMs())
+                                 .arg(modemLanTxTimer && modemLanTxTimer->isActive() ? modemLanTxLagMs() : 0)
+                                 .arg(modemLanTxMaxGapMs);
         modemLanTxBuffer.remove(0, modemLanTxBuffer.size() - keep);
     }
 
@@ -7179,6 +7375,7 @@ void webServer::modemLanTxQueue(const QByteArray &pcm)
         modemLanTxClock.start();
         modemLanTxSent = (qint64)chunk * MODEM_LAN_CUSHION_MS / 20;
         modemLanTxStarts++;
+        modemLanTxLastTick = -1;     // a gap across a restart is no tick gap
         modemLanTxTimer->start(10);
         if (!modemLanTxLogged) {
             modemLanTxLogged = true;
@@ -7191,6 +7388,13 @@ void webServer::modemLanTxQueue(const QByteArray &pcm)
 void webServer::modemLanTxDrain()
 {
     const int chunk = lanTxChunkBytes();
+    const qint64 now = modemLanTxClock.elapsed();
+    if (modemLanTxLastTick >= 0) {
+        const int gap = int(now - modemLanTxLastTick);
+        modemLanTxMaxGapMs = qMax(modemLanTxMaxGapMs, gap);
+        if (gap > 20 * MODEM_LAN_CATCHUP_SLICES) modemLanTxSlowTicks++;
+    }
+    modemLanTxLastTick = now;
     // Bytes due by the wall clock, not one slice per tick: a timer that
     // fires late must not stretch the audio.
     if (modemLanTxClock.elapsed() * chunk / 20 - modemLanTxSent < chunk) return;
@@ -7202,10 +7406,11 @@ void webServer::modemLanTxDrain()
         return;
     }
 
-    // At most two slices a tick: enough to catch up after a late timer,
-    // not enough to be a burst.  A buffer shorter than a slice is the tail
-    // of what the encoder gave and goes out as it is.
-    for (int n = 0; n < 2 && !modemLanTxBuffer.isEmpty()
+    // A few slices a tick at most: enough to catch up after a late timer
+    // (a busy web thread, a laptop's power saving), not a long burst.  A
+    // buffer shorter than a slice is the tail of what the encoder gave and
+    // goes out as it is.
+    for (int n = 0; n < MODEM_LAN_CATCHUP_SLICES && !modemLanTxBuffer.isEmpty()
                     && modemLanTxClock.elapsed() * chunk / 20 - modemLanTxSent >= chunk; n++) {
         const int take = qMin(chunk, modemLanTxBuffer.size());
         audioPacket pkt;
@@ -7218,6 +7423,10 @@ void webServer::modemLanTxDrain()
         modemLanTxSlices++;
         emit sendToTxConverter(pkt);
     }
+    // Audio left waiting while the clock says it is due: the drain is late.
+    // (Nothing left is the encoder being late, which starts a new clock.)
+    if (!modemLanTxBuffer.isEmpty())
+        modemLanTxMaxLagMs = qMax(modemLanTxMaxLagMs, modemLanTxLagMs());
 }
 
 void webServer::onRadeStats(float snr, bool sync, float freqOffset)
@@ -8268,13 +8477,25 @@ static QString cwMacroKey(int slot)
     return QStringLiteral("CW/Macro%1").arg(slot);
 }
 
+// The label on the key's face (CW bar: "label,message" in its editor).
+// Kept apart from the text: macros saved before labels existed have commas
+// that are not label separators.
+static QString cwMacroLabelKey(int slot)
+{
+    return QStringLiteral("CW/Label%1").arg(slot);
+}
+static const int kCwMacroLabelMax = 24;
+
 void webServer::loadCwMacros()
 {
     auto settings = openSettings();
     cwMacros_.clear();
+    cwMacroLabels_.clear();
     for (int slot = 1; slot <= kCwMacroSlots; slot++) {
         const QString text = settings->value(cwMacroKey(slot)).toString().trimmed();
         if (!text.isEmpty()) cwMacros_.insert(slot, text);
+        const QString label = settings->value(cwMacroLabelKey(slot)).toString().trimmed().left(kCwMacroLabelMax);
+        if (!text.isEmpty() && !label.isEmpty()) cwMacroLabels_.insert(slot, label);
     }
     if (!cwMacros_.isEmpty())
         qInfo().noquote() << "CW macros:" << cwMacros_.size() << "(from settings)";
@@ -8288,7 +8509,15 @@ QJsonObject webServer::cwMacrosJson() const
     return out;
 }
 
-void webServer::applyCwMacros(const QJsonObject &macros, const char *who)
+QJsonObject webServer::cwMacroLabelsJson() const
+{
+    QJsonObject out;
+    for (auto it = cwMacroLabels_.cbegin(); it != cwMacroLabels_.cend(); ++it)
+        out[QString::number(it.key())] = it.value();
+    return out;
+}
+
+void webServer::applyCwMacros(const QJsonObject &macros, const QJsonValue &labels, const char *who)
 {
     QMap<int, QString> next;
     for (auto it = macros.begin(); it != macros.end(); ++it) {
@@ -8300,16 +8529,817 @@ void webServer::applyCwMacros(const QJsonObject &macros, const char *who)
         const QString text = it.value().toString().trimmed().toUpper().left(500);
         if (!text.isEmpty()) next.insert(slot, text);
     }
-    if (next == cwMacros_) return;
+    // Labels: the client's set when it sends one, else the ones there are;
+    // a label only stays on a slot that has text.
+    QMap<int, QString> nextLabels;
+    if (labels.isObject()) {
+        const QJsonObject in = labels.toObject();
+        for (auto it = in.begin(); it != in.end(); ++it) {
+            bool ok = false;
+            const int slot = it.key().toInt(&ok);
+            if (!ok || !next.contains(slot)) continue;
+            const QString label = it.value().toString().trimmed().left(kCwMacroLabelMax);
+            if (!label.isEmpty()) nextLabels.insert(slot, label);
+        }
+    } else {
+        for (auto it = cwMacroLabels_.cbegin(); it != cwMacroLabels_.cend(); ++it)
+            if (next.contains(it.key())) nextLabels.insert(it.key(), it.value());
+    }
+    if (next == cwMacros_ && nextLabels == cwMacroLabels_) return;
     cwMacros_ = next;
+    cwMacroLabels_ = nextLabels;
 
     auto settings = openSettings();
     for (int slot = 1; slot <= kCwMacroSlots; slot++) {
         if (cwMacros_.contains(slot)) settings->setValue(cwMacroKey(slot), cwMacros_.value(slot));
         else settings->remove(cwMacroKey(slot));
+        if (cwMacroLabels_.contains(slot)) settings->setValue(cwMacroLabelKey(slot), cwMacroLabels_.value(slot));
+        else settings->remove(cwMacroLabelKey(slot));
     }
     qInfo().noquote() << "CW macros:" << cwMacros_.size() << QString("(saved, from %1)").arg(who);
-    sendJsonToAll(QJsonObject{{"type", "cwMacrosChanged"}, {"macros", cwMacrosJson()}});
+    sendJsonToAll(QJsonObject{{"type", "cwMacrosChanged"}, {"macros", cwMacrosJson()}, {"labels", cwMacroLabelsJson()}});
+}
+
+// The contest keyer is modelled on N1MM Logger+'s Entry window: twelve Run
+// and twelve S&P function-key messages for the voice (phone modes) and
+// twelve of each for the rig's CW keyer (stored in .mc form, "Label,text"),
+// the contest preset, the sent exchange, the next serial number, cut numbers
+// and the TTS / ESM options.  Like the CW macros it is server state so every
+// browser shares one configuration and a serial number is never handed out
+// twice: [Contest] VoiceRun1..12, VoiceSP1..12, CwRun1..12, CwSP1..12,
+// RttyRun1..12, RttySP1..12,
+// CutNumbers, Voice, VoiceUrl, Rate, Esm,
+// BigGun, WorkDupes, RepeatMs, Numbers.
+static const int kContestKeyerSlots = 12;
+
+static QString contestKey(const char *name)
+{
+    return QStringLiteral("Contest/") + QLatin1String(name);
+}
+
+// A message holds a comma ("F1 Cq,CQ contest ..."), which QSettings quotes on
+// write; a hand-edited line without the quotes reads back as a QStringList.
+static QString settingString(const QSettings &settings, const QString &key, const QString &fallback = QString())
+{
+    const QVariant v = settings.value(key, fallback);
+    if (v.type() == QVariant::StringList) return v.toStringList().join(QLatin1Char(','));
+    return v.toString();
+}
+
+static QStringList contestMessageList(const QSettings &settings, const char *prefix)
+{
+    QStringList out;
+    for (int slot = 1; slot <= kContestKeyerSlots; slot++)
+        out << settingString(settings, contestKey(prefix) + QString::number(slot)).trimmed();
+    return out;
+}
+
+static void saveContestMessageList(QSettings &settings, const char *prefix, const QStringList &messages)
+{
+    for (int slot = 1; slot <= kContestKeyerSlots; slot++) {
+        const QString key = contestKey(prefix) + QString::number(slot);
+        if (messages.value(slot - 1).isEmpty()) settings.remove(key);
+        else settings.setValue(key, messages.at(slot - 1));
+    }
+}
+
+static QJsonObject messageSetJson(const QStringList &run, const QStringList &sp)
+{
+    return QJsonObject{{"run", QJsonArray::fromStringList(run)}, {"sp", QJsonArray::fromStringList(sp)}};
+}
+
+void webServer::loadContestKeyer()
+{
+    auto settings = openSettings();
+    ContestKeyerConfig c;
+    c.voiceRun     = contestMessageList(*settings, "VoiceRun");
+    c.voiceSp      = contestMessageList(*settings, "VoiceSP");
+    c.cwRun        = contestMessageList(*settings, "CwRun");
+    c.cwSp         = contestMessageList(*settings, "CwSP");
+    c.rttyRun      = contestMessageList(*settings, "RttyRun");
+    c.rttySp       = contestMessageList(*settings, "RttySP");
+    c.cutNumbers   = settingString(*settings, contestKey("CutNumbers"), c.cutNumbers).trimmed();
+    c.voiceName    = settingString(*settings, contestKey("Voice"), c.voiceName).trimmed();
+    c.voiceUrl     = settingString(*settings, contestKey("VoiceUrl")).trimmed();
+    c.rate         = settings->value(contestKey("Rate"), c.rate).toInt();
+    c.esm          = settings->value(contestKey("Esm"), c.esm).toBool();
+    c.bigGun       = settings->value(contestKey("BigGun"), c.bigGun).toBool();
+    c.workDupes    = settings->value(contestKey("WorkDupes"), c.workDupes).toBool();
+    c.clips        = settings->value(contestKey("Clips"), c.clips).toBool();
+    c.repeatMs     = settings->value(contestKey("RepeatMs"), c.repeatMs).toInt();
+    c.numbers      = settingString(*settings, contestKey("Numbers"), c.numbers).trimmed();
+    // Run the stored values through the same clamps as a browser's.
+    contestKeyer_ = c;
+    applyContestKeyer(contestKeyerJson(), nullptr);
+    const QRegularExpression nonBlank(QStringLiteral("\\S"));
+    const int defined = contestKeyer_.voiceRun.filter(nonBlank).size() + contestKeyer_.voiceSp.filter(nonBlank).size()
+                      + contestKeyer_.cwRun.filter(nonBlank).size() + contestKeyer_.cwSp.filter(nonBlank).size()
+                      + contestKeyer_.rttyRun.filter(nonBlank).size() + contestKeyer_.rttySp.filter(nonBlank).size();
+    if (defined)
+        qInfo().noquote() << "Contest keyer:" << defined << "messages (from settings)";
+}
+
+QJsonObject webServer::contestKeyerJson() const
+{
+    QJsonObject out;
+    out["voice"]        = messageSetJson(contestKeyer_.voiceRun, contestKeyer_.voiceSp);
+    out["cw"]           = messageSetJson(contestKeyer_.cwRun, contestKeyer_.cwSp);
+    out["rtty"]         = messageSetJson(contestKeyer_.rttyRun, contestKeyer_.rttySp);
+    out["cutNumbers"]   = contestKeyer_.cutNumbers;
+    out["voiceName"]    = contestKeyer_.voiceName;
+    out["voiceUrl"]     = contestKeyer_.voiceUrl;
+    out["rate"]         = contestKeyer_.rate;
+    out["esm"]          = contestKeyer_.esm;
+    out["bigGun"]       = contestKeyer_.bigGun;
+    out["workDupes"]    = contestKeyer_.workDupes;
+    out["clips"]        = contestKeyer_.clips;
+    out["repeatMs"]     = contestKeyer_.repeatMs;
+    out["numbers"]      = contestKeyer_.numbers;
+    return out;
+}
+
+// who == nullptr: normalising the stored set at load time (no save, no
+// broadcast).
+void webServer::applyContestKeyer(const QJsonObject &keyer, const char *who)
+{
+    ContestKeyerConfig next = contestKeyer_;
+
+    // Exactly twelve entries, missing ones empty; a message is one line and
+    // 1000 characters is far beyond any contest message.  A partial "voice"
+    // or "cw" object replaces only the arrays it carries.
+    const auto messages = [](const QJsonObject &set, const char *key, QStringList current) {
+        if (set.value(QLatin1String(key)).isArray()) {
+            const QJsonArray arr = set.value(QLatin1String(key)).toArray();
+            current.clear();
+            for (int i = 0; i < arr.size() && i < kContestKeyerSlots; i++)
+                current << arr.at(i).toString().simplified().left(1000);
+        }
+        while (current.size() < kContestKeyerSlots) current << QString();
+        return current.mid(0, kContestKeyerSlots);
+    };
+    const QJsonObject voice = keyer.value(QLatin1String("voice")).toObject();
+    const QJsonObject cw    = keyer.value(QLatin1String("cw")).toObject();
+    next.voiceRun = messages(voice, "run", next.voiceRun);
+    next.voiceSp  = messages(voice, "sp",  next.voiceSp);
+    next.cwRun    = messages(cw, "run", next.cwRun);
+    next.cwSp     = messages(cw, "sp",  next.cwSp);
+    const QJsonObject rtty = keyer.value(QLatin1String("rtty")).toObject();
+    next.rttyRun  = messages(rtty, "run", next.rttyRun);
+    next.rttySp   = messages(rtty, "sp",  next.rttySp);
+
+    const auto text = [&keyer](const char *key, const QString &current, int max) {
+        const QJsonValue v = keyer.value(QLatin1String(key));
+        return v.isString() ? v.toString().trimmed().left(max) : current;
+    };
+    const auto integer = [&keyer](const char *key, int current, int lo, int hi) {
+        const QJsonValue v = keyer.value(QLatin1String(key));
+        if (v.isDouble()) return qBound(lo, v.toInt(), hi);
+        if (v.isString()) { bool ok = false; const int n = v.toString().trimmed().toInt(&ok); if (ok) return qBound(lo, n, hi); }
+        return current;
+    };
+    const auto flag = [&keyer](const char *key, bool current) {
+        const QJsonValue v = keyer.value(QLatin1String(key));
+        return v.isBool() ? v.toBool() : current;
+    };
+    next.cutNumbers   = text("cutNumbers", next.cutNumbers, 8).toUpper();
+    next.voiceName    = text("voiceName", next.voiceName, 64);
+    next.voiceUrl     = text("voiceUrl", next.voiceUrl, 1000);
+    next.rate         = integer("rate", next.rate, 25, 400);
+    next.esm          = flag("esm", next.esm);
+    next.bigGun       = flag("bigGun", next.bigGun);
+    next.workDupes    = flag("workDupes", next.workDupes);
+    next.clips        = flag("clips", next.clips);
+    next.repeatMs     = integer("repeatMs", next.repeatMs, 0, 60000);
+    next.numbers      = text("numbers", next.numbers, 16).toLower();
+    if (next.numbers != QLatin1String("natural")) next.numbers = QStringLiteral("digits");
+    static const QStringList cutStyles{QStringLiteral("T"), QStringLiteral("TN"), QStringLiteral("ATN")};
+    if (!cutStyles.contains(next.cutNumbers)) next.cutNumbers = QStringLiteral("none");
+    if (next.voiceName.isEmpty()) next.voiceName = QStringLiteral("en_US-lessac-low");
+
+    if (!who) { contestKeyer_ = next; return; }
+    if (next == contestKeyer_) return;
+    contestKeyer_ = next;
+
+    auto settings = openSettings();
+    saveContestMessageList(*settings, "VoiceRun", contestKeyer_.voiceRun);
+    saveContestMessageList(*settings, "VoiceSP",  contestKeyer_.voiceSp);
+    saveContestMessageList(*settings, "CwRun",    contestKeyer_.cwRun);
+    saveContestMessageList(*settings, "CwSP",     contestKeyer_.cwSp);
+    saveContestMessageList(*settings, "RttyRun",  contestKeyer_.rttyRun);
+    saveContestMessageList(*settings, "RttySP",   contestKeyer_.rttySp);
+    settings->setValue(contestKey("CutNumbers"),   contestKeyer_.cutNumbers);
+    settings->setValue(contestKey("Voice"),        contestKeyer_.voiceName);
+    settings->setValue(contestKey("VoiceUrl"),     contestKeyer_.voiceUrl);
+    settings->setValue(contestKey("Rate"),         contestKeyer_.rate);
+    settings->setValue(contestKey("Esm"),          contestKeyer_.esm);
+    settings->setValue(contestKey("BigGun"),       contestKeyer_.bigGun);
+    settings->setValue(contestKey("WorkDupes"),    contestKeyer_.workDupes);
+    settings->setValue(contestKey("Clips"),        contestKeyer_.clips);
+    settings->setValue(contestKey("RepeatMs"),     contestKeyer_.repeatMs);
+    settings->setValue(contestKey("Numbers"),      contestKeyer_.numbers);
+    qInfo().noquote() << "Contest keyer:" << QString("saved, from %1").arg(who);
+    sendJsonToAll(QJsonObject{{"type", "contestKeyerChanged"}, {"keyer", contestKeyerJson()}});
+}
+
+// --- Contest clip library -------------------------------------------------
+// The page builds a spoken callsign or serial from per-letter / per-digit
+// recordings ("letters files" in N1MM terms) rather than asking the TTS for
+// every call.  They are generated from the Piper voice or recorded by the
+// operator in a browser, and kept here so every browser speaks with the same
+// clips.  One file per clip under <AppData>/contest-clips/, plus index.json
+// with the metadata the files cannot carry (source, voice); the index is
+// rebuilt from the files on every change and at startup, so a hand-copied
+// set of WAVs is picked up too.
+// A word clip, w_<WORD> (two to sixteen of A-Z 0-9, '-' for a stroke), is a
+// whole word in one recording -- "K1FM", "59", "CQ" -- that the page plays
+// in place of spelling it; the prefix keeps a word apart from the letters
+// and from a file name Windows reserves (CON, NUL).  At most
+// kContestWordClips of them: the names are the client's to choose.
+
+static const int kContestWordClips = 200;
+
+bool webServer::contestClipNameValid(const QString &name)
+{
+    static const QRegularExpression ok(QStringLiteral("^([A-Z](_alt)?|[0-9]|stroke|w_[A-Z0-9-]{2,16})$"));
+    return ok.match(name).hasMatch();
+}
+
+int webServer::contestClipWavMs(const QByteArray &wav, QString *error)
+{
+    const auto fail = [error](const char *why) { if (error) *error = QString::fromLatin1(why); return -1; };
+    if (wav.size() > 2 * 1024 * 1024) return fail("WAV larger than 2 MB");
+    if (wav.size() < 44 || wav.left(4) != "RIFF" || wav.mid(8, 4) != "WAVE") return fail("Not a RIFF/WAVE file");
+    const auto u16 = [&wav](int at) { return quint16(quint8(wav[at])) | quint16(quint8(wav[at + 1])) << 8; };
+    const auto u32 = [&wav](int at) { return quint32(quint8(wav[at])) | quint32(quint8(wav[at + 1])) << 8
+                                           | quint32(quint8(wav[at + 2])) << 16 | quint32(quint8(wav[at + 3])) << 24; };
+    bool haveFmt = false;
+    qint64 dataBytes = -1;
+    for (int pos = 12; pos + 8 <= wav.size();) {
+        const QByteArray id = wav.mid(pos, 4);
+        const qint64 size = u32(pos + 4);
+        const int bodyAt = pos + 8;
+        if (id == "fmt ") {
+            if (size < 16 || bodyAt + 16 > wav.size()) return fail("Truncated fmt chunk");
+            if (u16(bodyAt) != 1)          return fail("Not PCM");
+            if (u16(bodyAt + 2) != 1)      return fail("Not mono");
+            if (u32(bodyAt + 4) != 12000)  return fail("Sample rate is not 12000 Hz");
+            if (u16(bodyAt + 14) != 16)    return fail("Not 16-bit");
+            haveFmt = true;
+        } else if (id == "data") {
+            dataBytes = qMin<qint64>(size, wav.size() - bodyAt);   // a streamed header may overstate it
+            break;
+        }
+        pos = bodyAt + int(size + (size & 1));   // chunks are word-aligned
+    }
+    if (!haveFmt) return fail("No fmt chunk");
+    if (dataBytes <= 0) return fail("No audio data");
+    return int(dataBytes / 24);   // 12000 samples/s * 2 bytes = 24 bytes per ms
+}
+
+void webServer::loadContestClips()
+{
+    contestClipsDir_ = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                           .filePath(QStringLiteral("contest-clips"));
+    QDir().mkpath(contestClipsDir_);
+    // The stored index carries the metadata; the files are the truth.
+    QFile f(QDir(contestClipsDir_).filePath(QStringLiteral("index.json")));
+    if (f.open(QIODevice::ReadOnly)) contestClips_ = QJsonDocument::fromJson(f.readAll()).object();
+    rebuildContestClipsIndex();
+    if (!contestClips_.isEmpty())
+        qInfo().noquote() << "Contest clips:" << contestClips_.size() << "in" << contestClipsDir_;
+}
+
+void webServer::rebuildContestClipsIndex()
+{
+    QJsonObject next;
+    const QDir dir(contestClipsDir_);
+    for (const QFileInfo &fi : dir.entryInfoList({QStringLiteral("*.wav")}, QDir::Files, QDir::Name)) {
+        const QString name = fi.completeBaseName();
+        if (!contestClipNameValid(name)) continue;
+        QFile f(fi.filePath());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const int ms = contestClipWavMs(f.readAll(), nullptr);
+        if (ms < 0) continue;   // not one of ours: left alone, not listed
+        const QJsonObject old = contestClips_.value(name).toObject();
+        QJsonObject meta;
+        const QString source = old.value("source").toString();
+        meta["source"]  = source == QLatin1String("tts") ? source : QStringLiteral("mic");
+        meta["voice"]   = old.value("voice").toString();
+        meta["ms"]      = ms;
+        meta["updated"] = old.contains("updated") ? old.value("updated").toString()
+                                                  : fi.lastModified().toUTC().toString(Qt::ISODate);
+        next[name] = meta;
+    }
+    contestClips_ = next;
+    QSaveFile out(dir.filePath(QStringLiteral("index.json")));
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(QJsonDocument(contestClips_).toJson(QJsonDocument::Indented));
+        out.commit();
+    }
+}
+
+bool webServer::putContestClip(const QString &name, const QByteArray &wav, const QString &source,
+                               const QString &voice, QString *error)
+{
+    if (!contestClipNameValid(name)) { if (error) *error = QStringLiteral("Invalid clip name"); return false; }
+    const int ms = contestClipWavMs(wav, error);
+    if (ms < 0) return false;
+    if (name.startsWith(QLatin1String("w_")) && !contestClips_.contains(name)) {
+        int words = 0;
+        for (auto it = contestClips_.constBegin(); it != contestClips_.constEnd(); ++it)
+            if (it.key().startsWith(QLatin1String("w_"))) words++;
+        if (words >= kContestWordClips) {
+            if (error) *error = QStringLiteral("Too many word clips (%1)").arg(kContestWordClips);
+            return false;
+        }
+    }
+    QSaveFile out(QDir(contestClipsDir_).filePath(name + QLatin1String(".wav")));   // temp + rename
+    if (!out.open(QIODevice::WriteOnly) || out.write(wav) != wav.size() || !out.commit()) {
+        if (error) *error = QStringLiteral("Cannot write clip: %1").arg(out.errorString());
+        return false;
+    }
+    QJsonObject meta;
+    meta["source"]  = source == QLatin1String("tts") ? source : QStringLiteral("mic");
+    meta["voice"]   = voice.trimmed().left(64);
+    meta["ms"]      = ms;
+    meta["updated"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    contestClips_[name] = meta;
+    rebuildContestClipsIndex();
+    qInfo().noquote() << "Contest clips:" << name << QString("(%1 ms, %2, saved)").arg(ms).arg(meta["source"].toString());
+    sendJsonToAll(QJsonObject{{"type", "contestClipsChanged"}, {"clips", contestClipsIndex()}});
+    return true;
+}
+
+bool webServer::removeContestClip(const QString &name)
+{
+    if (!contestClipNameValid(name) || !contestClips_.contains(name)) return false;
+    QFile::remove(QDir(contestClipsDir_).filePath(name + QLatin1String(".wav")));
+    contestClips_.remove(name);
+    rebuildContestClipsIndex();
+    qInfo().noquote() << "Contest clips:" << name << "(removed)";
+    sendJsonToAll(QJsonObject{{"type", "contestClipsChanged"}, {"clips", contestClipsIndex()}});
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Contest sessions
+// ---------------------------------------------------------------------------
+// One session = one contest being worked: <id>.json (what it is, the call
+// used, the exchange sent, the Cabrillo header) and <id>.adi (its log, a
+// Logbook of its own).  The page's catalogue knows the contests; here a
+// session is stored, its QSOs are stamped and every browser is told.
+
+void webServer::configureContestDir(const QString &contestDirOverride)
+{
+    auto settings = openSettings();
+    QString dir = contestDirOverride.isEmpty() ? settings->value("ContestDir").toString() : contestDirOverride;
+    if (dir.isEmpty())
+        dir = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("contests"));
+    else if (QFileInfo(dir).isRelative() && !packetSettingsFile_.isEmpty())
+        dir = QFileInfo(packetSettingsFile_).dir().filePath(dir);
+    dir = QDir::cleanPath(dir);
+    if (!QDir().mkpath(dir)) {
+        qWarning().noquote() << "Contest logs: cannot create" << dir << "- contest sessions are unavailable";
+        contestDir_.clear();
+        return;
+    }
+    contestDir_ = dir;
+    contestSessions_.clear();
+    contestLogs_.clear();
+    const QDir d(dir);
+    for (const QFileInfo &fi : d.entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+        const QString id = fi.completeBaseName();
+        if (!contestSessionIdValid(id)) continue;
+        QFile f(fi.filePath());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        ContestSession s;
+        s.id = id;
+        s.created = o.value("created").toString();
+        if (!contestSessionFill(s, o, nullptr)) continue;
+        contestSessions_.insert(id, s);
+    }
+    contestActive_ = settings->value("Contest/Active").toString();
+    if (!contestSessions_.contains(contestActive_)) contestActive_.clear();
+    if (!contestSessions_.isEmpty())
+        qInfo().noquote() << "Contest logs:" << dir << QString("(%1 sessions%2)").arg(contestSessions_.size())
+                                 .arg(contestActive_.isEmpty() ? QString() : ", active " + contestSessions_[contestActive_].title);
+    if (!Logbook::isPersistentLocation(dir))
+        qWarning().noquote() << "Contest logs: NOT PERSISTENT -" << dir
+                             << "is inside the container's own filesystem. Mount a volume at /data (see DOCKER.md).";
+}
+
+bool webServer::contestSessionIdValid(const QString &id)
+{
+    static const QRegularExpression re(QStringLiteral("^[a-z0-9]{6,24}$"));
+    return re.match(id).hasMatch();
+}
+
+// One line of text, no control characters, capped.
+static QString contestText(const QJsonValue &v, int max)
+{
+    QString s = v.isDouble() ? QString::number(v.toDouble(), 'g', 12) : v.toString();
+    for (QChar &ch : s) if (ch.unicode() < 0x20 || ch.unicode() == 0x7f) ch = QLatin1Char(' ');
+    return s.trimmed().left(max);
+}
+// ... and the two fields that are several lines (ADDRESS, SOAPBOX).
+static QString contestLines(const QJsonValue &v, int max)
+{
+    QString s = v.toString();
+    for (QChar &ch : s) if ((ch.unicode() < 0x20 && ch != QLatin1Char('\n')) || ch.unicode() == 0x7f) ch = QLatin1Char(' ');
+    return s.trimmed().left(max);
+}
+
+// Merge `in` over the session, every value typed and capped; fields left out
+// are kept.  The catalogue is the page's: a contest id is only checked for
+// its form here.
+bool webServer::contestSessionFill(ContestSession &s, const QJsonObject &in, QString *error) const
+{
+    const auto fail = [error](const char *why) { if (error) *error = QString::fromLatin1(why); return false; };
+    static const QRegularExpression idRe(QStringLiteral("^[A-Za-z0-9-]{1,32}$"));
+    static const QRegularExpression callRe(QStringLiteral("^[A-Z0-9/]{0,16}$"));
+    static const QRegularExpression keyRe(QStringLiteral("^[a-z]{1,16}$"));
+    if (in.contains("contest")) {
+        if (!in.value("contest").isString() || !idRe.match(in.value("contest").toString()).hasMatch()) return fail("contest: not a contest id");
+        s.contest = in.value("contest").toString();
+    }
+    if (in.contains("title")) {
+        if (!in.value("title").isString()) return fail("title: not text");
+        s.title = contestText(in.value("title"), 64);
+    }
+    if (in.contains("callsign")) {
+        const QString c = in.value("callsign").toString().trimmed().toUpper();
+        if (!in.value("callsign").isString() || !callRe.match(c).hasMatch()) return fail("callsign: letters, digits and / only");
+        s.callsign = c;
+    }
+    if (in.contains("serialNext")) {
+        if (!in.value("serialNext").isDouble()) return fail("serialNext: not a number");
+        s.serialNext = qBound(1, in.value("serialNext").toInt(), 99999);
+    }
+    for (const char *group : {"sent", "cabrillo"}) {
+        if (!in.contains(QLatin1String(group))) continue;
+        if (!in.value(QLatin1String(group)).isObject()) return fail("sent / cabrillo: not an object");
+        const QJsonObject src = in.value(QLatin1String(group)).toObject();
+        if (src.size() > 24) return fail("sent / cabrillo: too many fields");
+        QJsonObject out;
+        for (auto it = src.constBegin(); it != src.constEnd(); ++it) {
+            if (!keyRe.match(it.key()).hasMatch()) return fail("sent / cabrillo: bad field name");
+            if (!it.value().isString() && !it.value().isDouble()) return fail("sent / cabrillo: a value is not text");
+            const bool lines = it.key() == QLatin1String("address") || it.key() == QLatin1String("soapbox");
+            const QString v = lines ? contestLines(it.value(), 1024) : contestText(it.value(), group[0] == 's' ? 32 : 128);
+            if (!v.isEmpty()) out[it.key()] = v;
+        }
+        (group[0] == 's' ? s.sent : s.cabrillo) = out;
+    }
+    if (s.contest.isEmpty()) return fail("contest: missing");
+    if (s.title.isEmpty()) s.title = s.contest;
+    return true;
+}
+
+QJsonObject webServer::contestSessionJson(const ContestSession &s) const
+{
+    Logbook *log = contestLog(s.id);
+    return QJsonObject{{"id", s.id}, {"contest", s.contest}, {"title", s.title}, {"callsign", s.callsign},
+                       {"sent", s.sent}, {"cabrillo", s.cabrillo}, {"serialNext", s.serialNext},
+                       {"created", s.created}, {"count", log ? log->count() : 0}};
+}
+
+QJsonObject webServer::contestSessionsJson() const
+{
+    QJsonArray list;
+    // Newest first: the one being worked is at the top of the LOG window's list.
+    QList<ContestSession> sorted = contestSessions_.values();
+    std::sort(sorted.begin(), sorted.end(), [](const ContestSession &a, const ContestSession &b) { return a.created > b.created; });
+    for (const ContestSession &s : sorted) list.append(contestSessionJson(s));
+    return QJsonObject{{"type", "contestSessions"}, {"sessions", list}, {"active", contestActive_},
+                       {"available", !contestDir_.isEmpty()}};
+}
+
+// Shared Station: the contests and their logs are the accounts'.  A visitor
+// (no login, admitted by the anonymous policy) sees no log, as with the
+// station log -- and a session carries the entrant's name, address and e-mail
+// for the Cabrillo header.  nullptr = open mode, rigctld, the server itself.
+bool webServer::contestSees(const AccessPrincipal *who) const
+{
+    return !sharedMode_ || !who || who->authenticated;
+}
+
+QJsonObject webServer::contestSessionsFor(const AccessPrincipal *who) const
+{
+    if (contestSees(who)) return contestSessionsJson();
+    return QJsonObject{{"type", "contestSessions"}, {"sessions", QJsonArray()}, {"active", QString()},
+                       {"available", !contestDir_.isEmpty()}};
+}
+
+void webServer::contestSend(const QJsonObject &obj)
+{
+    if (!sharedMode_) {
+        sendJsonToAll(obj);
+        return;
+    }
+    for (QWebSocket *c : wsClients) {
+        const auto it = wsInfo.constFind(c);
+        if (it == wsInfo.constEnd() || !contestSees(&it->who)) continue;
+        sendJsonTo(c, obj);
+    }
+}
+
+void webServer::contestSessionsChanged()
+{
+    auto settings = openSettings();
+    if (settings->value("Contest/Active").toString() != contestActive_) {
+        if (contestActive_.isEmpty()) settings->remove("Contest/Active");
+        else settings->setValue("Contest/Active", contestActive_);
+        settings->sync();
+    }
+    contestSend(contestSessionsJson());
+}
+
+bool webServer::contestSessionSave(const ContestSession &s)
+{
+    if (contestDir_.isEmpty() || !contestSessionIdValid(s.id)) return false;
+    QSaveFile out(QDir(contestDir_).filePath(s.id + QLatin1String(".json")));
+    const QJsonObject o{{"contest", s.contest}, {"title", s.title}, {"callsign", s.callsign}, {"sent", s.sent},
+                        {"cabrillo", s.cabrillo}, {"serialNext", s.serialNext}, {"created", s.created}};
+    return out.open(QIODevice::WriteOnly) && out.write(QJsonDocument(o).toJson(QJsonDocument::Indented)) > 0 && out.commit();
+}
+
+Logbook *webServer::contestLog(const QString &id) const
+{
+    if (contestDir_.isEmpty() || !contestSessions_.contains(id)) return nullptr;
+    auto it = contestLogs_.find(id);
+    if (it != contestLogs_.end()) return it->data();
+    QSharedPointer<Logbook> log(new Logbook);
+    if (!log->open(QDir(contestDir_).filePath(id + QLatin1String(".adi")))) {
+        qWarning().noquote() << "Contest logs: cannot open the log of" << id;
+        return nullptr;
+    }
+    contestLogs_.insert(id, log);
+    return log.data();
+}
+
+// ADIF's CONTEST_ID: the catalogue id (the sponsor's Cabrillo name for a real
+// contest), or the name typed in the session for a generic template.
+QString webServer::contestIdFor(const ContestSession &s) const
+{
+    const QString typed = s.cabrillo.value("contest").toString().trimmed();
+    return (typed.isEmpty() ? s.contest : typed).toUpper();
+}
+
+void webServer::contestSetActive(const QString &id, const AccessPrincipal *who)
+{
+    const QString next = contestSessions_.contains(id) ? id : QString();
+    if (next == contestActive_) return;
+    const QString was = contestActive_;
+    contestActive_ = next;
+    if (sharedMode_ && access_) {
+        if (!was.isEmpty() && contestSessions_.contains(was)) access_->audit("contest-close", logWho(who), contestSessions_[was].title);
+        if (!next.isEmpty()) access_->audit("contest-open", logWho(who), contestSessions_[next].title + " as " + contestSessions_[next].callsign);
+    }
+    qInfo().noquote() << "Contest:" << (next.isEmpty() ? QStringLiteral("station log") : contestSessions_[next].title + " (" + contestSessions_[next].callsign + ")");
+    contestSessionsChanged();
+}
+
+// Never discards a log: both files are renamed <name>.<stamp>.bak.
+bool webServer::contestSessionRemove(const QString &id, const AccessPrincipal *who)
+{
+    if (!contestSessions_.contains(id)) return false;
+    const QString title = contestSessions_[id].title;
+    contestLogs_.remove(id);
+    const QDir d(contestDir_);
+    const QString stamp = QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss");
+    for (const char *ext : {".json", ".adi"}) {
+        const QString name = id + QLatin1String(ext);
+        if (d.exists(name)) QFile::rename(d.filePath(name), d.filePath(name + "." + stamp + ".bak"));
+    }
+    contestSessions_.remove(id);
+    if (contestActive_ == id) contestActive_.clear();
+    if (sharedMode_ && access_) access_->audit("contest-remove", logWho(who), title);
+    qInfo().noquote() << "Contest:" << title << "removed (files kept as .bak in" << contestDir_ + ")";
+    contestSessionsChanged();
+    return true;
+}
+
+bool webServer::contestQsoAdd(const QString &session, QsoRecord &r, const AccessPrincipal *who)
+{
+    Logbook *log = contestLog(session);
+    if (!log || !r.isValid()) return false;
+    ContestSession &s = contestSessions_[session];
+    // The call is the contest's, whatever the page sent and whoever holds
+    // the seat; the operator and the account are the server's to say.
+    r.stationCall = s.callsign.isEmpty() ? onAirCall() : s.callsign;
+    r.contestId = contestIdFor(s);
+    if (sharedMode_ && who) {
+        r.operatorCall = who->authenticated ? who->callsign : QString();
+        r.userId = who->authenticated ? who->userId : QString();
+    }
+    if (!log->add(r)) return false;
+    // The serial sent is used: the next one is past it, for every browser.
+    bool numeric = false;
+    const int stx = r.stx.toInt(&numeric);
+    if (numeric && stx >= s.serialNext) { s.serialNext = qMin(stx + 1, 99999); contestSessionSave(s); }
+    contestSend(QJsonObject{{"type", "contestQsoAdded"}, {"contest", session}, {"qso", qsoJson(r)},
+                              {"count", log->count()}, {"serialNext", s.serialNext}});
+    // The remote logger is the station's, as for the station log: on a
+    // shared station a contest worked under another call is not forwarded.
+    if (!sharedMode_ || isClubCall(r.stationCall)) wsjtxSendQso(r);
+    return true;
+}
+
+bool webServer::contestQsoUpdate(const QString &session, const QString &id, QsoRecord r, const AccessPrincipal *who)
+{
+    Logbook *log = contestLog(session);
+    const QsoRecord *stored = log ? log->find(id) : nullptr;
+    if (!stored) return false;
+    r.userId = stored->userId;
+    r.stationCall = stored->stationCall;
+    r.operatorCall = stored->operatorCall;
+    r.contestId = stored->contestId;
+    if (r.sentExch.isEmpty()) r.sentExch = stored->sentExch;
+    if (!log->update(id, r)) return false;
+    const QsoRecord now = *log->find(id);
+    contestSend(QJsonObject{{"type", "contestQsoUpdated"}, {"contest", session}, {"qso", qsoJson(now)}});
+    if (sharedMode_ && who && access_) access_->audit("qso-edit", logWho(who), id + " " + now.call + " (" + contestSessions_[session].title + ")");
+    return true;
+}
+
+bool webServer::contestQsoRemove(const QString &session, const QString &id, const AccessPrincipal *who)
+{
+    Logbook *log = contestLog(session);
+    const QsoRecord *stored = log ? log->find(id) : nullptr;
+    if (!stored) return false;
+    const QString call = stored->call;
+    if (!log->remove(id)) return false;
+    contestSend(QJsonObject{{"type", "contestQsoDeleted"}, {"contest", session}, {"id", id}, {"count", log->count()}});
+    if (sharedMode_ && who && access_) access_->audit("qso-delete", logWho(who), id + " " + call + " (" + contestSessions_[session].title + ")");
+    return true;
+}
+
+// GET/POST /api/v1/contest/sessions, GET/PUT/DELETE .../<id>,
+// GET .../<id>/log, GET .../<id>/adif, POST .../<id>/merge,
+// GET/PUT /api/v1/contest/active.  Levels with --shared: Access::restCapability.
+void webServer::handleContestSessionsRequest(QTcpSocket *socket, const QString &method, const QString &path, const QByteArray &body)
+{
+    const AccessPrincipal *who = restPrincipal_;
+    if (contestDir_.isEmpty()) {
+        sendRestResponse(socket, 503, QJsonObject{{"error", "Contest logs are unavailable (the directory could not be created)"}});
+        return;
+    }
+    // A body that is not a JSON object is refused, not read as "no changes".
+    bool bodyOk = true;
+    QJsonObject in;
+    if (!body.isEmpty()) {
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(body, &err);
+        bodyOk = err.error == QJsonParseError::NoError && doc.isObject();
+        in = doc.object();
+    }
+    const bool write = method == "PUT" || method == "POST";
+    if (write && !bodyOk) {
+        sendRestResponse(socket, 400, QJsonObject{{"error", "Body must be a JSON object"}});
+        return;
+    }
+
+    // A visitor: no contest is listed and no log is read.
+    if (!contestSees(who)) {
+        if (method == "GET" && path == "/api/v1/contest/active") {
+            sendRestResponse(socket, 200, QJsonObject{{"active", QString()}});
+        } else if (method == "GET" && path == "/api/v1/contest/sessions") {
+            QJsonObject out = contestSessionsFor(who);
+            out.remove("type");
+            sendRestResponse(socket, 200, out);
+        } else {
+            sendRestResponse(socket, 403, QJsonObject{{"error", "Contest logs are for the station's accounts: log in"}, {"need", "account"}});
+        }
+        return;
+    }
+
+    if (path == "/api/v1/contest/active") {
+        if (method == "GET") {
+            sendRestResponse(socket, 200, QJsonObject{{"active", contestActive_}});
+        } else if (write) {
+            if (!in.value("id").isString() && !in.value("id").isNull()) {
+                sendRestResponse(socket, 400, QJsonObject{{"error", "id: a session id, or \"\" for the station log"}});
+                return;
+            }
+            const QString id = in.value("id").toString();
+            if (!id.isEmpty() && !contestSessions_.contains(id)) {
+                sendRestResponse(socket, 404, QJsonObject{{"error", "No such contest"}});
+                return;
+            }
+            contestSetActive(id, who);
+            sendRestResponse(socket, 200, QJsonObject{{"active", contestActive_}});
+        } else {
+            sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        }
+        return;
+    }
+
+    if (path == "/api/v1/contest/sessions") {
+        if (method == "GET") {
+            QJsonObject out = contestSessionsJson();
+            out.remove("type");
+            sendRestResponse(socket, 200, out);
+        } else if (method == "POST") {
+            if (contestSessions_.size() >= 500) {
+                sendRestResponse(socket, 409, QJsonObject{{"error", "Too many contest sessions: remove some first"}});
+                return;
+            }
+            ContestSession s;
+            QString error;
+            if (!contestSessionFill(s, in.contains("session") ? in.value("session").toObject() : in, &error)) {
+                sendRestResponse(socket, 400, QJsonObject{{"error", error}});
+                return;
+            }
+            do {
+                s.id = QUuid::createUuid().toString(QUuid::Id128).left(12);
+            } while (contestSessions_.contains(s.id));
+            s.created = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+            if (!contestSessionSave(s)) {
+                sendRestResponse(socket, 500, QJsonObject{{"error", "Cannot write the contest session"}});
+                return;
+            }
+            contestSessions_.insert(s.id, s);
+            if (sharedMode_ && access_) access_->audit("contest-new", logWho(who), s.title + " as " + s.callsign);
+            qInfo().noquote() << "Contest:" << s.title << "created (" + s.contest + ", " + s.callsign + ")";
+            contestSessionsChanged();
+            sendRestResponse(socket, 201, QJsonObject{{"session", contestSessionJson(s)}});
+        } else {
+            sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        }
+        return;
+    }
+
+    // /api/v1/contest/sessions/<id>[/log|/adif|/merge]
+    const QStringList parts = path.mid(QStringLiteral("/api/v1/contest/sessions/").size()).split('/');
+    const QString id = parts.value(0);
+    const QString sub = parts.value(1);
+    if (parts.size() > 2 || !contestSessionIdValid(id) || !contestSessions_.contains(id)) {
+        sendRestResponse(socket, 404, QJsonObject{{"error", "No such contest"}});
+        return;
+    }
+    ContestSession &s = contestSessions_[id];
+    Logbook *log = contestLog(id);
+    if (!log) {
+        sendRestResponse(socket, 500, QJsonObject{{"error", "Cannot open the contest log"}});
+        return;
+    }
+    if (sub.isEmpty()) {
+        if (method == "GET") {
+            sendRestResponse(socket, 200, QJsonObject{{"session", contestSessionJson(s)}});
+        } else if (method == "PUT") {
+            ContestSession next = s;
+            QString error;
+            const QJsonObject src = in.contains("session") ? in.value("session").toObject() : in;
+            if (!contestSessionFill(next, src, &error)) {
+                sendRestResponse(socket, 400, QJsonObject{{"error", error}});
+                return;
+            }
+            // The exchange of the contacts already made belongs to the
+            // contest they were made in.
+            if (next.contest != s.contest && log->count() > 0) {
+                sendRestResponse(socket, 409, QJsonObject{{"error", "This log has contacts: its contest cannot be changed"}});
+                return;
+            }
+            if (!contestSessionSave(next)) {
+                sendRestResponse(socket, 500, QJsonObject{{"error", "Cannot write the contest session"}});
+                return;
+            }
+            s = next;
+            if (sharedMode_ && access_) access_->audit("contest-edit", logWho(who), s.title + " as " + s.callsign);
+            contestSessionsChanged();
+            sendRestResponse(socket, 200, QJsonObject{{"session", contestSessionJson(s)}});
+        } else if (method == "DELETE") {
+            contestSessionRemove(id, who);
+            sendRestResponse(socket, 200, QJsonObject{{"status", "removed"}});
+        } else {
+            sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        }
+        return;
+    }
+    if (sub == "log" && method == "GET") {
+        QJsonArray entries;
+        for (const QsoRecord &r : log->all()) entries.append(qsoJson(r));
+        sendRestResponse(socket, 200, QJsonObject{{"session", contestSessionJson(s)}, {"entries", entries}});
+        return;
+    }
+    if (sub == "adif" && method == "GET") {
+        sendHttpResponse(socket, 200, "OK", "text/plain; charset=utf-8", log->toAdif(false, false));
+        return;
+    }
+    if (sub == "merge" && method == "POST") {
+        // Copy the contest's contacts into the station log; those already
+        // there (same date, time, call, frequency, mode) are skipped.
+        const int total = log->count();
+        const int added = logbook_.merge(log->all());
+        if (added) logbookReset();
+        if (sharedMode_ && access_) access_->audit("contest-merge", logWho(who), QString("%1: %2 added of %3").arg(s.title).arg(added).arg(total));
+        qInfo().noquote() << "Contest:" << s.title << "copied to the station log," << added << "added of" << total;
+        sendRestResponse(socket, 200, QJsonObject{{"added", added}, {"skipped", total - added}});
+        return;
+    }
+    sendRestResponse(socket, sub == "log" || sub == "adif" || sub == "merge" ? 405 : 404,
+                     QJsonObject{{"error", sub == "log" || sub == "adif" || sub == "merge" ? "Method not allowed" : "Not found"}});
 }
 
 void webServer::configureLogbook(const QString &logbookOverride,
@@ -8323,6 +9353,8 @@ void webServer::configureLogbook(const QString &logbookOverride,
     applyStationCallsign(settings->value("Station/Callsign").toString(),
                          settings->value("Station/Grid").toString(), false);
     loadCwMacros();
+    loadContestKeyer();
+    loadContestClips();
 
     // --logbook wins over Logbook= in the settings file.  A relative path in
     // a named profile resolves next to that profile, so contest.conf can
@@ -8836,6 +9868,9 @@ void webServer::wsjtxSendQso(const QsoRecord &q)
     f.name = q.name;
     f.myCall = q.stationCall.isEmpty() ? onAirCall() : q.stationCall;
     f.myGrid = q.grid.isEmpty() ? reporterGrid : q.grid;
+    // Contest exchange, as WSJT-X fills them for Field Day / RTTY RU.
+    f.exchangeSent = q.stx;
+    f.exchangeReceived = q.srx.isEmpty() ? q.exch : (q.exch.isEmpty() ? q.srx : q.srx + ' ' + q.exch);
     // Both messages, exactly as WSJT-X does: loggers pick whichever they parse.
     wsjtxSendDatagram(WsjtxMessage::qsoLogged(wsjtxId_, f));
     wsjtxSendDatagram(WsjtxMessage::loggedAdif(wsjtxId_, (Logbook::adifHeader() + q.toAdif()).trimmed()));
@@ -10985,7 +12020,9 @@ void webServer::pttAccounting(bool on, QWebSocket *client)
             // (the gate in onHttpReadyRead).
             pttWho = QStringLiteral("rigctld@127.0.0.1");
         }
-        if (access_) access_->audit("key-down", pttWho, operatingText());
+        const QString what = operatingText();
+        if (access_) access_->audit("key-down", pttWho, what);
+        if (access_ && client) access_->noteTx(wsInfo.value(client).who.userId, what);
         if (txTimeoutSecs_ > 0 && txTimeoutTimer) txTimeoutTimer->start(txTimeoutSecs_ * 1000);
     } else {
         if (txTimeoutTimer) txTimeoutTimer->stop();
@@ -11006,16 +12043,18 @@ QString webServer::wsWho(QWebSocket *client) const
 // One line a minute at most per account and kind: a CW over typed a
 // character at a time is one sendCW per character, a terminal session one
 // termSend per line.  Open mode: no audit log, nothing to write.
-void webServer::auditOnAir(const QString &kind, const QString &who)
+void webServer::auditOnAir(const QString &kind, const QString &who, const QString &userId)
 {
     if (!sharedMode_ || !access_ || who.isEmpty()) return;
+    const QString what = kind + ' ' + operatingText();
+    access_->noteTx(userId, what);
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const QString key = who + ' ' + kind;
     const qint64 last = onAirAudited_.value(key, 0);
     if (last && now - last < 60000) return;
     if (onAirAudited_.size() > 512) onAirAudited_.clear();
     onAirAudited_.insert(key, now);
-    access_->audit("tx", who, kind + ' ' + operatingText());
+    access_->audit("tx", who, what);
 }
 
 void webServer::forceUnkey(const QString &reason)
@@ -11850,6 +12889,8 @@ void webServer::closeUserClients(const QString &userId, const QString &reason)
 void webServer::sharedHousekeeping()
 {
     if (!access_) return;
+    // A page left open sends no request for hours; it is here all the same.
+    for (QWebSocket *c : qAsConst(wsClients)) access_->noteSeen(wsInfo.value(c).who.userId);
     access_->expireSessions();
     const QList<QWebSocket *> clients = wsClients;
     for (QWebSocket *c : clients) {
@@ -12050,7 +13091,7 @@ void webServer::handleAuthRequest(QTcpSocket *socket, const QString &method, con
         const QString password = in.value("password").toString();
         const QString callsign = in.value("callsign").toString();
         QString err;
-        if (!AccessControl::validName(name, &err) || !AccessControl::validPassword(password, &err)) {
+        if (!AccessControl::nameAllowed(name, &err) || !AccessControl::validPassword(password, &err)) {
             sendRestResponse(socket, 400, QJsonObject{{"error", err}});
             return;
         }
@@ -12216,6 +13257,76 @@ void webServer::handleAuthRequest(QTcpSocket *socket, const QString &method, con
 }
 
 // Account management, admins only: /api/v1/shared/users[/<id>].
+QJsonArray webServer::sharedUsersJson() const
+{
+    QSet<QString> here;
+    for (QWebSocket *c : wsClients) {
+        const AccessPrincipal who = wsInfo.value(c).who;
+        if (who.authenticated) here.insert(who.userId);
+    }
+    QJsonArray arr;
+    const QList<AccessUser> all = access_->users();
+    for (const AccessUser &u : all) {
+        QJsonObject o = u.toJson(false);
+        o["connected"] = here.contains(u.id);
+        arr.append(o);
+    }
+    return arr;
+}
+
+// The audit log for the admins' page.  Names, addresses and who transmitted
+// when: like the accounts, for an admin who logged in and never for a token,
+// which has no expiry and is taken on the plain-HTTP port.
+void webServer::handleSharedAuditRequest(QTcpSocket *socket, const QString &method, const QUrlQuery &query,
+                                         const RequestContext &ctx)
+{
+    if (ctx.who.role != Access::Role::Admin) {
+        sendRestResponse(socket, 403, QJsonObject{{"error", "admin only"}});
+        return;
+    }
+    if (ctx.who.via != QLatin1String("session")) {
+        sendRestResponse(socket, 403, QJsonObject{{"error", "read the audit log from a logged-in browser"}});
+        return;
+    }
+    if (method != "GET") {
+        sendRestResponse(socket, 405, QJsonObject{{"error", "Method not allowed"}});
+        return;
+    }
+    if (!access_) {
+        sendRestResponse(socket, 404, QJsonObject{{"error", "shared station mode is off"}});
+        return;
+    }
+    AccessControl::AuditQuery q;
+    bool ok = true;
+    if (query.hasQueryItem("before")) {
+        q.before = query.queryItemValue("before").toLongLong(&ok);
+        if (!ok || q.before < 1) {
+            sendRestResponse(socket, 400, QJsonObject{{"error", "before: the 'next' of an earlier page"}});
+            return;
+        }
+    }
+    if (query.hasQueryItem("limit")) {
+        q.limit = query.queryItemValue("limit").toInt(&ok);
+        if (!ok || q.limit < 1 || q.limit > AccessControl::kAuditMaxEntries) {
+            sendRestResponse(socket, 400, QJsonObject{{"error", QString("limit: 1 to %1").arg(AccessControl::kAuditMaxEntries)}});
+            return;
+        }
+    }
+    q.kind = query.queryItemValue("kind");
+    if (!q.kind.isEmpty() && !Access::auditKinds().contains(q.kind)) {
+        sendRestResponse(socket, 400, QJsonObject{{"error", "kind: " + Access::auditKinds().join(", ")}});
+        return;
+    }
+    q.name = query.queryItemValue("name", QUrl::FullyDecoded);
+    const AccessControl::AuditPage page = access_->auditPage(q);
+    QJsonArray arr;
+    for (const AuditEntry &e : page.entries) arr.append(e.toJson());
+    QJsonObject o{{"entries", arr}};
+    if (page.next > 0) o["next"] = double(page.next);
+    if (page.reached.isValid()) o["reached"] = page.reached.toString(Qt::ISODate);
+    sendRestResponse(socket, 200, o);
+}
+
 void webServer::handleSharedUsersRequest(QTcpSocket *socket, const QString &method, const QString &path,
                                          const QByteArray &body, const RequestContext &ctx)
 {
@@ -12243,11 +13354,11 @@ void webServer::handleSharedUsersRequest(QTcpSocket *socket, const QString &meth
     const AccessPrincipal admin = ctx.who;
     const QString ip = ctx.ip;
 
+    // now: the page counts "seen 2 h ago" from it, not from a clock of its
+    // own that may be off.
     auto listJson = [this]() {
-        QJsonArray arr;
-        const QList<AccessUser> all = access_->users();
-        for (const AccessUser &u : all) arr.append(u.toJson(false));
-        return QJsonObject{{"users", arr}};
+        return QJsonObject{{"users", sharedUsersJson()},
+                           {"now", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
     };
     // The last enabled admin cannot be demoted, disabled or removed: that
     // would leave the station with nobody to let anyone in but the console.
@@ -12307,7 +13418,7 @@ void webServer::handleSharedUsersRequest(QTcpSocket *socket, const QString &meth
                 QString err;
                 bool taken = false;
                 access_->userByName(name, &taken);
-                if (!AccessControl::validName(name, &err)) { skip(err); continue; }
+                if (!AccessControl::nameAllowed(name, &err)) { skip(err); continue; }
                 if (taken) { skip(QStringLiteral("that user name is taken")); continue; }
                 const QString hash = e.value("passwordHash").toString();
                 if (AccessControl::validPasswordHash(hash)) { add(hash); continue; }
@@ -12328,10 +13439,7 @@ void webServer::handleSharedUsersRequest(QTcpSocket *socket, const QString &meth
                            QString("%1 added, %2 skipped").arg(run->added.size()).arg(run->skipped.size()));
             updateSharedStats();
             if (!sock) return;
-            QJsonArray arr;
-            const QList<AccessUser> all = access_->users();
-            for (const AccessUser &u : all) arr.append(u.toJson(false));
-            sendRestResponse(sock, 200, QJsonObject{{"added", run->added}, {"skipped", run->skipped}, {"users", arr}});
+            sendRestResponse(sock, 200, QJsonObject{{"added", run->added}, {"skipped", run->skipped}, {"users", sharedUsersJson()}});
         };
         const std::function<void()> first = *step;
         first();
@@ -12345,7 +13453,7 @@ void webServer::handleSharedUsersRequest(QTcpSocket *socket, const QString &meth
         const QString callsign = in.value("callsign").toString();
         const QString notes = in.value("notes").toString();
         QString err;
-        if (!AccessControl::validName(name, &err) || !AccessControl::validPassword(password, &err)) {
+        if (!AccessControl::nameAllowed(name, &err) || !AccessControl::validPassword(password, &err)) {
             sendRestResponse(socket, 400, QJsonObject{{"error", err}});
             return;
         }

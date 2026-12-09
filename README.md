@@ -2,7 +2,7 @@
 
 **Control your Icom radio from any browser — phone, tablet, or desktop.**
 
-wfweb turns your transceiver into a web-accessible station. Waterfall, SSB, CW decoding, RTTY, SSTV pictures, FT8/FT4, JS8 messaging, FreeDV digital voice, [RADE](https://youtu.be/Rj9E1CAQ9Ls), and AX.25 packet (APRS, connected QSOs, file transfer) — all in the browser, no client software required.
+wfweb turns your transceiver into a web-accessible station. Waterfall, SSB, CW decoding, RTTY, SSTV pictures, FT8/FT4, JS8 messaging, a contest keyer for CW, phone and RTTY, FreeDV digital voice, [RADE](https://youtu.be/Rj9E1CAQ9Ls), and AX.25 packet (APRS, connected QSOs, file transfer) — all in the browser, no client software required.
 
 More than one person at the station? **[Shared Station](#shared-station--accounts-access-levels-and-one-operators-seat)** (`--shared`) adds accounts, access levels, a single operator's seat with a schedule, and an audit log of who transmitted.
 
@@ -22,11 +22,15 @@ This README is the overview. The **[wiki](https://github.com/adecarolis/wfweb/wi
 
 ![CW mode with decoder](cw.png)
 
-**CW** — built-in decoder and keyer, editable macros, break-in, a paddle through a MIDI controller or USB keyboard adapter, and one-click QSO logging.
+**CW** — built-in decoder and keyer, ten labelled macro keys on F1-F10, break-in, a paddle through a MIDI controller or USB keyboard adapter, and one-click QSO logging.
 
 ![RTTY bar — AFSK over in progress, macros and the passband tuning strip](rtty.png)
 
 **RTTY** — a neural decoder with a passband waterfall and one-click auto-tune; type-ahead AFSK transmit through the rig's data input, with macros.
+
+![Contest entry line in the CW bar — CQ WW CW, a caller copied by the decoder and entered](contest.png)
+
+**Contesting** — an N1MM-style entry line for CW, phone and RTTY: function-key messages, Enter sends message, a voice keyer, a log per contest and Cabrillo export.
 
 ![SSTV panel — a Martin 2 picture received, a Scottie 2 picture with a text overlay ready to send](sstv.png)
 
@@ -64,6 +68,7 @@ wfweb keeps wfview's radio engine and replaces the desktop GUI with a built-in w
 | CW paddle input (MIDI controller or USB keyboard adapter) | — | ✓ |
 | MIDI controller (CTR2-MIDI presets, MIDI learn) | — | ✓ |
 | FT8/FT4 DIGI panel (full QSO) | — | ✓ |
+| Contest keyer (N1MM-style entry line for CW, phone and RTTY; a log per contest, Cabrillo export) | — | ✓ |
 | JS8 messenger (chat-style, QSO tabs) | — | ✓ |
 | RADE (Radio Autoencoder) | — | ✓ |
 | FreeDV digital voice (700D/700E/1600) | — | ✓ |
@@ -90,6 +95,7 @@ wfweb ships in two flavours. Both run in the browser; they differ in what drives
 | Browser | Chromium-family only | any |
 | Headless / multi-user / unattended | — | ✓ |
 | FT8/FT4, JS8, CW, RTTY, SSTV, AX.25 packet | ✓ | ✓ |
+| Contest keyer and contest logs | ✓ | ✓ |
 | RADE voice | ✓ | ✓ |
 | Classic FreeDV (700D/700E/1600) | — | ✓ |
 | PSK Reporter / FreeDV Reporter spotting | — | ✓ |
@@ -154,7 +160,7 @@ Replace the IP and credentials with your radio's settings. If your radio uses a 
 
 No build, no dependencies. The image `k1fm/wfweb` is multi-arch (`linux/amd64` and `linux/arm64`) — it runs on x86 servers, Raspberry Pi, and everything in between.
 
-Always mount a volume at `/data`: it holds your settings, the TLS certificate, the QSO logbook, the SSTV gallery and, with `--shared`, the accounts and the audit log. Without one, all of that disappears with the container (wfweb warns about it in its log and in the web UI's log panel).
+Always mount a volume at `/data`: it holds your settings, the TLS certificate, the QSO logbook, the contest logs, the SSTV gallery and, with `--shared`, the accounts and the audit log. Without one, all of that disappears with the container (wfweb warns about it in its log and in the web UI's log panel).
 
 **LAN radio (e.g. IC-7300 Mk2 via Ethernet):**
 
@@ -224,6 +230,17 @@ Pre-built binaries are published on [GitHub Releases](../../releases):
 > browser once the server answers. `wfweb.exe` itself is unchanged: run it
 > from a console with the flags below whenever you prefer. Details in
 > [`launcher/README.md`](launcher/README.md).
+
+> **macOS:** unzip, then in Terminal run `./wfweb` from the unzipped folder
+> (with the flags below). It needs no Homebrew: Qt, OpenSSL and the other
+> libraries ship in its `lib/` folder. The build is not signed with an Apple
+> Developer ID, so macOS blocks the files of a downloaded copy ("cannot be
+> opened", or `library load disallowed by system policy`). Clear the download
+> flag on the folder once before the first start:
+>
+> ```bash
+> xattr -dr com.apple.quarantine ~/Downloads/wfweb-macos-arm64
+> ```
 
 ---
 
@@ -311,9 +328,9 @@ Open the **JS8** panel, pick a submode, and decodes stream into the Heard list a
 
 All of this works in either build, entirely in the browser.
 
-**Keyer.** Text typed in the CW bar or sent from a macro is keyed by the radio's own keyer. On the Server build the macros are kept on the server, so every browser has the same set. **BK-IN** in the CW bar is the radio's break-in key (OFF / semi / full), and **TONE** is a sidetone made in the browser (see [Troubleshooting](#troubleshooting) for when to use the radio's own instead).
+**Keyer.** Text typed in the CW bar or sent from a macro is keyed by the radio's own keyer. The ten macro keys answer to F1-F10 while the bar is up; each has a label and a message, with `[CALL]` and `[QSO]` filled in when sent, and a stock set (CQ, ANSWER, RST, 73…) is there until you change it. **EDIT** then a key, a right click or a long press on a key, edits that key as one `label,message` line; **DEFAULT** puts its stock message back. On the Server build the macros are kept on the server, so every browser has the same set. A callsign in the decoder's text can be pressed to put it in the CALL field. **BK-IN** in the CW bar is the radio's break-in key (OFF / semi / full), and **TONE** is a sidetone made in the browser (see [Troubleshooting](#troubleshooting) for when to use the radio's own instead).
 
-**Paddle.** Icom's CI-V has no key-down command, so wfweb treats a paddle as text entry: the built-in keyer (iambic A or B, paddles swappable, or a straight key with an adaptive speed) sounds through TONE at once, decodes your elements into characters and hands each one to the radio's keyer, which sends it one character behind your fist. A slip goes out as its nearest character instead of a gap. The radio's own sidetone, which comes back late in the RX audio, is muted while you send. Paddle input is ignored outside CW / CW-R.
+**Paddle.** Icom's CI-V has no key-down command, so wfweb treats a paddle as text entry: the built-in keyer (iambic A or B, paddles swappable, or a straight key with an adaptive speed) sounds through TONE at once, decodes your elements into characters and hands them to the radio's keyer a word at a time, which sends them one word behind your fist with the spacing of the radio's own keyer. A slip goes out as its nearest character instead of a gap. The radio's own sidetone, which comes back late in the RX audio, is muted while you send. Paddle input is ignored outside CW / CW-R.
 
 The **PADDLE** button at the end of the CW bar's CALL/QSO row opens the paddle settings, with a lamp for each contact to check the wiring. A paddle reaches wfweb through:
 - **a USB keyboard adapter** (VBand, Vail adapter in keyboard mode), whose contacts are the left and right Ctrl keys. It works in every browser, phones included. Switch it on with **USB KEYS**: while it is on and a contact is down in CW, other keys are held back.
@@ -333,7 +350,7 @@ Put the rig in **RTTY** (MODE › RTTY; press it again for RTTY-R) and the RTTY 
 | **Tuning** | A waterfall of the whole passband with the mark / space pair marked; click a signal to tune onto it, **AUTOTUNE** finds the strongest RTTY pair and moves the dial, **ZOOM** narrows the strip to the pair, **REV** swaps mark and space |
 | **Transmit** | AFSK through the rig's data input on LSB (2125 / 2295 Hz): the rig's own RTTY mode keys FSK from its key jack, which CI-V cannot drive. On by default; the top bar reads `RTTY - LSB` while it runs |
 | **Keyboard** | **TX** keys up and sends what you type as you type it, with idle diddles in between; **TX** again ends the over once everything has gone out. Backspace takes back a character not sent yet, Escape or **STOP** cuts at once. **SEND** sends one line as one over |
-| **Macros** | Ten, with `[CALL]`, `[QSO]` and `[RST]` filled in; a macro ending in `[HOLD]` leaves the transmitter on so you can keep typing |
+| **Macros** | Ten keys, each with a label and a message, with `[CALL]`, `[QSO]` and `[RST]` filled in; edited one key at a time like the CW bar's (**EDIT** then a key). A macro ending in `[HOLD]` leaves the transmitter on so you can keep typing |
 | **Logging** | CALL / QSO / RST fields and **LOG QSO** into the shared logbook |
 
 Closing the bar puts the rig back in the mode it was in before RTTY. The model (about 6 MB) loads on first use and stays in the browser's cache.
@@ -354,6 +371,27 @@ Closing the bar puts the rig back in the mode it was in before RTTY. The model (
 | **Logging** | **LOG** opens the QSO entry in SSTV mode |
 
 Every received picture goes to the gallery, finished or not (an ISS pass often ends mid-picture).
+
+---
+
+## Contesting — an entry line for CW, phone and RTTY
+
+A contest keyer modelled on N1MM Logger+'s Entry window, in the browser, in both builds. It follows the rig's mode: the radio's CW keyer in CW, a voice in SSB / AM / FM, AFSK through the RTTY bar in RTTY.
+
+It starts in the **LOG** window: the selector at its top lists the station log and your contests, and **New contest…** makes one. A contest has its own callsign, its sent exchange, a serial counter and **a log of its own**, apart from the station log. While one is selected, a **CONTEST** tag over the spectrum opens the entry line; in CW and RTTY the entry line sits inside the CW or RTTY bar, so the decoder, the tuning strip and the transcript stay.
+
+| Capability | Details |
+|------------|---------|
+| **Contests** | Forty by name, each with its exchange and dupe rule: CQ WW, CQ WPX, CQ 160, ARRL DX, Sweepstakes, 160, 10, RTTY Roundup, Field Day, Winter Field Day, the ARRL VHF contests, IARU HF, NAQP, Sprint, CWT, SST, Stew Perry, WAE, Russian DX, SAC, ARI, All Asian, JIDX, Oceania DX, and generic templates (serial, state QSO party…) for the rest. Scores and multipliers are not counted |
+| **Entry line** | CALL, SNT, RCVD and one EXCH box checked against the contest's exchange (`123 A 72 CT`), a DUPE flag, the next serial. A callsign in the CW or RTTY decoder's text, pressed, fills CALL |
+| **Messages** | F1-F12 for Run and for Search & Pounce (Shift shows the other set), in N1MM's `Label,text` form with its macros (`*`, `!`, `#`, `{EXCH}`, `{SENTRST}`…); one set each for CW, voice and RTTY. **EDIT** then a key edits it |
+| **Enter sends message** | ESM as in N1MM: Enter sends the CQ, the exchange, or TU and logs, depending on what is filled in. `;` and `'` send and log, `=` repeats, repeat CQ with an interval, Ctrl+K types straight to the air, Esc stops, Alt+W wipes |
+| **CW** | Through the radio's keyer, with cut numbers (T, TN, ATN) and `5NN`; PgUp / PgDn change the speed |
+| **Voice** | Messages, callsigns and serials are spoken from recorded clips in one voice: a shipped English set (NATO phonetics, numbers, the contest vocabulary), or clips you record yourself in **SETUP › CLIPS**, including whole words such as your own callsign. With clips off, or in another language, a [Piper](https://github.com/rhasspy/piper) text-to-speech voice says everything; it is downloaded on first use |
+| **RTTY** | Sent through the RTTY bar's AFSK channel; a stack of messages is one over |
+| **The log** | The contest's contacts with the exchange sent and received, edited in place; **CABRILLO** and **ADIF** export; **COPY TO STATION LOG** when the contest is over. Server build: sessions and logs are kept on the server (`--contest-dir`) and every browser sees them. Standalone: in this browser |
+
+Under [Shared Station](#shared-station--accounts-access-levels-and-one-operators-seat) a contest and its callsign are the admin's to set up, logging in it needs the seat, and visitors see none of it.
 
 ---
 
@@ -380,7 +418,7 @@ The first start prints a setup code on the console and in the log; the first bro
 | **Accounts** | A user name, a password, a callsign and a level: `listen` (hear, see, run the decoders), `control` (tune), `operate` (transmit, log) or `admin`. Every command, TX audio frame and REST write is checked on the server. Visitors without a login are refused, or let in to listen or to tune, as the admin decides; never to transmit |
 | **The seat** | One person drives the radio at a time; everyone else hears and sees the same radio and may ask for it. The holder hands over or declines, those who wait stand in line, a reload or a dropped connection keeps the seat for 30 s, and 10 minutes without touching the radio free it. A strip under the top bar says whose seat it is and who you are |
 | **Schedule** | The admin reserves the seat for an account: once, every day or every week |
-| **Transmit safeguards** | TX inhibit for everything or for chosen bands (the band the rig transmits on, in split too), holding for rigctld and the packet link layer as for a browser; a TX time-out (10 minutes by default), a cap on connections, and an audit log with every login, seat change and key-down: account, address, frequency, mode, duration |
+| **Transmit safeguards** | TX inhibit for everything or for chosen bands (the band the rig transmits on, in split too), holding for rigctld and the packet link layer as for a browser; a TX time-out (10 minutes by default), a cap on connections, and an audit log with every login, seat change and key-down (account, address, frequency, mode, duration), which admins read in the page |
 | **Callsigns and the log** | Every QSO records who made it (`OPERATOR`) next to the call it was made under (`STATION_CALLSIGN`). An account can be set to transmit under its own callsign while it holds the seat; those QSOs are its own, not the club's |
 | **Scripts** | API tokens for the REST API (`Authorization: Bearer`): a script reads the station and logs, and an admin's can set the rules (TX inhibit). The radio itself is operated from the page only (over REST it is read-only), and accounts are managed from a logged-in browser only |
 
@@ -392,7 +430,7 @@ The station licensee stays responsible for what the station transmits. Give `ope
 
 ## Logbook and remote logging
 
-Every QSO logged from FT8/FT4, JS8, CW, RTTY, SSTV or by hand goes into one ADIF logbook.
+Every QSO logged from FT8/FT4, JS8, CW, RTTY, SSTV or by hand goes into one ADIF logbook. Contest contacts are the exception: each contest keeps a log of its own, copied into this one only when you ask (see [Contesting](#contesting--an-entry-line-for-cw-phone-and-rtty)).
 
 - **Server build:** the log is a file on the server (`logbook.adi` in wfweb's data directory — `~/.local/share/wfweb/wfweb/` on Linux, `/data/wfweb/wfweb/` in Docker; `--logbook <file>` puts it elsewhere), shared by every browser and sized for a lifetime log. The log panel's **Log management** menu downloads the QSOs not yet exported (plain ADIF, ready for LoTW, QRZ, Club Log…), downloads the full logbook, or imports an ADIF file with duplicates skipped. Each QSO carries your station callsign (`STATION_CALLSIGN`); under [Shared Station](#shared-station--accounts-access-levels-and-one-operators-seat) also the operator who made it (`OPERATOR`), and each account sees the club log plus its own QSOs.
 - **Standalone:** the log is kept in the browser.
@@ -454,6 +492,7 @@ All settings can be passed as CLI flags. Run `wfweb --help` for the full list.
 | `--no-remote-log` | Disable remote logging even if enabled in settings | — |
 | `--remote-log-decodes` | Also forward FT8/FT4 decodes to the remote logger | — |
 | `--sstv-dir <dir>` | Where the server keeps the SSTV gallery (received and loaded pictures) | `<data dir>/sstv` |
+| `--contest-dir <dir>` | Where the server keeps the contest sessions and their logs | `<data dir>/contests` |
 | `--no-autoconnect` | Start without connecting to the rig (LAN only; connect via web UI Reconnect). Env: `WFWEB_NO_AUTOCONNECT=1` | autoconnect |
 | `--no-tui` | Print the plain log on an interactive terminal instead of the status page. Env: `WFWEB_NO_TUI=1` | status page on a terminal |
 | `--cert <file> --key <file>` | Serve HTTPS with your own certificate and private key (PEM, unencrypted; the certificate file may carry its chain) | generated self-signed certificate |
@@ -517,7 +556,7 @@ The Server build can expose a Hamlib `rigctld` TCP interface so external tools �
 wfweb --rigctld-port 4532
 ```
 
-Point your Hamlib client at "Hamlib NET rigctl" (`rigctl -m 2 -r 127.0.0.1:4532`). PTT requests route through the same path the web UI uses, so RADE EOO synthesis and packet TX coordination stay intact. The listener binds to `127.0.0.1` only — the Hamlib protocol is unauthenticated, so `--rigctld-bind-all` (which exposes PTT to your whole LAN) is opt-in. See [REST_API.md](REST_API.md) for details. Standalone has no rigctld (browsers can't open TCP listeners).
+Point your Hamlib client at "Hamlib NET rigctl" (`rigctl -m 2 -r 127.0.0.1:4532`). PTT requests route through the same path the web UI uses, so RADE EOO synthesis and packet TX coordination stay intact. The listener binds to `127.0.0.1` only — the Hamlib protocol is unauthenticated, so `--rigctld-bind-all` (which exposes PTT to your whole LAN) is opt-in. `set_powerstat` switches the rig on and off as the page's power button does, `set_clock` / `get_clock` set and read the rig's clock, and while the rig is off a command that would set it is refused (`RPRT -20`) instead of being queued for when it comes back. See [REST_API.md](REST_API.md) for details. Standalone has no rigctld (browsers can't open TCP listeners).
 
 ---
 
@@ -531,7 +570,7 @@ https://your-server:8080/?f=7024.5&m=CW
 ```
 
 - `f` — frequency in **kHz** (decimals allowed, DX-cluster convention)
-- `m` — either a rig mode (`USB`, `LSB`, `CW`, `CW-R`, `AM`, `FM`, `RTTY`, …, case-insensitive, matched against the modes your rig supports) or an app mode: `FT8`, `FT4`, `JS8`, `RADE`, or `PKT` — which opens that panel just like tapping its button, including switching the rig to the mode the app needs
+- `m` — either a rig mode (`USB`, `LSB`, `CW`, `CW-R`, `AM`, `FM`, `RTTY`, …, case-insensitive, matched against the modes your rig supports) or an app mode: `FT8`, `FT4`, `JS8`, `RADE`, `PKT`, or `CONTEST` (the contest entry line, when a contest is selected) — which opens that panel just like tapping its button, including switching the rig to the mode the app needs
 
 Both parameters are optional and work on the Server and Standalone builds alike (Standalone tunes after you connect the rig). The jump happens once per page load — reconnects don't re-tune the radio. App panels open after your first click on the page (browsers require a gesture before audio can start).
 
@@ -643,9 +682,11 @@ Password=
 | `AudioInput` / `AudioOutput` | `Radios\1` | Local server audio devices; `default` prefers a USB CODEC device | `hw:CARD=CODEC,DEV=0` |
 | `EnableLAN`, `IPAddress`, `Username`, `Password`, `ControlLANPort`, `SerialLANPort`, `AudioLANPort` | `[LAN]` | LAN rig connection (only read when `EnableLAN=true`) | see above |
 | `Callsign` / `Grid` | `[Station]` | Station callsign and locator (also set from the web UI) | `K1ABC` / `FN42` |
-| `Macro1` … `Macro10` | `[CW]` | CW keyer macros, shared by every browser (also set from the CW bar's EDIT/SET; `[CALL]` and `[QSO]` are filled in when sent) | `CQ CQ DE [CALL] [CALL] K` |
+| `Macro1` … `Macro10`, `Label1` … `Label10` | `[CW]` | CW keyer macros (F1-F10) and the labels on their keys, shared by every browser (also set from the CW bar's EDIT; `[CALL]` and `[QSO]` are filled in when sent) | `CQ CQ DE [CALL] [CALL] K` / `CQ` |
 | `Logbook` | `[General]` | ADIF logbook path; relative paths resolve next to the settings file | `station.adi` |
 | `SstvDir` | `[General]` | SSTV gallery directory; relative paths resolve next to the settings file | `sstv` |
+| `ContestDir` | `[General]` | Contest sessions and their logs; relative paths resolve next to the settings file | `contests` |
+| `VoiceRun1` …, `CwRun1` …, `RttyRun1` …, `Esm`, `CutNumbers`, … | `[Contest]` | The contest keyer's messages and options, set from the page (SETUP in the entry line); the list is in [REST_API.md](REST_API.md#contest-keyer) | |
 | `Enabled` / `Target` / `Decodes` | `[RemoteLog]` | Remote logging (see [Logbook](#logbook-and-remote-logging)) | `true` / `127.0.0.1:2237` / `false` |
 | `CertFile` / `KeyFile` | `[Web]` | Your own HTTPS certificate and key (same as `--cert` / `--key`) | `/etc/wfweb/fullchain.pem` / `/etc/wfweb/privkey.pem` |
 | `Enabled`, `Dir`, `Anonymous`, `TxInhibit`, `Seat`, … | `[Shared]` | Shared Station; the full list is in [SHARED_STATION.md](SHARED_STATION.md#settings) and most of it is set from the page | `true` |
@@ -709,6 +750,7 @@ The RTTY decoder runs the [DeepRTTY](https://github.com/e04/DeepRTTY) neural mod
 SSTV encoding and decoding use the [sstv](https://github.com/unexcellent/sstv) Rust crate (MIT), the engine behind [slowscan.space](https://slowscan.space), compiled to WebAssembly (vendored with two small patches: one re-locks on the sync pulses after a timing jump in the audio, the other makes a mode's line layout public).
 FreeDV digital voice uses [codec2](https://github.com/drowe67/codec2) by David Rowe VK5DGR and contributors, and [radae_nopy](https://github.com/peterbmarks/radae_nopy) by Peter Marks VK5APM (a standalone C implementation of the RADE Radio Autoencoder).
 AX.25 packet — modems, framing, link control, APRS, and YAPP — is powered by [Direwolf](https://github.com/wb2osz/direwolf) by John Langner WB2OSZ.
+The contest keyer's text-to-speech is [Piper](https://github.com/rhasspy/piper) by Michael Hansen (MIT), with [piper-phonemize](https://github.com/rhasspy/piper-phonemize) and [espeak-ng](https://github.com/espeak-ng/espeak-ng) (GPLv3) compiled to WebAssembly, on ONNX Runtime Web; its shipped voice clips were made with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0). Its keys and messages follow [N1MM Logger+](https://n1mmwp.hamdocs.com), with which wfweb is not affiliated.
 MP3 recording uses [lamejs](https://github.com/zhuker/lamejs), a JavaScript port of the [LAME](https://lame.sourceforge.io) encoder (LGPL).
 
 ---

@@ -111,15 +111,16 @@ with one, the first message is `{"type":"access","shared":true,"user":{...},
 "role":...,"can":{...},"denied":{...},"policy":{...}}`.
 
 With `--shared` every route needs the account's level: a `GET` is `listen`
-(the accounts, their export, the policy and the connection list under
-`/api/v1/shared/` are `admin` to read as well); writes to the SSTV gallery
+(the accounts, their export, the audit log, the policy and the connection
+list under `/api/v1/shared/` are `admin` to read as well); writes to the SSTV gallery
 are `control`, to the logbook `operate`; `/station`, `/cw/macros` and writes under
 `/api/v1/shared/*` are `admin`. Short of it the answer is
 `403 {"error":"needs operate access","need":"operate"}`. A path is the same
 route with or without a trailing slash.
 **An API token is for reading the station and for logging.** Whatever its
 account's level it does not set the radio (below), and it does not manage
-accounts (`/api/v1/shared/users*`), change a password or make another
+accounts (`/api/v1/shared/users*`), read the audit log
+(`/api/v1/shared/audit`), change a password or make another
 token: those answer `403` with "from a logged-in browser". An admin's
 token does read and set the policy (`/api/v1/shared/policy`), end a
 connection and clear the seat. `info.logbookPath` (the server's own file
@@ -136,9 +137,10 @@ to the gallery answers `409 {"error":"W1ABC has the seat","need":"seat"}`
 (changing or deleting one's own QSO, and the export
 stamp, are not held to the seat). Clearing the logbook and importing into it
 are `admin`.
-Policy, connections, the seat and the reservations (`/api/v1/shared/policy`,
-`/api/v1/shared/connections`, `/api/v1/shared/seat`,
-`/api/v1/shared/reservations`) are described in `SHARED_STATION.md`.
+Policy, connections, the seat, the reservations and the audit log
+(`/api/v1/shared/policy`, `/api/v1/shared/connections`, `/api/v1/shared/seat`,
+`/api/v1/shared/reservations`, `/api/v1/shared/audit`) are described in
+`SHARED_STATION.md`.
 
 ### Station identity
 
@@ -162,17 +164,113 @@ every client receives `{"type":"stationChanged","callsign","grid"}`;
 ### CW keyer macros
 
 The ten macro keys of the CW bar are server state too, persisted under
-`[CW]` (`Macro1` … `Macro10`; slot 5 is the page's EDIT key, which shows no macro) in
-the settings file, so every browser shows the same set. `[CALL]` and `[QSO]`
-in a macro are filled in by the browser when it is sent.
+`[CW]` (`Macro1` … `Macro10`, F1-F10, and the optional label shown on each
+key in `Label1` … `Label10`) in the settings file, so every browser shows the
+same set. `[CALL]` and `[QSO]` in a macro are filled in by the browser when
+it is sent. A label stays only on a slot that has a macro (24 characters at
+most).
 
 | Method | Endpoint | Action |
 |---|---|---|
-| `GET` | `/api/v1/cw/macros` | `{"macros": {"1": "CQ CQ DE [CALL] [CALL] K", "2": "..."}}` |
-| `PUT` | `/api/v1/cw/macros` | Replace the whole set with the body's `macros` object (slots left out are cleared) |
+| `GET` | `/api/v1/cw/macros` | `{"macros": {"1": "CQ CQ DE [CALL] [CALL] K", "2": "..."}, "labels": {"1": "CQ"}}` |
+| `PUT` | `/api/v1/cw/macros` | Replace the whole set with the body's `macros` object (slots left out are cleared) and `labels` (left out: the labels there are stay) |
 
-Over the WebSocket the browser sends `setCWMacros {macros}` and every client
-receives `{"type":"cwMacrosChanged","macros"}`; `rigInfo` carries `cwMacros`.
+Over the WebSocket the browser sends `setCWMacros {macros, labels}` and every
+client receives `{"type":"cwMacrosChanged","macros","labels"}`; `rigInfo`
+carries `cwMacros` and `cwMacroLabels`.
+
+### Contest keyer
+
+The contest keyer (modelled on N1MM Logger+'s Entry window: the voice in
+phone modes, the rig's CW keyer in CW, AFSK through the RTTY bar in RTTY) is server state too, persisted under
+`[Contest]` in the settings file so every browser shares one set of messages:
+`VoiceRun1` … `VoiceRun12`, `VoiceSP1` … `VoiceSP12`,
+`CwRun1` … `CwRun12`, `CwSP1` … `CwSP12`, `RttyRun1` … `RttyRun12` and
+`RttySP1` … `RttySP12` (the function-key messages in
+N1MM `.mc` form, `Label,text`, e.g. `F1 Cq,CQ contest {MYCALL} {MYCALL}
+contest`), `CutNumbers` (`none`, `T`, `TN` or `ATN`), `Voice` (Piper voice
+key, default `en_US-lessac-low`), `VoiceUrl` (empty = the built-in Hugging
+Face URL), `Rate` (percent), `Esm`, `BigGun`, `WorkDupes`, `RepeatMs` and
+`Numbers` (`digits` or `natural`), `Clips` (splice callsigns and serials from
+the clip library below). The `{...}` macros are filled in by the browser when
+a message is sent.
+
+| Method | Endpoint | Action |
+|---|---|---|
+| `GET` | `/api/v1/contest/keyer` | `{"keyer": {"voice": {"run": [12 strings], "sp": [12 strings]}, "cw": {...}, "rtty": {...}, "cutNumbers": "none", "voiceName": "en_US-lessac-low", "voiceUrl": "", "rate": 100, "esm": true, "bigGun": false, "workDupes": true, "clips": true, "repeatMs": 3000, "numbers": "digits"}}` |
+| `PUT` | `/api/v1/contest/keyer` | Merge the body's `keyer` object (or the body itself) over the stored set; keys left out are kept, a partial `voice` / `cw` / `rtty` object replaces only the arrays it carries, and every array is always 12 long (missing entries empty) |
+
+Over the WebSocket the browser sends `setContestKeyer {keyer}` (a partial
+object merges the same way) and every client receives
+`{"type":"contestKeyerChanged","keyer"}`; `rigInfo` carries `contestKeyer`.
+
+#### Clip library
+
+Spoken callsigns and serial numbers are spliced from short per-letter and
+per-digit recordings ("letters files"), generated from the Piper voice or
+recorded by the operator in a browser and stored on the server so every
+browser uses the same set: `<data directory>/contest-clips/<name>.wav` plus
+`index.json`. Clip names are `A` … `Z`, `A_alt` … `Z_alt` (a second
+pronunciation, only for some letters), `0` … `9`, `stroke`, and word clips
+`w_<WORD>`: a whole word in one recording (`w_K1FM`, `w_59`, `w_CQ`), two to
+sixteen characters of `A`-`Z` `0`-`9` with `-` for a stroke, played in place
+of spelling that word; at most 200 of them (400 past that). A clip is a
+RIFF/WAVE file, PCM, mono, 16-bit, 12000 Hz, at most 2 MB; anything else is
+refused with 400. The index is `{"<name>": {"source": "tts"|"mic", "voice":
+"<piper voice key or empty>", "ms": <length>, "updated": "<ISO 8601 UTC>"}}`,
+rebuilt from the files on every change and at startup (a WAV copied in by
+hand is listed as `mic`).
+
+| Method | Endpoint | Action |
+|---|---|---|
+| `GET` | `/api/v1/contest/clips` | `{"clips": <index>}` |
+| `GET` | `/api/v1/contest/clips/<name>.wav` | The file, `audio/wav`; 404 if missing |
+| `PUT` | `/api/v1/contest/clips/<name>.wav?source=tts\|mic&voice=<key>` | Body = the WAV bytes; stores the file and its metadata (`source` defaults to `mic`); answers `{"clips": <index>}` |
+| `DELETE` | `/api/v1/contest/clips/<name>.wav` | Removes the clip; answers `{"clips": <index>}` |
+
+After every `PUT` / `DELETE` every WebSocket client receives
+`{"type":"contestClipsChanged","clips": <index>}`; `rigInfo` carries
+`contestClips`.
+
+### Contest sessions and their logs
+
+Which contest is being worked is not the keyer's but a **session**: the
+contest (an id of the page's catalogue, `resources/web-shared/contest-catalog.mjs`,
+e.g. `ARRL-160`, `CQ-WW-CW`, or a generic template), the callsign it is
+worked under, the exchange sent, the next serial number, the Cabrillo header,
+and a log of its own, apart from the station log. Sessions live as
+`<id>.json` + `<id>.adi` under `--contest-dir` / `ContestDir=` / `<data
+directory>/contests`. At most one is **active** (`[Contest] Active`): the one
+the Entry window keys for and logs into; `""` is the station log.
+
+| Method | Endpoint | Action |
+|---|---|---|
+| `GET` | `/api/v1/contest/sessions` | `{"sessions": [<session>...], "active": "<id>" or "", "available": true}`, newest first |
+| `POST` | `/api/v1/contest/sessions` | Create: `{"contest": "ARRL-160", "title": "ARRL 160 2026", "callsign": "W1AW", "sent": {"section": "CT"}, "serialNext": 1, "cabrillo": {"operator": "SINGLE-OP", "power": "LOW", ...}}`; only `contest` is required. `201 {"session": <session>}` |
+| `GET` | `/api/v1/contest/sessions/<id>` | `{"session": <session>}` |
+| `PUT` | `/api/v1/contest/sessions/<id>` | Merge the fields given; `409` when `contest` would change in a log that has contacts |
+| `DELETE` | `/api/v1/contest/sessions/<id>` | Remove it; both files are kept as `.bak` |
+| `GET` | `/api/v1/contest/sessions/<id>/log` | `{"session": <session>, "entries": [<qso>...]}`, the whole log |
+| `GET` | `/api/v1/contest/sessions/<id>/adif` | The log as ADIF (`CONTEST_ID`, `STX` / `STX_STRING`, `SRX` / `SRX_STRING`) |
+| `POST` | `/api/v1/contest/sessions/<id>/merge` | Copy its contacts into the station log; `{"added": n, "skipped": m}` |
+| `GET` | `/api/v1/contest/active` | `{"active": "<id>"}` |
+| `PUT` | `/api/v1/contest/active` | `{"id": "<id>"}` opens that contest, `{"id": ""}` goes back to the station log |
+
+A `<session>` is `{id, contest, title, callsign, sent {field: value},
+cabrillo {...}, serialNext, created, count}`. A contact enters a contest's
+log over the WebSocket only: `qsoLogged` / `updateQso` / `deleteQso` with
+`"contest": "<id>"` next to the usual fields; the QSO carries `sentExch` (the
+exchange sent, without the report), `exch` (received), `stx` / `srx`. The
+server stamps it with the session's callsign (`stationCall`) and the
+contest's name (`contestId`) whatever the page sent, moves `serialNext` past
+the serial just used, and answers every client with `contestQsoAdded
+{contest, qso, count, serialNext}`, `contestQsoUpdated {contest, qso}` or
+`contestQsoDeleted {contest, id, count}`. A change to the sessions or to the
+active one is broadcast as `{"type":"contestSessions","sessions","active"}`;
+`rigInfo` carries `contestSessions` and `contestActive`. Cabrillo is written
+by the page (`contest-export.mjs`). `--shared`: a session is the admin's to
+create, change, remove and merge; `/contest/active` and logging are the
+operator's with the seat (SHARED_STATION.md).
 
 ### Server logbook
 
@@ -271,7 +369,11 @@ browsers as a delta:
 Browsers log through the WebSocket with `qsoLogged {qso}`, `updateQso {id,qso}`
 and `deleteQso {id}`, and hand over a pre-server browser log with
 `mergeLogbook {entries}`; the server applies the same validation and emits
-the same deltas (each carrying `count` and `unexported`). `mergeLogbook` is
+the same deltas (each carrying `count` and `unexported`). A record may carry
+a contest exchange: `stx` (serial sent, number or string), `srx` (serial
+received) and `exch` (free-text exchange received). They are stored as given
+and exported as ADIF `STX` and `SRX` when numeric, `SRX_STRING` for `exch`
+(or a non-numeric `srx`) and `STX_STRING` for a non-numeric `stx`. `mergeLogbook` is
 answered with `{"type":"logbookMerged","added":n,"total":N,"unexported":m,"persistent":bool}`.
 Clearing the log is deliberately not offered in the web UI; use the REST
 `DELETE`, which keeps the previous file as a `.bak`.

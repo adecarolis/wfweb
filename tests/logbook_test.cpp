@@ -64,6 +64,44 @@ int main()
         require(back[0].stationCall == "K1FM" && r.toAdif(false).contains("<STATION_CALLSIGN:4>K1FM"), "round trip: STATION_CALLSIGN is a standard field, kept in clean exports");
     }
 
+    // --- contest exchange: STX / SRX numeric, SRX_STRING free text ---
+    {
+        QsoRecord r = QsoRecord::fromJson(QJsonObject{{"call", "K1TEST"}, {"date", "20260917"}, {"time", "120000"},
+                                                      {"stx", 42}, {"srx", "7"}, {"exch", "NH"}});
+        require(r.stx == "42" && r.srx == "7" && r.exch == "NH", "exchange: number and string serials both kept as text");
+        const QByteArray adif = r.toAdif(false);
+        require(adif.contains("<STX:2>42 ") && adif.contains("<SRX:1>7 ") && adif.contains("<SRX_STRING:2>NH "),
+                "exchange: STX, SRX and SRX_STRING emitted");
+        require(!adif.contains("STX_STRING"), "exchange: numeric stx is not a string field");
+        const QList<QsoRecord> back = Logbook::parseAdif(Logbook::adifHeader() + adif);
+        require(back.size() == 1 && back[0].stx == "42" && back[0].srx == "7" && back[0].exch == "NH", "exchange: round trip");
+        const QJsonObject j = back[0].toJson();
+        require(j.value("stx").toString() == "42" && j.value("srx").toString() == "7" && j.value("exch").toString() == "NH",
+                "exchange: JSON carries the three fields");
+
+        // A non-numeric serial received is text: SRX_STRING, no SRX.
+        QsoRecord t = QsoRecord::fromJson(QJsonObject{{"call", "K1TEST"}, {"srx", "7A"}, {"stx", "001A"}});
+        const QByteArray tadif = t.toAdif(false);
+        require(!tadif.contains("<SRX:") && tadif.contains("<SRX_STRING:2>7A ") && tadif.contains("<STX_STRING:4>001A "),
+                "exchange: non-numeric serials go to the _STRING fields");
+        require(Logbook::parseAdif(Logbook::adifHeader() + tadif).value(0).stx == "001A", "exchange: STX_STRING reads back as stx");
+        require(!qso("K1TEST", "20260917", "120000").toAdif().contains("SRX"), "exchange: absent fields emit nothing");
+
+        // A contest log: the contest's name and the whole exchange sent.
+        const QsoRecord c = QsoRecord::fromJson(QJsonObject{{"call", "K1TEST"}, {"date", "20261206"}, {"time", "010000"},
+                                                            {"contestId", "arrl-160"}, {"stx", "12"}, {"sentExch", "12 CT"}, {"exch", "EMA"}}).normalized();
+        require(c.contestId == "ARRL-160" && c.sentExch == "12 CT", "contest: id upper-cased, sent exchange kept");
+        const QByteArray cadif = c.toAdif();
+        require(cadif.contains("<CONTEST_ID:8>ARRL-160 ") && cadif.contains("<STX:2>12 ") && cadif.contains("<STX_STRING:5>12 CT ")
+                && cadif.contains("<SRX_STRING:3>EMA "), "contest: CONTEST_ID, STX and STX_STRING emitted");
+        const QList<QsoRecord> cback = Logbook::parseAdif(Logbook::adifHeader() + cadif);
+        require(cback.size() == 1 && cback[0].contestId == "ARRL-160" && cback[0].sentExch == "12 CT" && cback[0].stx == "12"
+                && cback[0].exch == "EMA", "contest: round trip");
+        const QJsonObject cj = c.toJson();
+        require(cj.value("contestId").toString() == "ARRL-160" && cj.value("sentExch").toString() == "12 CT", "contest: json carries both");
+        require(!qso("K1TEST", "20260917", "120000").toJson().contains("contestId"), "contest: absent from an ordinary QSO");
+    }
+
     QTemporaryDir tmp;
     require(tmp.isValid(), "temp dir");
     const QString path = tmp.filePath("nested/dir/logbook.adi");
