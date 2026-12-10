@@ -93,7 +93,7 @@ other.** No Direct/Server runtime gates: each `index.html` is single-purpose.
 |-----|---------|----------|
 | `resources/web/` | C++ server build (`wfweb.pro`) | Server-only `index.html`, `transport/websocket-transport.js` |
 | `resources/web-standalone/` | Static bundle (`tools/build-static.sh`) | Standalone `index.html`, `transport/serial-transport.js`, `civ/`, `wasm/` |
-| `resources/web-shared/` | Both | `index.html`-side modules and pure assets: `favicon.svg`, `theme.css` (design tokens + `.wf-*` kit), `packet.js`, `recorder.js` (+ vendored `lamejs/`), `needle-meter.js`, `rx-jitter.js`, `digi-msg.js`, `cw-keyer.js`, `cw-paddle.js`, `midi.js`, `paddle-panel.js`, `transport/rig-transport.js` (base class), CW decoder JS family (+ `ort/` ONNX Runtime Web and `models/deepcw.onnx`), JS8 family (`js8.mjs`, `js8-panel.mjs`, `js8-panel.css`), contest keyer family (`contest-keyer.mjs`, `contest-clips.mjs`, `clip-bench.mjs`, `contest-panel.mjs`, `contest-panel.css`, `voice-tts.mjs`, `piper/`, `contest-letters/`), `models/`, `digits/`, `digits-sprite.png` |
+| `resources/web-shared/` | Both | `index.html`-side modules and pure assets: `favicon.svg`, `theme.css` (design tokens + `.wf-*` kit), `packet.js`, `recorder.js` (+ vendored `lamejs/`), `needle-meter.js`, `rx-jitter.js`, `digi-msg.js`, `cw-keyer.js`, `cw-paddle.js`, `midi.js`, `paddle-panel.js`, `transport/rig-transport.js` (base class), CW decoder JS family (+ `ort/` ONNX Runtime Web and `models/deepcw.onnx`), JS8 family (`js8.mjs`, `js8-panel.mjs`, `js8-panel.css`), JTTY family (`jtty.mjs`, `jtty-worker.js`, `jtty-panel.mjs`, `jtty-panel.css`), contest keyer family (`contest-keyer.mjs`, `contest-clips.mjs`, `clip-bench.mjs`, `contest-panel.mjs`, `contest-panel.css`, `voice-tts.mjs`, `piper/`, `contest-letters/`), `models/`, `digits/`, `digits-sprite.png` |
 
 The CW decoder is the DeepCW neural model (`resources/web-shared/models/deepcw.onnx`
 + `.json` metadata, AGPL-3.0, from e04/deepcw-engine) run by ONNX Runtime Web
@@ -242,6 +242,142 @@ real worker under node on AFSK from the page's own synthesizer at 12 and
 48 kHz, both polarities, clean / -6 / -10 dB, the classic engine, and a
 typed over (pieces with idle diddles between them) from the streaming
 synthesizer -- run it after any change to `rtty.js` or the worker.
+
+### JTTY bar and the OpenX6100 modem
+JTTY is the keyboard mode of WSJT-X 3.2+: 4-GFSK (BT 2) at 31.25 baud, 125 Hz
+wide, frames of 59 symbols (13 sync `0223003213120` + 46 data, 1.888 s) that
+start at any time, each one 34-bit source "atom" (a call action, a typed
+exchange / control phrase, or five characters from a 64-character alphabet)
+behind a CRC-12 and a K=10 tail-biting code. Operated like RTTY. ft8ts will
+not add it. Browser-side in both builds, no C++, no WebSocket command.
+**Codec**: the modem of the OpenX6100 firmware (`src/jtty/`, GPL-3.0-or-later,
+written from the protocol description, no WSJT-X code), **vendored** under
+`resources/jtty-src/src/` at the commit in `README-vendoring.md`, compiled by
+`tools/build-jtty-wasm.sh` (Emscripten, `SINGLE_FILE`) into
+`resources/web-standalone/wasm/jtty.mjs` (committed, ~82 KB) behind our flat
+C API `wfweb_jtty_wasm.c` (`wfj_*`). The receiver's own thread is never
+started: `wfj_rx_feed` feeds and calls `jtty_rx_poll()` (a pass every 0.5 s
+of audio over the last 4 s, the whole passband, up to 24 messages). One local
+patch, `wfweb-rx-rollover.patch`: a message whose 80 characters are full is
+closed and the frame starts a new one (upstream cut the text there; a typed
+over from WSJT-X has no EOM until PTT drops and runs for minutes).
+**Bridge** `resources/web-shared/jtty.mjs`: `jttyInit()` -> `JttyCodec`
+(pack, decode an atom, frame tones, the receiver), `JttySynth` (streaming
+4-GFSK at 12 kHz, a symbol at a time, held two symbols back until `end()`:
+sample for sample the modem's one-shot `jtty_mod_wave`), `stripFiller`
+(WSJT-X's rule for the `<<<<<` diddle frames: a run of them with the blanks
+around is one space; the modem does not know filler), `JTTY_BANDS` (WSJT-X
+3.3's dial list) and **`JttyOver`, the rules of an open over**, WSJT-X's where
+it has one (`mainwindow_jtty.cpp`, `JttyLiveEntry.hpp` at v3.3.0-beta13):
+one frame is decided per `nextFrame()`; typed text is released in complete
+words with **no hold-back** (WSJT-X holds three words back only for macro
+text), the word in hand waits for its space, for `flush()` (Enter, a macro,
+END) or for `settle()` (the panel calls it 1.5 s after the last key,
+`IDLE_FLUSH_MS`); at a token start the best atom of the released text
+(`599 001` is the native serial struct, one frame), inside a word raw TEXT5,
+and the rest of a word begun on the air is locked against Backspace; nothing
+to release = one filler frame, 32 of them in a row (`FILLER_LIMIT_FRAMES`,
+a minute) and the panel drops the key. **A receiver keeps 80 characters of a
+message** (the spec's display limit, and X6100 radios cut there), filler
+included, so the over closes its message with EOM at a word boundary past 55
+characters, or wherever it stands past 75; a flushed message that still fits
+is never split. **A message whose text has all gone out is closed by a
+frame of its own**: Enter or END after the pause released the last word
+finds nothing to put the EOM on, so `flush()` sets `eomDue` and the next
+frame is a filler carrying it (`finished` waits for it); without it a
+receiver ran the next message into this one and closed the over's last row
+by time-out. `line()` (a macro) after text already sent continues that
+message instead, EOM on its last atom, no frame spent. The stream is exact:
+atoms rendered by the spec's rule (a compact atom and one space, TEXT5
+verbatim) are the typed text.
+**Frame counts are the protocol's**: `CQ K1ABC CQ` one frame, `K1ABC 599 001`
+two (the call, then report + serial), `K1ABC DE W1AW` three (no atom for DE).
+**Worker** `jtty-worker.js` (module): `config {rate, band, strip}` / `pcm` /
+`gap` / `reset` in, `ready` / `msg {id, freq, snr, frames, gap, done, raw,
+text}` (again each time the message grows; `freq` = its lowest tone) /
+`spectrum {line, lowHz, binHz}` out; a Kaiser windowed-sinc resampler takes
+any input rate to 12 kHz (a plain decimation of 48 kHz folds everything above
+6 kHz onto the passband). The first `gap` resets the receiver.
+**Bar** `jtty-panel.mjs` (a module script, so `window.JttyPanel` exists only
+after the page has parsed: every page hook is guarded) + `jtty-panel.css`,
+`.mode-jtty`. It is **docked like the CW / RTTY bars** (the scope stays above;
+`resizeCanvases` counts `jttyBar`) but **opened like SSTV**, since JTTY is not
+a rig mode: MODE grid `JTTY` -> `toggleJttyBar()`, `closeOtherModes('jtty')`,
+`saveVfoSnapshot`, USB, mic level to `DIGI_MOD_LEVEL`, `wfJttyOpen`; none of
+that for somebody only watching a shared station (`sendRefused('setMode')`),
+who gets the decoder alone (`S.owner` false: that bar does not follow the
+rig's mode either, else it closed itself on the next status). The close
+button restores; `onModeChange` closes
+the bar without restoring when the rig reports anything but USB (3 s of
+grace after our own switch, `modePending`, because the old mode is still
+reported meanwhile), and so does another panel opening
+(`hide({restore: false})` in `closeOtherModesInner`). **`dropVfoSnapshot()`**
+(both pages) is what "without restoring" means: a snapshot left behind
+blocked the next `saveVfoSnapshot`; under a hand-over (`'jtty'` is in the
+`vfoSnapshotHandoff` list with digi / js8 / sstv) it is kept for the panel
+opening. The mode tile reads `JTTY - USB`, `JTTY` alone below 600 px: the
+longer label pushed the top bar 32 px past a 390 px phone (**`RTTY - LSB`
+does the same today**, not fixed here). Receive: nothing is tuned, the
+decoder has the whole passband; rows `UTC Hz dB text`, dim until closed, a
+row with only filler is not shown; the strip (200-2900 Hz, frequency across,
+time down) has the RX / TX markers (`wfJttyRxHz` / `wfJttyTxHz`, a signal's
+lowest tone; HOLD TX), and the calls heard over their signals for 60 s
+(`senderOf`: `CQ X`, `DE X`, a call alone; recomputed as the message grows,
+since a first frame `K1ABC` that becomes `K1ABC 599 001` was the other
+station's call); a click on the strip or a row moves the markers, a call
+pressed (`pointerdown`) fills QSO; QSO filters to the RX marker +/- 35 Hz.
+A dial that moves resets the decoder. **Transmit** is the RTTY bar's recipe
+(`openDigiStream`, `enableMic true` first, `setPTT {digital: true}` on the
+first chunk, `gap` to the worker meanwhile, no `confirm()` / `prompt()`):
+`topUp` keeps 300 ms ahead of the rig; **a frame's 13 sync symbols are pushed
+first and its atom is chosen only when the synthesizer has run out of them**
+(`tx.inSync`), so a word typed during the sync still makes that frame.
+**`stopTx()` unkeys in the same task** (`stream.abort()` then
+`channelDone`): the stream reports back a task later, and the bar closing
+goes on to `restoreVfoSnapshot`, which retuned the rig while it was still
+keyed. `armTxCtx()` makes and resumes `digiTxCtx` in the key press that
+transmits, never in `show()`: the bar reopens at page load, outside a
+gesture, and a stream on a suspended context never plays, keys or ends
+(the contest panel's rule). An exception in the progress callback stops
+the over. The
+TX row draws every character typed / sending / sent by frame
+(`JttyOver.chars`, `eol` marks a message's end), the header `TX sent/total
++waiting`. Macros F1-F10 like the RTTY bar's (`wfJttyMacros`,
+`wfJttyMacroLabels`; `[CALL] [QSO] [RST] [NR] [HOLD]`; a `[HOLD]` macro is
+typed, not flushed, so what follows continues its message); no F-key
+handler. Without the AudioWorklet one `streamDigiAudio` buffer per line
+(`renderOver`). LOG QSO -> `addQsoLogEntry({mode: 'JTTY', stx})` and bumps NR
+(`wfJttyNr`); `JTTY` is what WSJT-X logs (not an ADIF enumeration yet);
+`modeFamily` counts it digital. The contest keyer has **no keyer while the
+bar is open** (`keyerForMode`: the rig is on USB and the voice keyer would
+answer); a `jtty` keyer is not written. Recorder: `jttyView` /
+`drawJttyPanel`. `?m=JTTY` (`urltune.js`). **Measured** (sim, 2500 Hz SNR):
+single frames 6/6 at -10 dB, 8/8 at -12 dB, half at about -14.4; WSJT-X's own
+decoder is better in fades (two frames of its sample recording that it
+copies fail here in the FEC); a false frame passes CRC and grammar about
+once in an hour or two of noise (one `TU 3X8BHW CQ` in 65 minutes), nothing
+done about it; a station 10 dB weaker within two signal widths of another is
+dropped as its ghost. **Not proven**: our overs have not been decoded by
+WSJT-X itself, and nothing has been sent on the air
+(`node tests/jtty_codec_sim.mjs --wav out.wav "TEXT" [f0]` writes one for
+WSJT-X's File > Open). Tests: `tests/test_jtty.py` runs
+`tests/jtty_codec_sim.mjs` (spec vectors, frame counts, 300 random typed
+overs through the over model, the synthesizer against the modem, the real
+worker at 12 / 48 / 8 / 16 kHz and at -10 / -12 dB, two stations, a typed
+over with filler, a 150-character over without EOM, 5 minutes of noise on a
+pinned seed, a gap; `--sweep`, `--noise <minutes>`), the WSJT-X sample
+recording (fetched once to `~/.cache/wfweb-tests/jtty`, pinned by hash,
+skipped offline), the wasm exports, the wiring of both pages, and
+`tests/jtty_browser.mjs` (two Standalone virtual rigs; `WFWEB_JTTY_URLS` for
+the C++ bench; the listening page is fed quiet noise between overs, as in
+the RTTY contest test, since the modem works on the audio it is given; ends
+with the hand-over to SSTV, `?m=JTTY` and a phone viewport) and
+`tests/jtty_server_browser.mjs` (the Server page on the IC-7300 mock: the
+qrc serves the modem, an over of the page's own synthesizer fed as RX is a
+row, the CQ key sends `enableMic`, a digital key, tagged 0x03 frames and the
+unkey, close restores the mode). Run
+them after any change to the modem, the bridge, the worker or the bar. The
+wasm rebuild needs Emscripten (`. ~/emsdk/emsdk_env.sh`).
 
 ### SSTV panel, codec and gallery
 SSTV is browser-side in both builds (no C++ for the radio side). MODE grid
@@ -1197,6 +1333,7 @@ Without a server, the browser does in JS / WASM what the Server does in Qt:
 | Per-rig `.rig` files in `rigs/`       | `civ/rig-caps.js` (generated from `rigs/*.rig` by `tools/extract-rig-caps.py`) |
 | `freedvProcessor` / `radeProcessor`   | `wasm/{rade,direwolf}.{mjs,wasm}` — committed in tree; rebuild only when WASM source changes via `tools/build-{rade,direwolf}-wasm.sh` (Emscripten) |
 | `aprsProcessor` / `ax25LinkProcessor` | Browser-side AX.25 stack in `resources/web-shared/packet.js` driving the Direwolf WASM modem |
+| _nothing_ (JTTY is browser-side in both) | `wasm/jtty.mjs`, the OpenX6100 modem, behind `resources/web-shared/jtty.mjs` |
 | SSTV gallery (`/api/v1/sstv/images`)  | `IdbStore` in `resources/web-shared/sstv-panel.js` (IndexedDB, this browser only); the codec `wasm/sstv.wasm` is browser-side in both builds |
 | `tools/virtualrig` (off-air loopback) | `resources/web-shared/airbus.js` + `transport/virtual-transport.js` (same-origin BroadcastChannel between two tabs at `/?virtual=1&id=N`) |
 | FreeDV 700D/700E/1600                 | _Server-only_ (no codec2 WASM port) |
@@ -1316,7 +1453,7 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/web-standalone/civ/rig-caps.js` | Generated per-rig caps for Standalone |
 | `resources/web-standalone/transport/serial-transport.js` | Web Serial transport + dedup FIFO (Standalone) |
 | `resources/web-standalone/transport/virtual-transport.js` | Browser virtual-rig transport (Standalone) |
-| `resources/web-standalone/wasm/` | Committed RADE + Direwolf + JS8 WASM modems (used by both builds; standalone owns the dir, server aliases `wasm/js8.*` via web.qrc) |
+| `resources/web-standalone/wasm/` | Committed RADE + Direwolf + JS8 + JTTY WASM modems (used by both builds; standalone owns the dir, server aliases `wasm/js8.*` and `wasm/jtty.mjs` via web.qrc) |
 | `resources/web-shared/transport/rig-transport.js` | Transport base class (both builds) |
 | `resources/web-shared/airbus.js` | Browser-side BroadcastChannel "air" for Standalone virtual rigs |
 | `resources/web-shared/packet.js` | Browser-side AX.25 / APRS / YAPP stack (both builds) |
@@ -1327,6 +1464,10 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/web-shared/rtty.js` | ITA2 tables, AFSK synthesizer, RX frequency translator for the RTTY decoder (both builds) |
 | `resources/web-shared/rtty-panel.js` | RTTY bar: DeepRTTY decoder control, tuning strip, text, log, AFSK macros (both builds) |
 | `resources/web-shared/rtty-decoder-worker.js` | DeepRTTY on ONNX Runtime Web + classic FSK fallback (module worker, both builds); `tests/rtty_decoder_sim.mjs` |
+| `resources/web-shared/jtty.mjs` | JTTY bridge over `wasm/jtty.mjs`: codec, streaming 4-GFSK synthesizer, the over model (`JttyOver`), filler rule, band list (both builds) |
+| `resources/web-shared/jtty-worker.js` | JTTY decoder worker: resampler to 12 kHz + the modem's streaming receiver (module worker, both builds); `tests/jtty_codec_sim.mjs` |
+| `resources/web-shared/jtty-panel.mjs` | JTTY bar: decode rows, passband strip with RX / TX markers, open TX channel, macros, log (both builds), with `jtty-panel.css`; `tests/jtty_browser.mjs` |
+| `resources/jtty-src/` | Vendored OpenX6100 JTTY modem (`src/`, one patch) + our C API `wfweb_jtty_wasm.c` (`README-vendoring.md`); `tools/build-jtty-wasm.sh` builds it |
 | `resources/web-shared/sstv-panel.js` | SSTV panel: RX picture, TX picture (file / camera, FIT / FILL, overlay), tuning strip, gallery with its server / IndexedDB stores (both builds) |
 | `resources/web-shared/sstv-worker.js` | SSTV codec worker: quadrature front end, the Asyncified `sstv` crate wasm, spectrum for the strip (module worker, both builds); `tests/sstv_codec_sim.mjs` |
 | `resources/web-standalone/wasm/sstv-codec.mjs` / `asyncify.mjs` / `sstv.wasm` | Loader, Asyncify runtime glue and the committed codec module (both builds; server aliases them via web.qrc) |
@@ -1354,7 +1495,7 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `launcher/src/serverprocess.cpp` | QProcess wrapper: `q` on stdin to stop, Windows Job Object, no console window |
 | `tests/launcher_test.cpp` | Unit test for the two pure launcher helpers (`tests/test_cpp_units.py`, Linux CI) |
 | `tools/make-launcher-icon.py` | Regenerates `launcher/res/wfweb.{png,ico}` from `resources/web-shared/favicon.svg` (resvg-py + Pillow; outputs are committed) |
-| `tools/build-rade-wasm.sh` / `tools/build-direwolf-wasm.sh` / `tools/build-js8-wasm.sh` | Emscripten rebuilds of the browser modems (only when their C/C++ source changes) |
+| `tools/build-rade-wasm.sh` / `tools/build-direwolf-wasm.sh` / `tools/build-js8-wasm.sh` / `tools/build-jtty-wasm.sh` | Emscripten rebuilds of the browser modems (only when their C/C++ source changes) |
 | `tools/build-sstv-wasm.sh` | cargo + wasm-opt (Asyncify) rebuild of the SSTV codec (only when `resources/sstv-shim/` or its vendored crate changes) |
 | `.github/workflows/pages.yml` | Publishes Standalone to wfweb.k1fm.us |
 | `resources/ft8ts/dist/ft8ts.mjs` | FT8/FT4 decoder module |

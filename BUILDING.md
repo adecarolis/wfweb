@@ -324,12 +324,13 @@ browsers don't cache stale assets between rebuilds. Localhost is treated
 as a secure context, so Web Serial works without HTTPS during local
 testing; public hosting needs HTTPS.
 
-The pre-built RADE, Direwolf, and JS8 WebAssembly modems are committed
+The pre-built RADE, Direwolf, JS8 and JTTY WebAssembly modems are committed
 under `resources/web-standalone/wasm/` — `build-static.sh` produces a
 working bundle out of the box. Rebuilding the WASM modules from source
 (only needed when their C/C++ source changes) requires Emscripten and is
 a separate one-off step: `tools/build-direwolf-wasm.sh`,
-`tools/build-rade-wasm.sh`, `tools/build-js8-wasm.sh`. The SSTV codec
+`tools/build-rade-wasm.sh`, `tools/build-js8-wasm.sh`,
+`tools/build-jtty-wasm.sh`. The SSTV codec
 (`wasm/sstv.wasm`, the `sstv` Rust crate behind a C ABI in
 `resources/sstv-shim/`) is committed too; `tools/build-sstv-wasm.sh`
 rebuilds it and needs Rust via rustup with the `wasm32-unknown-unknown`

@@ -2,7 +2,7 @@
 
 **Control your Icom radio from any browser — phone, tablet, or desktop.**
 
-wfweb turns your transceiver into a web-accessible station. Waterfall, SSB, CW decoding, RTTY, SSTV pictures, FT8/FT4, JS8 messaging, a contest keyer for CW, phone and RTTY, FreeDV digital voice, [RADE](https://youtu.be/Rj9E1CAQ9Ls), and AX.25 packet (APRS, connected QSOs, file transfer) — all in the browser, no client software required.
+wfweb turns your transceiver into a web-accessible station. Waterfall, SSB, CW decoding, RTTY, JTTY keyboard QSOs, SSTV pictures, FT8/FT4, JS8 messaging, a contest keyer for CW, phone and RTTY, FreeDV digital voice, [RADE](https://youtu.be/Rj9E1CAQ9Ls), and AX.25 packet (APRS, connected QSOs, file transfer) — all in the browser, no client software required.
 
 More than one person at the station? **[Shared Station](#shared-station--accounts-access-levels-and-one-operators-seat)** (`--shared`) adds accounts, access levels, a single operator's seat with a schedule, and an audit log of who transmitted.
 
@@ -27,6 +27,8 @@ This README is the overview. The **[wiki](https://github.com/adecarolis/wfweb/wi
 ![RTTY bar — AFSK over in progress, macros and the passband tuning strip](rtty.png)
 
 **RTTY** — a neural decoder with a passband waterfall and one-click auto-tune; type-ahead AFSK transmit through the rig's data input, with macros.
+
+**JTTY** — the keyboard mode of WSJT-X 3.2 and later: every station in the passband decoded at once, type-ahead transmit, macro keys.
 
 ![Contest entry line in the CW bar — CQ WW CW, a caller copied by the decoder and entered](contest.png)
 
@@ -64,6 +66,7 @@ wfweb keeps wfview's radio engine and replaces the desktop GUI with a built-in w
 | Browser TX audio (mic to rig) | — | ✓ |
 | CW decoder (DeepCW neural model in-browser; ggmorse fallback) | — | ✓ |
 | RTTY decoder (DeepRTTY neural model in-browser; classic FSK fallback) + AFSK keying | — | ✓ |
+| JTTY (WSJT-X's keyboard mode in-browser: the whole passband decoded, type-ahead transmit, macros) | — | ✓ |
 | SSTV (18 modes in-browser, picture gallery shared across devices) | — | ✓ |
 | CW paddle input (MIDI controller or USB keyboard adapter) | — | ✓ |
 | MIDI controller (CTR2-MIDI presets, MIDI learn) | — | ✓ |
@@ -94,7 +97,7 @@ wfweb ships in two flavours. Both run in the browser; they differ in what drives
 | LAN-attached rig | — | ✓ |
 | Browser | Chromium-family only | any |
 | Headless / multi-user / unattended | — | ✓ |
-| FT8/FT4, JS8, CW, RTTY, SSTV, AX.25 packet | ✓ | ✓ |
+| FT8/FT4, JS8, CW, RTTY, JTTY, SSTV, AX.25 packet | ✓ | ✓ |
 | Contest keyer and contest logs | ✓ | ✓ |
 | RADE voice | ✓ | ✓ |
 | Classic FreeDV (700D/700E/1600) | — | ✓ |
@@ -107,7 +110,7 @@ wfweb ships in two flavours. Both run in the browser; they differ in what drives
 2. Open **[https://wfweb.k1fm.us](https://wfweb.k1fm.us)** in Chrome, Edge, or another Chromium-family browser (Brave, Arc, Opera).
 3. Press **PAIR USB RIG** on the start screen and pick the rig's USB serial port from the browser's picker. wfweb auto-probes baud rates and identifies the rig from its CI-V address.
 
-Frequency, mode, filter, audio, FT8/FT4, JS8, CW, RTTY, SSTV, AX.25 packet, and RADE V1 voice all run in the browser. On later visits the button reads **CLICK TO START** and reconnects to the same port — no picker on return.
+Frequency, mode, filter, audio, FT8/FT4, JS8, CW, RTTY, JTTY, SSTV, AX.25 packet, and RADE V1 voice all run in the browser. On later visits the button reads **CLICK TO START** and reconnects to the same port — no picker on return.
 
 If you'd rather not depend on a third-party host, build the static bundle yourself and serve it from any HTTPS site — see [Self-hosting Standalone](#self-hosting-standalone) below.
 
@@ -300,7 +303,7 @@ On the Server build packet runs entirely server-side using a built-in [Direwolf]
 
 Tune to a packet frequency in a voice mode (LSB/USB/FM/AM), open the **Packet** panel, pick the demodulator, and frames stream into the monitor as they decode. To open a connected QSO type the peer call, optional digipeater path, and press **Connect** — once `CONNECTED` shows you can send messages or push files via YAPP.
 
-The shared station callsign (gear dialog) is reused across CW, RTTY, SSTV, FT8/FT4, JS8, FreeDV reporter, APRS, the AX.25 link and the logbook, so you set it once and every mode uses it. On the Server build it is kept on the server, so every browser sees the same one.
+The shared station callsign (gear dialog) is reused across CW, RTTY, JTTY, SSTV, FT8/FT4, JS8, FreeDV reporter, APRS, the AX.25 link and the logbook, so you set it once and every mode uses it. On the Server build it is kept on the server, so every browser sees the same one.
 
 ---
 
@@ -354,6 +357,23 @@ Put the rig in **RTTY** (MODE › RTTY; press it again for RTTY-R) and the RTTY 
 | **Logging** | CALL / QSO / RST fields and **LOG QSO** into the shared logbook |
 
 Closing the bar puts the rig back in the mode it was in before RTTY. The model (about 6 MB) loads on first use and stays in the browser's cache.
+
+---
+
+## JTTY — keyboard QSOs in WSJT-X's new mode
+
+JTTY is the keyboard-to-keyboard mode that came with WSJT-X 3.2: four tones 125 Hz wide, short frames that start whenever you key, operated like RTTY (type, the other station reads it a word or two behind) with FT8-class error correction. **MODE › JTTY** opens the JTTY bar under the scope, as the CW and RTTY bars do. Everything runs in the browser, in both builds.
+
+| Capability | Details |
+|------------|---------|
+| **Decoder** | Every station in the passband at once, nothing to tune: one row a message, growing as its frames arrive, with time, audio frequency and signal report. Copies down to about -14 dB (2500 Hz) |
+| **Strip** | The passband from 200 to 2900 Hz with the calls heard over their signals. Click a signal, or its row, to put the RX and TX markers on it; **HOLD TX** keeps the transmit frequency where it is; **QSO** shows only the station on the RX marker and your own overs |
+| **Keyboard** | **TX** keys up and sends what you type a word at a time, with filler frames while you think; **TX** again ends the over once everything has gone out. Enter ends a message, Backspace takes back what has not gone out, Escape or **STOP** cuts at once. **SEND** sends one line as one over. After a minute with nothing typed the transmitter drops by itself |
+| **Macros** | Ten keys, each with a label and a message, with `[CALL]`, `[QSO]`, `[RST]` and `[NR]` (a serial number) filled in; edited one key at a time (**EDIT** then a key). The usual contest exchanges take one or two frames: `CQ K1ABC CQ` is one, `K1ABC 599 001` two. A macro ending in `[HOLD]` leaves the transmitter on so you can keep typing |
+| **Bands** | The frequencies WSJT-X lists for JTTY (14.090, 7.078, 3.572 MHz…), USB |
+| **Logging** | CALL / QSO / RST / NR fields and **LOG QSO** into the shared logbook as mode `JTTY`, the name WSJT-X logs it under (ADIF has no entry for it yet, so some logging programs will not know it) |
+
+The bar puts the rig on USB and its close button puts frequency and mode back. A pressed callsign in the text is the station to work. The contest entry line does not key JTTY yet: use the macro keys.
 
 ---
 
@@ -430,7 +450,7 @@ The station licensee stays responsible for what the station transmits. Give `ope
 
 ## Logbook and remote logging
 
-Every QSO logged from FT8/FT4, JS8, CW, RTTY, SSTV or by hand goes into one ADIF logbook. Contest contacts are the exception: each contest keeps a log of its own, copied into this one only when you ask (see [Contesting](#contesting--an-entry-line-for-cw-phone-and-rtty)).
+Every QSO logged from FT8/FT4, JS8, CW, RTTY, JTTY, SSTV or by hand goes into one ADIF logbook. Contest contacts are the exception: each contest keeps a log of its own, copied into this one only when you ask (see [Contesting](#contesting--an-entry-line-for-cw-phone-and-rtty)).
 
 - **Server build:** the log is a file on the server (`logbook.adi` in wfweb's data directory — `~/.local/share/wfweb/wfweb/` on Linux, `/data/wfweb/wfweb/` in Docker; `--logbook <file>` puts it elsewhere), shared by every browser and sized for a lifetime log. The log panel's **Log management** menu downloads the QSOs not yet exported (plain ADIF, ready for LoTW, QRZ, Club Log…), downloads the full logbook, or imports an ADIF file with duplicates skipped. Each QSO carries your station callsign (`STATION_CALLSIGN`); under [Shared Station](#shared-station--accounts-access-levels-and-one-operators-seat) also the operator who made it (`OPERATOR`), and each account sees the club log plus its own QSOs.
 - **Standalone:** the log is kept in the browser.
@@ -445,10 +465,11 @@ The logbook is also reachable over REST (paged listing, ADIF import/export, stat
 
 The **REC** button in the top bar records what you hear, in either build. Pick a type from its menu; tap the button again to stop, and the file downloads to the device you are operating from.
 
-- **Audio** — an MP3 of the received audio, with your own transmit audio (mic, CW sidetone, FT8/FT4, JS8, RTTY, SSTV, packet) in its place while you transmit.
+- **Audio** — an MP3 of the received audio, with your own transmit audio (mic, CW sidetone, FT8/FT4, JS8, RTTY, JTTY, SSTV, packet) in its place while you transmit.
 - **Video** — the same audio under a 1280×720 picture: frequency, mode, filter bandwidth, VFO, RX/TX state, meter, rig name, callsign and UTC time above the live spectrum and waterfall. Saved as MP4 where the browser can write it, WebM otherwise (Firefox).
   - **CW:** with the decoder on (or once you have keyed something), a panel under the waterfall shows the decoder's tone waterfall and the contact as a conversation — what you copied and what you sent, turn by turn.
   - **RTTY:** with the RTTY bar open, the decoder's tuning strip and the contact as a conversation, the copy and your own overs.
+  - **JTTY:** with the JTTY bar open, its passband strip with the RX marker and the messages, yours and theirs, a row each.
   - **SSTV:** with the SSTV panel open, the picture being received as it fills in and the picture being sent, with a line sweeping down it as it goes out.
   - **FT8/FT4:** with the DIGI panel open, the picture becomes the FT8 audio waterfall with its callsign labels, the band activity list, and your own QSO (messages to you, your transmissions, logged contacts).
   - **JS8:** with the JS8 panel open, the JS8 audio waterfall, the stations heard, and the message feed — messages to you and your own messages highlighted, with their send progress.
@@ -570,7 +591,7 @@ https://your-server:8080/?f=7024.5&m=CW
 ```
 
 - `f` — frequency in **kHz** (decimals allowed, DX-cluster convention)
-- `m` — either a rig mode (`USB`, `LSB`, `CW`, `CW-R`, `AM`, `FM`, `RTTY`, …, case-insensitive, matched against the modes your rig supports) or an app mode: `FT8`, `FT4`, `JS8`, `RADE`, `PKT`, or `CONTEST` (the contest entry line, when a contest is selected) — which opens that panel just like tapping its button, including switching the rig to the mode the app needs
+- `m` — either a rig mode (`USB`, `LSB`, `CW`, `CW-R`, `AM`, `FM`, `RTTY`, …, case-insensitive, matched against the modes your rig supports) or an app mode: `FT8`, `FT4`, `JS8`, `JTTY`, `RADE`, `PKT`, or `CONTEST` (the contest entry line, when a contest is selected) — which opens that panel just like tapping its button, including switching the rig to the mode the app needs
 
 Both parameters are optional and work on the Server and Standalone builds alike (Standalone tunes after you connect the rig). The jump happens once per page load — reconnects don't re-tune the radio. App panels open after your first click on the page (browsers require a gesture before audio can start).
 
@@ -631,7 +652,7 @@ tools/serve-static.py
 
 `serve-static.py` takes no arguments — it always serves the repo's `dist/` directory on port 8000 with `Cache-Control: no-store`. Localhost is treated as a secure context, so Web Serial works without HTTPS during local testing. Public hosting requires HTTPS — Web Serial refuses to operate on plain HTTP.
 
-The pre-built RADE, Direwolf, JS8 and SSTV WebAssembly modules are committed under `resources/web-standalone/wasm/`, so `build-static.sh` produces a working bundle out of the box. Rebuilding them from source (only needed when that source changes) is a separate step: Emscripten for the C/C++ modems (`tools/build-direwolf-wasm.sh`, `tools/build-rade-wasm.sh`, `tools/build-js8-wasm.sh`), Rust and `wasm-opt` for SSTV (`tools/build-sstv-wasm.sh`).
+The pre-built RADE, Direwolf, JS8, JTTY and SSTV WebAssembly modules are committed under `resources/web-standalone/wasm/`, so `build-static.sh` produces a working bundle out of the box. Rebuilding them from source (only needed when that source changes) is a separate step: Emscripten for the C/C++ modems (`tools/build-direwolf-wasm.sh`, `tools/build-rade-wasm.sh`, `tools/build-js8-wasm.sh`, `tools/build-jtty-wasm.sh`), Rust and `wasm-opt` for SSTV (`tools/build-sstv-wasm.sh`).
 
 ---
 
@@ -705,7 +726,7 @@ See **[BUILDING.md](BUILDING.md)** for platform-specific prerequisites and build
 
 **Squelch makes no difference to what I hear.** The GAIN panel's **SQL** slider sets the radio's squelch, and an **SQL n%** tile on the spectrum shows it whenever it is above 0. The radio squelches its own speaker, but the audio it sends over USB, which is what wfweb plays in the browser, is squelched only if the radio is set up for it: on the IC-7300 that is **MENU › SET › Connectors › ACC/USB AF SQL** ON (other Icoms have a similar USB AF SQL setting). It ships OFF (OPEN).
 
-**COMP goes off while I transmit FT8 (or JS8, RTTY, SSTV, FreeDV…).** That is on purpose. wfweb's digital modes (FT8/FT4, JS8, RTTY, SSTV, TUNE, FreeDV / RADE, packet) transmit in plain USB / LSB, where the radio keeps the speech compressor in the path and distorts the signal, so wfweb switches COMP off just before it keys for one of them and back on after; the **COMP n** tile on the spectrum disappears for that time. It never switches COMP on if it was off, and pressing FUNC › **COMP** during the transmission takes over. GAIN › **COMP** sets the level (0-10, as on the radio). On the rigs that have an SSB transmit bandwidth setting (FUNC › **TBW**: IC-7300, IC-705, IC-7610, IC-9700 and their relatives), the same transmissions hold it at WIDE and put your setting back after: on MID or NAR a tone near the edge of the passband left the radio with next to no power.
+**COMP goes off while I transmit FT8 (or JS8, RTTY, JTTY, SSTV, FreeDV…).** That is on purpose. wfweb's digital modes (FT8/FT4, JS8, RTTY, JTTY, SSTV, TUNE, FreeDV / RADE, packet) transmit in plain USB / LSB, where the radio keeps the speech compressor in the path and distorts the signal, so wfweb switches COMP off just before it keys for one of them and back on after; the **COMP n** tile on the spectrum disappears for that time. It never switches COMP on if it was off, and pressing FUNC › **COMP** during the transmission takes over. GAIN › **COMP** sets the level (0-10, as on the radio). On the rigs that have an SSB transmit bandwidth setting (FUNC › **TBW**: IC-7300, IC-705, IC-7610, IC-9700 and their relatives), the same transmissions hold it at WIDE and put your setting back after: on MID or NAR a tone near the edge of the passband left the radio with next to no power.
 
 **TUNE in the top bar comes and goes as I change band.** The IC-7300 keeps the antenna tuner on or off per band (SET › Function › Tuner › [TUNER] Switch = Auto, its default), and the **TUNE** tag shows what the radio has for the band you are on: grey off, red on, blinking while it tunes. Tap it to switch the tuner, hold it half a second to tune, as with the radio's own key.
 
@@ -747,6 +768,7 @@ JS8 weak-signal messaging uses a WebAssembly build of [JS8Call-improved](https:/
 The CW decoder runs the [DeepCW](https://github.com/e04/deepcw-engine) neural model by e04 (AGPL-3.0) on [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) in the browser, and falls back to [ggmorse](https://github.com/ggerganov/ggmorse) by Georgi Gerganov where that cannot run (no WebAssembly SIMD, or a browser too slow to keep up).
 
 The RTTY decoder runs the [DeepRTTY](https://github.com/e04/DeepRTTY) neural model by e04 (MIT) on the same runtime, with a classic FSK demodulator as the fallback.
+JTTY uses the modem of the [OpenX6100](https://github.com/OpenX6100/x6100_gui) firmware by Kris SP2KMO (GPL-3.0-or-later), compiled to WebAssembly with one small patch; JTTY itself is the keyboard mode of [WSJT-X](https://wsjt.sourceforge.io/) 3.2 and later.
 SSTV encoding and decoding use the [sstv](https://github.com/unexcellent/sstv) Rust crate (MIT), the engine behind [slowscan.space](https://slowscan.space), compiled to WebAssembly (vendored with two small patches: one re-locks on the sync pulses after a timing jump in the audio, the other makes a mode's line layout public).
 FreeDV digital voice uses [codec2](https://github.com/drowe67/codec2) by David Rowe VK5DGR and contributors, and [radae_nopy](https://github.com/peterbmarks/radae_nopy) by Peter Marks VK5APM (a standalone C implementation of the RADE Radio Autoencoder).
 AX.25 packet — modems, framing, link control, APRS, and YAPP — is powered by [Direwolf](https://github.com/wb2osz/direwolf) by John Langner WB2OSZ.
