@@ -1026,17 +1026,31 @@ void webServer::onHttpReadyRead()
         }
     }
 
-    // WebSocket upgrade applies to SSL sockets or connections through the TLS proxy
-    if (connectionIsSecure(socket)) {
+    // WebSocket upgrade applies to SSL sockets or connections through the TLS
+    // proxy.  Whether a request is one is decided on its whole header block,
+    // read with peek() and left in the socket, since QWebSocketServer reads
+    // the handshake from the socket itself.  The block may come in pieces:
+    // cloudflared writes through a 4 KB buffer and with the Cloudflare Access
+    // cookie and JWT the head is longer than that.  The first piece used to
+    // be taken as an HTTP request and read into socketBuffers, the second,
+    // holding "Upgrade:", was handed to the WebSocket server alone, which
+    // closed it without an answer: no WebSocket behind Cloudflare Access
+    // (2026-12-09).  So nothing is read from the socket before the end of
+    // the head is in, or the head has passed kWsUpgradePeekBytes (a request
+    // that long is HTTP's to handle, or refuse when it is an upgrade).
+    // Header names are matched without regard to case (RFC 9110).
+    const auto pendingBuf = socketBuffers.constFind(socket);
+    if (connectionIsSecure(socket) && (pendingBuf == socketBuffers.constEnd() || pendingBuf->isEmpty())) {
         const QByteArray peek = socket->peek(kWsUpgradePeekBytes);
-        if (peek.contains("Upgrade: websocket") || peek.contains("Upgrade: WebSocket")) {
+        const int end = peek.indexOf("\r\n\r\n");
+        if (end < 0 && peek.size() < kWsUpgradePeekBytes) return;   // the rest of the head is on its way
+        const QByteArray headers = end < 0 ? peek : peek.left(end);
+        if (headerValue(headers, "Upgrade").toLower() == "websocket") {
             // The whole header block first, so the Origin check sees it.  A
             // block with no end in 16 KB is refused: a 4 KB one used to be
             // handed over unchecked, and a page chooses how long its
             // request line is, so it could push Origin out of what was read.
-            const int end = peek.indexOf("\r\n\r\n");
             if (end < 0) {
-                if (peek.size() < kWsUpgradePeekBytes) return;
                 sendHttpResponse(socket, 431, "Request Header Fields Too Large", "text/plain", "Request header too large");
                 return;
             }
@@ -1044,7 +1058,6 @@ void webServer::onHttpReadyRead()
             // browser's cookies attached.  Browsers always send Origin on an
             // upgrade; one naming another host is refused.  Scripts send no
             // Origin and pass.
-            const QByteArray headers = peek.left(end);
             const QString origin = QString::fromLatin1(headerValue(headers, "Origin"));
             const QString host = QString::fromLatin1(headerValue(headers, "Host"));
             if (!origin.isEmpty() && !host.isEmpty() && hostOf(origin) != hostOf(host)) {
