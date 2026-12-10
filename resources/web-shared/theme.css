@@ -112,6 +112,14 @@
     --field-text:      #efc;
     --panel-bg:        #0b1206;
 }
+.mode-jtty {                            /* keyboard coral: not the RTTY bar's green, not JS8's amber */
+    --mode-accent:     #f86;
+    --mode-accent-dim: #a53;
+    --mode-accent-bg:  #1c0d07;
+    --on-accent:       #000;
+    --field-text:      #fdc;
+    --panel-bg:        #120a06;
+}
 .mode-freedv {                          /* FreeDV cyan */
     --mode-accent:     #0ff;
     --mode-accent-dim: #0aa;

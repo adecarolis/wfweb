@@ -446,7 +446,8 @@ function wrap(text, n, first) {
 // with its host helpers — these readers take what they need straight from
 // page globals and from what the page has already rendered. All page access
 // for the mode views is in cwView(), ft8View(), js8View(), packetView(),
-// sstvView() and freedvView(); each returns null when its mode is not in use.
+// sstvView(), jttyView() and freedvView(); each returns null when its mode is
+// not in use.
 // ---------------------------------------------------------------------------
 var CW_PANEL_H = 250;
 var CW_SEED_CHARS = 100;         // decoded text carried in when recording starts mid-QSO
@@ -488,6 +489,34 @@ function rttyView() {
         lines: st.lines.filter(function (l) { return l.dir !== 'sys'; }), pending: st.pending || '',
         mark: st.mark, afsk: !!st.afsk, tx: !!st.txBusy,
         scope: st.decoding ? byId('rttyScopeCanvas') : null,
+        partner: partner ? partner.value.trim().toUpperCase() : ''
+    };
+}
+
+// The JTTY bar (jtty-panel.mjs): one row a message, ours included. The over
+// on the air is read off its characters, dim from the first that has not
+// gone out.
+function jttyView() {
+    var p = global.JttyPanel;
+    if (!p || !p.visible()) return null;
+    var st = p.state, partner = byId('jttyQsoInput'), rows = [];
+    st.lines.forEach(function (l) {
+        if (l.kind === 'rx' && l.text) {
+            rows.push({ dir: 'rx', freq: l.freq, text: l.text + (l.done ? '' : ' \u2026'), dimFrom: Infinity,
+                        near: Math.abs(l.freq - st.rxHz) <= 35 });
+        } else if (l.kind === 'tx') {
+            var chars = l.live && st.tx ? st.tx.over.chars : null, text = l.text, dim = Infinity;
+            if (chars) {
+                text = chars.map(function (c) { return c.ch; }).join('');
+                for (var i = 0; i < chars.length; i++) if (chars[i].state === 'typed') { dim = i; break; }
+            }
+            if (text) rows.push({ dir: 'tx', freq: l.freq, text: text, dimFrom: dim, near: true });
+        }
+    });
+    return {
+        rows: rows, rxHz: st.rxHz, txHz: st.txHz, tx: !!st.txBusy,
+        lo: p.stripRange[0], hi: p.stripRange[1],
+        strip: byId('jttyStrip'),
         partner: partner ? partner.value.trim().toUpperCase() : ''
     };
 }
@@ -801,6 +830,60 @@ function drawRttyPanel(r, v, top, st) {
         for (k = 0; k < words.length; k++) {
             var dim = col >= ln.dimFrom;
             g.fillStyle = dim ? CW_COLORS.pending : isCallsign(words[k]) && words[k] !== myCall ? CW_COLORS.call : CW_COLORS.rx;
+            g.fillText(words[k], textX + col * charW, ly);
+            col += words[k].length;
+        }
+    }
+}
+
+function drawJttyPanel(r, v, top, st) {
+    var g = r.g, W = VIDEO.w, H = VIDEO.h, T = r.theme, y = top, i, k;
+    g.fillStyle = T.bar; g.fillRect(0, y, W, 30);
+    g.font = 'bold 15px ' + T.mono;
+    tile(g, 12, y + 4, 60, 22, '#f86', '#000', 'JTTY');
+    g.fillStyle = T.dim;
+    g.fillText(['RX ' + Math.round(v.rxHz) + ' HZ', Math.abs(v.txHz - v.rxHz) > 1 ? 'TX ' + Math.round(v.txHz) + ' HZ' : '',
+                v.tx ? 'ON THE AIR' : '', v.partner ? 'QSO ' + v.partner : ''].filter(Boolean).join('   '), 84, y + 16);
+    y += 34;
+    if (v.strip && v.strip.width && v.strip.height) {
+        var sw = W - 24, span = v.hi - v.lo;
+        g.drawImage(v.strip, 12, y, sw, 48);
+        // The markers are DOM overlays on the page: a signal's 125 Hz, centred on its four tones.
+        var mark = function (f0, color) {
+            g.strokeStyle = color; g.lineWidth = 2;
+            g.strokeRect(12 + (f0 + 46.9 - 62.5 - v.lo) / span * sw, y + 1, 125 / span * sw, 46);
+        };
+        if (Math.abs(v.txHz - v.rxHz) > 1) mark(v.txHz, '#f55');
+        mark(v.rxHz, '#5f5');
+        y += 56;
+    }
+    g.font = 'bold 20px ' + T.mono;
+    var charW = g.measureText('M').width, textX = 132, lineH = 26;
+    var perLine = Math.floor((W - textX - 12) / charW);
+    var maxLines = Math.floor((H - 6 - y) / lineH);
+    var lines = [];
+    var src = v.rows.slice(-maxLines - 2);
+    for (i = 0; i < src.length; i++) {
+        var spans = wrap(src[i].text, perLine);
+        if (!spans.length) spans = [[0, 0]];
+        for (k = 0; k < spans.length; k++) {
+            lines.push({ row: src[i], first: k === 0, text: src[i].text.slice(spans[k][0], spans[k][1]), dimFrom: src[i].dimFrom - spans[k][0] });
+        }
+    }
+    lines = lines.slice(-maxLines);
+    var myCall = (st.call || '').toUpperCase();
+    for (i = 0; i < lines.length; i++) {
+        var ln = lines[i], ly = y + i * lineH + lineH / 2, tx = ln.row.dir === 'tx';
+        if (ln.first) {
+            g.font = 'bold 15px ' + T.mono;
+            tile(g, 12, ly - 11, 48, 22, tx ? '#a00' : ln.row.near ? '#075' : '#333', '#fff', tx ? 'TX' : 'RX');
+            g.fillStyle = T.dim; g.fillText(String(Math.round(ln.row.freq)), 68, ly);
+            g.font = 'bold 20px ' + T.mono;
+        }
+        var words = ln.text.split(/(\s+)/), col = 0;
+        for (k = 0; k < words.length; k++) {
+            g.fillStyle = col >= ln.dimFrom ? CW_COLORS.pending : tx ? CW_COLORS.tx
+                : isCallsign(words[k]) && words[k] !== myCall ? CW_COLORS.call : ln.row.near ? CW_COLORS.rx : T.dim;
             g.fillText(words[k], textX + col * charW, ly);
             col += words[k].length;
         }
@@ -1326,11 +1409,13 @@ function drawFrame(r) {
     if ((view = js8View())) return drawJs8Body(r, view);
     if ((view = packetView())) return drawPacketBody(r, view);
     if ((view = sstvView())) return drawSstvBody(r, view);
-    var cw = cwView(), rtty = cw ? null : rttyView(), fdv = (cw || rtty) ? null : freedvView();
-    var panelH = (cw || rtty) ? CW_PANEL_H : fdv ? FDV_PANEL_H : 0;
+    var cw = cwView(), rtty = cw ? null : rttyView(), jtty = (cw || rtty) ? null : jttyView();
+    var fdv = (cw || rtty || jtty) ? null : freedvView();
+    var panelH = (cw || rtty || jtty) ? CW_PANEL_H : fdv ? FDV_PANEL_H : 0;
     drawScopeBody(g, cv, HEADER_H, H - panelH);
     if (cw) drawCwPanel(r, cw, H - panelH, st);
     else if (rtty) drawRttyPanel(r, rtty, H - panelH, st);
+    else if (jtty) drawJttyPanel(r, jtty, H - panelH, st);
     else if (fdv) drawFreedvPanel(r, fdv, H - panelH, st);
 }
 

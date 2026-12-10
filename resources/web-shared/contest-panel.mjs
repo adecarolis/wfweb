@@ -177,6 +177,9 @@ const $ = (id) => document.getElementById(id);
 function rttyBarOn() { const r = window.RttyPanel; return !!(r && (r.visible() || (r.state && r.state.suspended))); }
 function keyerForMode(mode) {
     const m = String(mode || '');
+    // The JTTY bar has the rig on USB and sends its own text: the voice
+    // keyer must not answer there (a JTTY keyer is not written yet).
+    if (window.JttyPanel && window.JttyPanel.open()) return null;
     if (CW_MODE_RE.test(m)) return 'cw';
     if (RTTY_MODE_RE.test(m) || rttyBarOn()) return 'rtty';
     if (VOICE_MODE_RE.test(m)) return 'voice';

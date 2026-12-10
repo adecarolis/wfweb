@@ -26,6 +26,8 @@
         <file alias="sstv-worker.js">web-shared/sstv-worker.js</file>
         <file alias="jtty.mjs">web-shared/jtty.mjs</file>
         <file alias="jtty-worker.js">web-shared/jtty-worker.js</file>
+        <file alias="jtty-panel.mjs">web-shared/jtty-panel.mjs</file>
+        <file alias="jtty-panel.css">web-shared/jtty-panel.css</file>
         <file alias="rtty-decoder-worker.js">web-shared/rtty-decoder-worker.js</file>
         <file alias="models/deeprtty.onnx">web-shared/models/deeprtty.onnx</file>
         <file alias="models/deeprtty.onnx.json">web-shared/models/deeprtty.onnx.json</file>

@@ -458,8 +458,8 @@ export function renderOver(codec, text, f0, amplitude) {
 //    which receivers show as they show any run of blanks.
 //
 // Every typed character is an object in `chars` ({ch, state: 'typed' |
-// 'sending' | 'sent', frame}); the renderer marks a frame sent with
-// frameState().
+// 'sending' | 'sent', frame, eol: true on the last one of a closed message});
+// the renderer marks a frame sent with frameState().
 export class JttyOver {
     constructor(codec, opts) {
         const o = opts || {};
@@ -472,6 +472,7 @@ export class JttyOver {
         this.fillerRun = 0;         // filler frames in a row
         this.shown = 0;             // characters of the message now on the air
         this.tail = '';             // its last character ('' = it has none yet)
+        this.eomDue = false;        // the message on the air is to be closed by a frame of its own
     }
 
     _seg() { return { text: '', objs: [], final: false, locked: 0 }; }
@@ -494,10 +495,12 @@ export class JttyOver {
         }
     }
 
-    // A whole message: typed and closed.
+    // A whole message: typed and closed. A message being typed is closed
+    // first; one whose text has all gone out is continued (the EOM then
+    // rides on this text's last atom instead of costing a frame).
     line(text) {
-        this.flush();
-        this.type(String(text).replace(/[\r\n]+/g, ' '));
+        if (this._open.text !== '') this.flush();
+        this.type(' ' + String(text).replace(/[\r\n]+/g, ' '));
         this.flush();
     }
 
@@ -521,8 +524,19 @@ export class JttyOver {
     flush() {
         const seg = this._open;
         while (seg.text.endsWith(' ')) this._drop(seg);
-        if (seg.text === '') return;
+        if (seg.text === '') {
+            // All of it went out already (a pause released the last word),
+            // without EOM: a receiver would run the next message into this
+            // one. The next frame is a filler that carries the EOM.
+            if (this.idle && this.shown > 0 && !this.eomDue) {
+                this.eomDue = true;
+                const c = this.chars[this.chars.length - 1];
+                if (c) c.eol = true;
+            }
+            return;
+        }
         seg.final = true;
+        seg.objs[seg.objs.length - 1].eol = true;      // for a display: a message ends here
         this.segs.push(this._seg());
     }
 
@@ -538,7 +552,7 @@ export class JttyOver {
     // Nothing left to send.
     get idle() { return this.segs.every(s => s.text.trim() === ''); }
     // The key may drop.
-    get finished() { return this.ending && this.idle; }
+    get finished() { return this.ending && this.idle && !this.eomDue; }
     // Characters typed that have not gone out.
     get pending() { return this.chars.filter(c => c.state === 'typed').length; }
 
@@ -609,7 +623,7 @@ export class JttyOver {
 
     // The next frame to send: {n, payload, tones, chars, text, filler, eom}.
     nextFrame() {
-        const a = this._atom();
+        const a = this.eomDue ? null : this._atom();
         let f;
         if (a) {
             const seg = this.segs[0];
@@ -632,7 +646,8 @@ export class JttyOver {
         } else {
             this.shown += FILLER.length;
             this.tail = ' ';                                    // a receiver shows filler as a blank
-            const eom = this.shown > 55;
+            const eom = this.eomDue || this.shown > 55;
+            this.eomDue = false;
             f = { payload: text5(FILLER, eom), chars: [], text: FILLER, filler: true, eom };
             this.fillerRun++;
         }
@@ -657,6 +672,7 @@ export class JttyOver {
     cut() {
         this.chars = this.chars.filter(c => c.state !== 'typed');
         this.segs = [this._seg()];
+        this.eomDue = false;
         this.ending = true;
     }
 

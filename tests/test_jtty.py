@@ -15,6 +15,7 @@ same worker also decodes the sample recording WSJT-X ships.
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import urllib.request
@@ -114,6 +115,73 @@ def test_jtty_codec_assets_wired_into_both_builds():
     assert 'import("./wasm/jtty.mjs")' in bridge, "the fingerprinter rewrites this literal"
     worker = (SHARED / "jtty-worker.js").read_text(encoding="utf-8")
     assert 'from "./jtty.mjs"' in worker, "the fingerprinter rewrites this literal"
+
+
+def test_jtty_panel_wired_into_both_pages():
+    """The bar's module and stylesheet are in both builds and both pages,
+    with every page hook the bar needs."""
+    qrc = (ROOT / "resources" / "web.qrc").read_text(encoding="utf-8")
+    static = (ROOT / "tools" / "build-static.sh").read_text(encoding="utf-8")
+    for name in ("jtty-panel.mjs", "jtty-panel.css"):
+        assert (SHARED / name).exists(), name
+        assert f'alias="{name}">web-shared/{name}<' in qrc, name + " missing from web.qrc"
+        assert f" {name} " in static, name + " missing from build-static.sh's web-shared list"
+    assert 'from "./jtty.mjs"' in (SHARED / "jtty-panel.mjs").read_text(encoding="utf-8")
+    assert ".mode-jtty" in (SHARED / "theme.css").read_text(encoding="utf-8")
+    hooks = [
+        '<link rel="stylesheet" href="jtty-panel.css">',
+        '<script type="module" src="jtty-panel.mjs"></script>',
+        "window.toggleJttyBar()",                    # the MODE grid button
+        "JttyPanel.resume()", "JttyPanel.suspend()",  # setPanel
+        "#scopeArea .jtty-bar:not(.hidden)",         # digitalPanelOpen
+        "JttyPanel.visible())",                      # typingModePanelOpen
+        "except === 'jtty'",                         # the VFO snapshot hand-over
+        "JttyPanel.hide({ restore: false })",        # closeOtherModes
+        "JttyPanel.onModeChange(mode)",
+        "'JTTY - ' + currentMode",                   # updateModeBtnLabel
+        "JttyPanel.feedRx(pcmData)",
+        "'jttyBar'",                                 # resizeCanvases
+        "return 'JTTY'",                             # defaultLogMode
+        "function dropVfoSnapshot()",
+    ]
+    for page in ("web", "web-standalone"):
+        html = (ROOT / "resources" / page / "index.html").read_text(encoding="utf-8")
+        for hook in hooks:
+            assert hook in html, f"{page}/index.html lacks {hook!r}"
+
+
+def test_jtty_browser():
+    """The bar on two Standalone virtual rigs: USB and back, a CQ key read
+    by the other rig, a call pressed, the exchange, a typed over with filler
+    in it, STOP, LOG QSO as JTTY, the hand-over to another panel, ?m=JTTY and
+    a phone (jtty_browser.mjs). Needs playwright-core and a Chromium; skipped
+    without them."""
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    script = str(ROOT / "tests" / "jtty_browser.mjs")
+    probe = subprocess.run(["node", script, "--probe"], check=False, capture_output=True, text=True, timeout=60)
+    if probe.returncode != 0:
+        pytest.skip("no playwright-core / Chromium: " + probe.stdout.strip())
+    result = subprocess.run(["node", script], check=False, capture_output=True, text=True, timeout=900)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_jtty_server_page(wfweb_7300_instance):
+    """The bar on the Server page against the IC-7300 mock: the server serves
+    the modem and the bar, a CQ in the received audio is a row, the CQ key
+    sends enableMic, a digital key, tagged 0x03 frames and the unkey, and
+    the close button puts the mode back (jtty_server_browser.mjs)."""
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    probe = subprocess.run(["node", str(ROOT / "tests" / "jtty_browser.mjs"), "--probe"],
+                           check=False, capture_output=True, text=True, timeout=60)
+    if probe.returncode != 0:
+        pytest.skip("no playwright-core / Chromium: " + probe.stdout.strip())
+    _, web_port = wfweb_7300_instance
+    result = subprocess.run(["node", str(ROOT / "tests" / "jtty_server_browser.mjs")],
+                            check=False, capture_output=True, text=True, timeout=300,
+                            env={**os.environ, "WFWEB_JTTY_URL": f"https://127.0.0.1:{web_port}/"})
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_jtty_vendored_source_matches_its_notes():

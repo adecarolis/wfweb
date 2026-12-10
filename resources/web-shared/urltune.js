@@ -13,6 +13,7 @@
 //   RADE       — FreeDV/RADE       PKT (or PACKET) — packet terminal
 //   CONTEST    — the contest Entry window, when a contest is being worked
 //                (otherwise the LOG window, where one is chosen)
+//   JTTY       — the JTTY bar (WSJT-X's keyboard mode), on USB
 //
 // Two stages, each at most once per page load (reconnects and rig
 // power-cycles never re-fire):
@@ -44,7 +45,7 @@
     var appReq = '';
 
     var APP_ALIASES = { FT8: 'FT8', FT4: 'FT4', JS8: 'JS8', RADE: 'RADE',
-                        PKT: 'PKT', PACKET: 'PKT', CONTEST: 'CONTEST' };
+                        PKT: 'PKT', PACKET: 'PKT', CONTEST: 'CONTEST', JTTY: 'JTTY' };
 
     try {
         var qp = new URLSearchParams(location.search);
@@ -119,6 +120,9 @@
             case 'PKT':
                 if (window.Packet && !window.Packet.state.visible) window.Packet.show();
                 break;
+            case 'JTTY':
+                openJtty(40);
+                return; // reassertFreq is scheduled once the module is up
             case 'CONTEST':
                 if (window.toggleContestBar && !window.contestKeyerVisible()) window.toggleContestBar();
                 break;
@@ -135,6 +139,17 @@
             return;
         }
         if (!window.js8MessengerVisible()) window.toggleJs8Bar();
+        reassertFreq();
+    }
+
+    // jtty-panel.mjs is a module script: it may not have run yet.
+    function openJtty(triesLeft) {
+        if (!window.JttyPanel) {
+            if (triesLeft > 0) setTimeout(function () { openJtty(triesLeft - 1); }, 250);
+            else console.warn('urltune: the JTTY module never became ready');
+            return;
+        }
+        if (!window.JttyPanel.open()) window.JttyPanel.show();
         reassertFreq();
     }
 

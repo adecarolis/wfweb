@@ -51,7 +51,7 @@ for f in cw-decoder.js cw-decoder-stft.js cw-decoder-utils.js cw-decoder-worker.
          theme.css js8-panel.css js8-panel.mjs js8.mjs \
          digi-msg.js rtty.js rtty-panel.js rtty-panel.css rtty-decoder-worker.js \
          sstv-panel.js sstv-panel.css sstv-worker.js \
-         jtty.mjs jtty-worker.js \
+         jtty.mjs jtty-worker.js jtty-panel.mjs jtty-panel.css \
          contest-keyer.mjs contest-clips.mjs clip-bench.mjs contest-catalog.mjs contest-export.mjs contest-store.mjs \
          contest-panel.mjs contest-log.mjs contest-panel.css voice-tts.mjs; do
     cp "$SHARED/$f" "$DIST/"

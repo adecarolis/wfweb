@@ -2214,7 +2214,7 @@ body.digi-open #bottomBar { grid-row: 5; }
 }
 .splash-feats {
     display: grid;
-    grid-template-columns: repeat(8, 1fr);
+    grid-template-columns: repeat(9, 1fr);
     gap: 8px;
     margin: 0 auto 18px;
 }
@@ -2291,7 +2291,7 @@ body.digi-open #bottomBar { grid-row: 5; }
     margin-top: 26px; padding-top: 20px; border-top: 1px solid #262636;
 }
 @media (max-width: 540px) {
-    .splash-feats { grid-template-columns: repeat(4, 1fr); }
+    .splash-feats { grid-template-columns: repeat(3, 1fr); }
     .splash-hero { font-size: 14px; }
 }
 /* ============ TOUCH OPERATING CONTROLS (#144) ============
@@ -2430,6 +2430,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <!-- RTTY bar styles — resources/web-shared/rtty-panel.css, both builds. -->
 <link rel="stylesheet" href="rtty-panel.css">
 <link rel="stylesheet" href="sstv-panel.css">
+<link rel="stylesheet" href="jtty-panel.css">
 <link rel="stylesheet" href="contest-panel.css">
 </head>
 <body>
@@ -2447,7 +2448,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
         <div id="splashStandaloneIntro" style="display:none;">
             <p class="splash-hero">
                 Plug in your Icom over USB and operate it from this page:
-                scope and waterfall, eight modes with their decoders,
+                scope and waterfall, nine modes with their decoders,
                 a logbook and a recorder. It all runs in the browser,
                 with nothing to install.
             </p>
@@ -2475,6 +2476,13 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
                         <path d="M2 16h4V8h4v8h4V8h4v8h4"/>
                     </svg>
                     <span>RTTY</span>
+                </div>
+                <div class="splash-feat">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="2" y="6" width="20" height="12" rx="2"/>
+                        <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>
+                    </svg>
+                    <span>JTTY</span>
                 </div>
                 <div class="splash-feat">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -3643,6 +3651,11 @@ function restoreVfoSnapshot() {
     send({ cmd: 'setFrequency', value: s.freq });
     send({ cmd: 'setMode', value: s.mode, filter: s.filter });
 }
+// A panel closed because the operator went elsewhere (another mode, another
+// panel): there is nothing to put back. Under a hand-over the panel opening
+// inherits the snapshot, so it stays.
+function dropVfoSnapshot() { if (!vfoSnapshotHandoff) vfoSnapshot = null; }
+window.dropVfoSnapshot = dropVfoSnapshot;
 window.saveVfoSnapshot = saveVfoSnapshot;
 window.restoreVfoSnapshot = restoreVfoSnapshot;
 var DIGI_MOD_LEVEL = 192;      // USB Mod Level during DIGI mode (~75%)
@@ -4274,6 +4287,11 @@ function updateModeBtnLabel() {
     var label = currentMode;
     // The RTTY bar doing AFSK has the rig on a sideband: say so, and why.
     if (window.RttyPanel && RttyPanel.afsk()) label = 'RTTY - ' + currentMode;
+    // (On a phone the tile has no room for both: the longer label pushed the
+    // top bar 32 px past a 390 px screen.)
+    else if (window.JttyPanel && JttyPanel.open()) {
+        label = (window.matchMedia && window.matchMedia('(max-width: 600px)').matches) ? 'JTTY' : 'JTTY - ' + currentMode;
+    }
     if (freedvEnabled) label += ' | ' + freedvModeName;
     document.getElementById('modeBtn').textContent = label;
 }
@@ -4305,6 +4323,8 @@ function updateMode(mode) {
     }
     // The RTTY bar opens on RTTY / RTTY-R the same way (rtty-panel.js).
     if (window.RttyPanel) RttyPanel.onModeChange(mode, prevMode);
+    // The JTTY bar lives on USB and closes when the rig leaves it (jtty-panel.mjs).
+    if (window.JttyPanel) JttyPanel.onModeChange(mode);
 
     renderBottomBar(); // Update PTT/KEY button
 }
@@ -5562,9 +5582,11 @@ function setPanel(name) {
         }
         if (window.RttyPanel) RttyPanel.resume();
         if (window.SstvPanel) SstvPanel.resume();
+        if (window.JttyPanel) JttyPanel.resume();
     } else {
         if (window.RttyPanel) RttyPanel.suspend();
         if (window.SstvPanel) SstvPanel.suspend();
+        if (window.JttyPanel) JttyPanel.suspend();
         var _cwBar = document.getElementById('cwBar');
         if (!_cwBar.classList.contains('hidden')) {
             _cwBar.classList.add('hidden');
@@ -5820,6 +5842,15 @@ function renderModeOverlay() {
         if (typeof window.toggleSstvBar === 'function') window.toggleSstvBar();
     };
     grid.appendChild(sstvBtn);
+    // JTTY bar: the WSJT-X keyboard mode, docked like the CW and RTTY bars
+    var jttyBtn = document.createElement('button');
+    jttyBtn.className = 'ov-btn' + (window.JttyPanel && window.JttyPanel.open() ? ' active' : '');
+    jttyBtn.textContent = 'JTTY';
+    jttyBtn.onclick = function() {
+        setPanel('default');
+        if (typeof window.toggleJttyBar === 'function') window.toggleJttyBar();
+    };
+    grid.appendChild(jttyBtn);
     // Packet (Dire Wolf AX.25 / APRS) panel toggle
     if (window.Packet) {
         var pktBtn = document.createElement('button');
@@ -7228,6 +7259,7 @@ function freqInputKeydown(e) {
 function typingModePanelOpen() {
     return !document.getElementById('cwBar').classList.contains('hidden')
         || !!(window.RttyPanel && RttyPanel.visible())
+        || !!(window.JttyPanel && JttyPanel.visible())
         || digiBarVisible
         || !!(window.Packet && window.Packet.state && window.Packet.state.visible)
         || (typeof window.js8MessengerVisible === 'function' && window.js8MessengerVisible());
@@ -7463,7 +7495,7 @@ document.addEventListener('visibilitychange', function() { if (document.hidden) 
 // the FT8 / JS8 / packet panels, which drive their own TX, get the four soft
 // keys alone (CW keeps its KEY key). The desktop keeps PTT in every mode.
 function digitalPanelOpen() {
-    return !!document.querySelector('#scopeArea .digi-bar:not(.hidden), #scopeArea .js8-bar:not(.hidden), #scopeArea .packet-bar:not(.hidden), #scopeArea .rtty-bar:not(.hidden), #scopeArea .sstv-bar:not(.hidden)');
+    return !!document.querySelector('#scopeArea .digi-bar:not(.hidden), #scopeArea .js8-bar:not(.hidden), #scopeArea .packet-bar:not(.hidden), #scopeArea .rtty-bar:not(.hidden), #scopeArea .sstv-bar:not(.hidden), #scopeArea .jtty-bar:not(.hidden)');
 }
 function pttApplicable() {
     if (!touchUi) return true;
@@ -7792,7 +7824,7 @@ function toggleLanConnection() {
 function closeOtherModes(except) {
     // FT8 <-> JS8: the panel being closed must not restore the VFO, the one
     // opening inherits its snapshot instead (see saveVfoSnapshot).
-    vfoSnapshotHandoff = (except === 'digi' || except === 'js8' || except === 'sstv');
+    vfoSnapshotHandoff = (except === 'digi' || except === 'js8' || except === 'sstv' || except === 'jtty');
     try { closeOtherModesInner(except); } finally { vfoSnapshotHandoff = false; }
 }
 function closeOtherModesInner(except) {
@@ -7819,6 +7851,9 @@ function closeOtherModesInner(except) {
     }
     if (except !== 'sstv' && window.SstvPanel && (SstvPanel.visible() || SstvPanel.state.suspended)) {
         SstvPanel.hide();
+    }
+    if (except !== 'jtty' && window.JttyPanel && JttyPanel.open()) {
+        JttyPanel.hide({ restore: false });   // the panel opening owns the VFO now (or inherits the snapshot)
     }
     // Docked in the CW or the RTTY bar, the contest rows are that bar's and stay with it.
     var contestInCw = ((except === 'cw' || except === 'rtty') && typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked());
@@ -8464,6 +8499,7 @@ function handleAudioData(buffer) {
     Recorder.feedRx(pcmData, audioSampleRate);
     if (window.RttyPanel) RttyPanel.feedRx(pcmData);
     if (window.SstvPanel) SstvPanel.feedRx(pcmData);
+    if (window.JttyPanel) JttyPanel.feedRx(pcmData);
 
     if (audioUseWorklet && audioWorkletNode) audioWorkletNode.port.postMessage(floatData, [floatData.buffer]);
     else if (audioJb) audioJb.push(floatData);
@@ -8778,7 +8814,7 @@ function resizeCanvases() {
     // always keeps at least the top 35%.
     var availH = areaRect.height;
     // (The RTTY bar and the contest keyer dock the same way.)
-    ['cwBar', 'rttyBar', 'contestBar'].forEach(function (id) {
+    ['cwBar', 'rttyBar', 'jttyBar', 'contestBar'].forEach(function (id) {
         var dockedBar = document.getElementById(id);
         if (dockedBar && dockedBar.classList.contains('docked')) return;   // inside the CW bar, counted with it
         if (dockedBar && !dockedBar.classList.contains('hidden')) {
@@ -13150,6 +13186,7 @@ function defaultLogMode() {
     if (digiBarVisible) return digiMode;
     if (window.RttyPanel && RttyPanel.visible()) return 'RTTY';   // the rig sits on LSB while AFSK runs
     if (window.SstvPanel && SstvPanel.visible()) return 'SSTV';
+    if (window.JttyPanel && JttyPanel.open()) return 'JTTY';     // the rig sits on USB
     if (typeof window.js8MessengerVisible === 'function' && window.js8MessengerVisible()) return 'JS8';
     if (freedvEnabled) return 'FREEDV';
     return (currentMode && currentMode !== '---') ? currentMode : 'SSB';
@@ -14096,6 +14133,9 @@ window.dispatchEvent(new Event('ft8tsReady'));
 <script src="rtty.js"></script>
 <script src="rtty-panel.js"></script>
 <script src="sstv-panel.js"></script>
+<!-- JTTY: the bar (jtty-panel.mjs) over the modem bridge jtty.mjs; the decoder
+     runs in jtty-worker.js. -->
+<script type="module" src="jtty-panel.mjs"></script>
 <script src="ctcss.js"></script>
 <script src="dxcc.js"></script>
 <script src="packet.js"></script>

@@ -278,6 +278,43 @@ console.log('Over model');
     o.settle();
     eq([o.nextFrame().text, o.nextFrame().filler], ['HO   ', true], 'settle() (a pause) lets it go');
 
+    // Enter after the pause already let the text go: the message is closed
+    // by a frame of its own, else a receiver runs the next one into it
+    o = new J.JttyOver(codec);
+    o.type('HELLO');
+    o.settle();
+    const hello = o.nextFrame();
+    o.flush();
+    const closing = o.nextFrame();
+    o.type('NEXT ');
+    const next = o.nextFrame();
+    eq([hello.text, hello.eom, closing.filler, closing.eom, codec.decodeAtom(closing.payload).eom, next.text, o.messages()],
+       ['HELLO', false, true, true, true, 'NEXT ', ['HELLO', 'NEXT']], 'Enter after a pause sends the EOM on a filler frame');
+    check(o.chars[4].eol === true, 'and the display marks the message end');
+    // the same at END: the over is not finished until that frame is out
+    o = new J.JttyOver(codec);
+    o.type('HELLO OM');
+    o.settle();
+    o.nextFrame(); o.nextFrame();
+    o.end();
+    const before = o.finished, last = o.nextFrame();
+    eq([before, last.filler, last.eom, o.finished], [false, true, true, true], 'END after a pause closes the message before the key drops');
+    // a line (a macro) after text that has gone out continues its message: no frame spent
+    o = new J.JttyOver(codec);
+    o.type('TNX ');
+    o.nextFrame();
+    o.line('BTU K1ABC');
+    const cont = [];
+    while (!o.idle) cont.push(o.nextFrame());
+    check(cont.every(f => !f.filler) && cont[cont.length - 1].eom && o.messages().join('|') === 'TNX BTU K1ABC',
+        'a macro after text already sent continues that message, EOM on its last atom', JSON.stringify(o.messages()));
+    // while a word is still being typed, a line closes that message first
+    o = new J.JttyOver(codec);
+    o.type('TNX');
+    o.line('BTU K1ABC');
+    while (!o.idle) o.nextFrame();
+    eq(o.messages(), ['TNX', 'BTU K1ABC'], 'a macro over a half-typed word closes that message first');
+
     // Backspace
     o = new J.JttyOver(codec);
     o.type('HELLOWORLD AB');
