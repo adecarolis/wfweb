@@ -145,12 +145,17 @@
     transport.addEventListener('open', function () {
         S.connected = true;
         send({ cmd: 'getStatus' });
+        // A visitor who signed in kept their audio across the new socket.
+        if (S.audioOn) transport.sendCommand({ cmd: 'enableAudio', value: true });
         if (S.everConnected && !closedForSignIn) announce('Connected to the server again');
         closedForSignIn = false;
         S.everConnected = true;
         renderConnection();
     });
     transport.addEventListener('close', function (e) {
+        // A socket we replaced ourselves (a visitor signing in: connect()
+        // closes the old one) is not the connection going away.
+        if (e && e.detail && e.detail.target && e.detail.target !== transport.ws) return;
         var code = e && e.detail && e.detail.code;
         var was = S.connected;
         S.connected = false; S.rigUp = false;
@@ -300,6 +305,9 @@
 
     function applyAccess(msg) {
         access.shared = !!msg.shared;
+        access.anonymous = access.shared && !!msg.anonymous;
+        access.role = msg.role || '';
+        if (access.anonymous) authSetup = !!msg.setupRequired;
         if (!access.shared) {
             access = { shared: false, user: null, can: { control: true, tx: true, admin: true }, denied: {}, needsSeat: {} };
         } else {
@@ -723,18 +731,38 @@
     // Shared Station: sign-in and the seat
     // ------------------------------------------------------------------
     var signingOut = false;
-    function showLogin(reason) {
+    // asVisitor: opened by a visitor's Sign in button, who may put it away
+    // again (Cancel) and go on listening. The server asking (authRequired)
+    // has no Cancel: there is nothing to go back to.
+    function showLogin(reason, asVisitor) {
         // Our own Sign out comes back as authRequired + close 4401 ("logged
         // out"): say it in words, once, and put the form up.
         if (signingOut) { signingOut = false; reason = 'You are signed out.'; announce('Signed out', true); }
         $('accountSection').hidden = true;
         hidePasswordForm();
         $('loginSection').hidden = false;
+        $('loginCancelBtn').hidden = !asVisitor;
         $('loginReason').textContent = reason || 'This station asks you to sign in.';
         $('loginSetupNote').hidden = !authSetup;
         $('loginError').textContent = '';
         $('loginUser').focus();
     }
+    function hideLogin() {
+        $('loginSection').hidden = true;
+        $('loginCancelBtn').hidden = true;
+        $('loginPass').value = '';
+        $('loginError').textContent = '';
+    }
+    $('loginCancelBtn').addEventListener('click', function () {
+        hideLogin();
+        renderAccount();
+        if (!$('accountSection').hidden) $('signInBtn').focus();
+        if (!S.connected) scheduleReconnect();   // held while the form was up
+    });
+    $('signInBtn').addEventListener('click', function () {
+        showLogin('Sign in with your account to do more than a visitor can.', true);
+    });
+
     $('loginForm').addEventListener('submit', function (ev) {
         ev.preventDefault();
         $('loginBtn').disabled = true;
@@ -752,10 +780,13 @@
                 $('loginError').textContent = text;
                 return;
             }
-            $('loginPass').value = '';
-            $('loginSection').hidden = true;
+            hideLogin();
             announce('Signed in');
             $('freqHead').focus();
+            // A fresh socket carries the new session cookie. A visitor's open
+            // one is replaced (connect() closes it): no "lost" or "connected
+            // again" for that.
+            closedForSignIn = true;
             connect();
         }).catch(function (err) {
             $('loginBtn').disabled = false;
@@ -764,14 +795,28 @@
     });
 
     // ------------------------------------------------------------------
-    // Shared Station: the signed-in account (change password, sign out)
+    // Shared Station: the signed-in account (change password, sign out),
+    // or a visitor's Sign in
     // ------------------------------------------------------------------
+    function visitorText(role) {
+        if (role === 'control') return 'You are a visitor: you can listen and tune the radio, but not transmit.';
+        if (role === 'listen') return 'You are a visitor: you can listen, but not operate.';
+        return 'You are a visitor.';
+    }
     function renderAccount() {
         var u = access.shared ? access.user : null;
-        $('accountSection').hidden = !u;
-        if (!u) { hidePasswordForm(); return; }
-        $('accountText').textContent = 'Signed in as ' + u.name + ', ' + u.role +
-            (u.callsign ? ', callsign ' + u.callsign : '') + '.';
+        var visitor = access.shared && access.anonymous;
+        // Not while the sign-in form is up: it stands in for this section.
+        $('accountSection').hidden = !(u || visitor) || !$('loginSection').hidden;
+        $('visitorButtons').hidden = !visitor;
+        $('memberButtons').hidden = !u;
+        if (!u) hidePasswordForm();
+        if (visitor) {
+            $('accountText').textContent = visitorText(access.role) + ' Sign in to do more.';
+        } else if (u) {
+            $('accountText').textContent = 'Signed in as ' + u.name + ', ' + u.role +
+                (u.callsign ? ', callsign ' + u.callsign : '') + '.';
+        }
     }
 
     function hidePasswordForm() {
@@ -845,6 +890,7 @@
         var b = document.createElement('button');
         b.type = 'button';
         b.textContent = label;
+        b.dataset.key = cmd + (extra && extra.accept !== undefined ? ':' + extra.accept : '');
         b.addEventListener('click', function () {
             var o = extra || {};
             o.cmd = cmd;
@@ -859,6 +905,11 @@
         if (!on) return;
         var h = seat.holder, box = $('seatButtons'), t;
         var canAsk = access.can.control;
+        // The buttons are rebuilt on every seat message. A screen reader
+        // user on one of them (say, just after Take the seat) must not be
+        // dropped onto the page body: focus goes to the button with the
+        // same command, else the first one, else the seat text.
+        var had = box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
         box.innerHTML = '';
         if (seat.mine) {
             t = 'You have the seat.';
@@ -891,6 +942,11 @@
         }
         if (!canAsk && !seat.mine) t += ' Your account can listen but not operate.';
         $('seatText').textContent = t;
+        if (had !== null) {
+            var next = box.querySelector('button[data-key="' + had + '"]') || box.querySelector('button');
+            if (next) next.focus();
+            else { $('seatText').setAttribute('tabindex', '-1'); $('seatText').focus(); }
+        }
         // Speak changes of who has the seat, not the seconds ticking down.
         var spoken = t.replace(/ for \d+ seconds/, '');
         if (spoken !== lastSeatText) { lastSeatText = spoken; announce(spoken); }

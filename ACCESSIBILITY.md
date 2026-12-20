@@ -15,7 +15,7 @@ audio. Nothing in the standard page changes for sighted operators.
 | Area | On the page |
 |------|-------------|
 | Connection | What the server and the radio are doing, in a sentence; spoken when the connection is lost and back |
-| Shared Station | Sign-in form; the seat in words, with Take, Release, Ask, Withdraw, Hand over and Decline buttons; an Account section with Change password and Sign out |
+| Shared Station | Sign-in form; the seat in words, with Take, Release, Ask, Withdraw, Hand over and Decline buttons; an Account section with Change password and Sign out; a visitor the station lets in without an account is told what they may do and gets a Sign in button (Cancel puts the form away and they go on listening) |
 | Frequency | Shown as text (`14.074 MHz`); a box to type one (`14.074`, `14074`, `7074k`); tuning step; Tune up and down |
 | VFO | A, B, swap, copy A to B, split |
 | Mode and filter | Two lists, the radio's own modes and filters |

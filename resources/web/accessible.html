@@ -81,7 +81,8 @@ kbd { font: inherit; font-weight: 700; }
             <input id="loginUser" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
         <div class="field"><label for="loginPass">Password</label>
             <input id="loginPass" type="password" autocomplete="current-password" required></div>
-        <div class="row"><button type="submit" id="loginBtn">Sign in</button></div>
+        <div class="row"><button type="submit" id="loginBtn">Sign in</button>
+            <button type="button" id="loginCancelBtn" hidden>Cancel</button></div>
         <p id="loginError" class="err" role="alert"></p>
     </form>
     <p id="loginSetupNote" class="note" hidden>This station has no administrator yet. First-time setup is done once on the standard page.</p>
@@ -181,11 +182,15 @@ kbd { font: inherit; font-weight: 700; }
     <div class="row"><input type="checkbox" id="optMode" checked><label for="optMode">Speak the mode when it changes</label></div>
 </section>
 
-<!-- Shared Station account: shown while signed in. -->
+<!-- Shared Station account: shown while signed in, and to a visitor the
+     station lets in without an account (with a Sign in button). -->
 <section id="accountSection" aria-labelledby="accountHead" hidden>
     <h2 id="accountHead">Account</h2>
     <p id="accountText"></p>
-    <div class="row">
+    <div class="row" id="visitorButtons" hidden>
+        <button type="button" id="signInBtn">Sign in</button>
+    </div>
+    <div class="row" id="memberButtons">
         <button type="button" id="pwOpenBtn" aria-expanded="false" aria-controls="pwForm">Change password</button>
         <button type="button" id="signOutBtn">Sign out</button>
     </div>
