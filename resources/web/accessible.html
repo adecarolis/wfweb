@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wfweb - accessible page</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<!--
+  The screen-reader page (accessible.js). Same server, same WebSocket and
+  commands as index.html; a separate page so the main page can stay as it is
+  for sighted operators.
+
+  Rules for this page (ACCESSIBILITY.md has the longer version):
+   - Real HTML controls only, each with a visible label. No canvas carries
+     information that is not also text here.
+   - Nothing transmits from a key that also does something else. PTT is the
+     Transmit button or Alt+Shift+T; Escape always unkeys.
+   - Announcements go through the two live regions at the bottom: #a11yPolite
+     for news, #a11yAlert for transmit state and errors.
+-->
+<style>
+:root {
+    --bg: #111; --fg: #f2f2f2; --muted: #c8c8c8; --line: #555;
+    --accent: #7cc4ff; --tx: #ff6b5e; --ok: #7ee08a; --field: #1d1d1d;
+}
+@media (prefers-color-scheme: light) {
+    :root { --bg: #fff; --fg: #111; --muted: #333; --line: #888;
+            --accent: #0b57a4; --tx: #b3261e; --ok: #1e6b2a; --field: #fff; }
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0 auto; max-width: 46rem; padding: 1rem;
+    background: var(--bg); color: var(--fg);
+    font: 1.125rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.25rem; margin: 1.75rem 0 .5rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
+p { margin: .4rem 0; }
+a { color: var(--accent); }
+section[hidden], [hidden] { display: none !important; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
+label { font-weight: 600; }
+.field { display: grid; grid-template-columns: 11rem 1fr auto; gap: .5rem; align-items: center; margin: .45rem 0; }
+@media (max-width: 34rem) { .field { grid-template-columns: 1fr auto; } .field label { grid-column: 1 / -1; } }
+input, select, button {
+    font: inherit; color: var(--fg); background: var(--field);
+    border: 2px solid var(--line); border-radius: .35rem; padding: .4rem .6rem; min-height: 2.75rem;
+}
+input[type=range] { padding: 0; min-height: 2.75rem; width: 100%; }
+input[type=checkbox] { width: 1.4rem; height: 1.4rem; min-height: 0; vertical-align: middle; }
+button { cursor: pointer; font-weight: 600; }
+button[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 25%, var(--field)); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+#freqText { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; margin: .25rem 0; }
+#txState { font-weight: 700; }
+#txState.on { color: var(--tx); }
+#pttBtn { min-width: 12rem; font-size: 1.25rem; }
+#pttBtn[aria-pressed=true] { border-color: var(--tx); background: color-mix(in srgb, var(--tx) 30%, var(--field)); }
+.note { color: var(--muted); font-size: 1rem; }
+.err { color: var(--tx); font-weight: 600; }
+dl.keys { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; }
+dl.keys dt { font-weight: 700; } dl.keys dd { margin: 0; }
+kbd { font: inherit; font-weight: 700; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+</style>
+</head>
+<body>
+<header>
+    <h1>wfweb <span id="rigName"></span></h1>
+    <p id="connText">Connecting to the server&hellip;</p>
+    <p class="note">This is the screen reader page. <a href="./">Go to the standard page</a>. <a href="#keys">Keyboard shortcuts</a>.</p>
+</header>
+
+<main>
+<!-- Shared Station sign-in: shown when the server asks for it. -->
+<section id="loginSection" aria-labelledby="loginHead" hidden>
+    <h2 id="loginHead">Sign in</h2>
+    <p id="loginReason"></p>
+    <form id="loginForm">
+        <div class="field"><label for="loginUser">User name</label>
+            <input id="loginUser" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+        <div class="field"><label for="loginPass">Password</label>
+            <input id="loginPass" type="password" autocomplete="current-password" required></div>
+        <div class="row"><button type="submit" id="loginBtn">Sign in</button></div>
+        <p id="loginError" class="err" role="alert"></p>
+    </form>
+    <p id="loginSetupNote" class="note" hidden>This station has no administrator yet. First-time setup is done once on the standard page.</p>
+</section>
+
+<!-- Shared Station seat: who may operate the radio right now. -->
+<section id="seatSection" aria-labelledby="seatHead" hidden>
+    <h2 id="seatHead">Seat</h2>
+    <p id="seatText"></p>
+    <div class="row" id="seatButtons"></div>
+</section>
+
+<section aria-labelledby="freqHead">
+    <h2 id="freqHead">Frequency</h2>
+    <p id="freqText">Not known yet</p>
+    <p id="vfoText"></p>
+    <form id="freqForm" class="field">
+        <label for="freqInput">Go to frequency</label>
+        <input id="freqInput" inputmode="decimal" autocomplete="off" aria-describedby="freqHelp">
+        <button type="submit">Go</button>
+    </form>
+    <p id="freqHelp" class="note">Type megahertz (14.074), kilohertz (14074) or hertz, then press Enter.</p>
+    <div class="field">
+        <label for="stepSel">Tuning step</label>
+        <select id="stepSel">
+            <option value="10">10 Hz</option>
+            <option value="50">50 Hz</option>
+            <option value="100">100 Hz</option>
+            <option value="500">500 Hz</option>
+            <option value="1000" selected>1 kHz</option>
+            <option value="2500">2.5 kHz</option>
+            <option value="5000">5 kHz</option>
+            <option value="10000">10 kHz</option>
+            <option value="12500">12.5 kHz</option>
+            <option value="25000">25 kHz</option>
+            <option value="100000">100 kHz</option>
+        </select>
+    </div>
+    <div class="row">
+        <button type="button" id="tuneDownBtn">Tune down</button>
+        <button type="button" id="tuneUpBtn">Tune up</button>
+    </div>
+    <div class="row">
+        <button type="button" id="vfoABtn" aria-pressed="false">VFO A</button>
+        <button type="button" id="vfoBBtn" aria-pressed="false">VFO B</button>
+        <button type="button" id="swapBtn">Swap A and B</button>
+        <button type="button" id="equalBtn">Copy A to B</button>
+        <button type="button" id="splitBtn" aria-pressed="false">Split</button>
+    </div>
+</section>
+
+<section aria-labelledby="modeHead">
+    <h2 id="modeHead">Mode and filter</h2>
+    <div class="field"><label for="modeSel">Mode</label><select id="modeSel"></select></div>
+    <div class="field"><label for="filterSel">Filter</label><select id="filterSel"></select></div>
+</section>
+
+<section aria-labelledby="txHead">
+    <h2 id="txHead">Transmit</h2>
+    <p>Status: <span id="txState">Receiving</span></p>
+    <div class="row">
+        <button type="button" id="pttBtn" aria-pressed="false" aria-describedby="pttHelp">Transmit</button>
+    </div>
+    <p id="pttHelp" class="note">Press once to transmit, again to receive. Escape always returns to receive. Transmit stops by itself after <span id="txLimitText">3 minutes</span>.</p>
+</section>
+
+<section aria-labelledby="audioHead">
+    <h2 id="audioHead">Audio</h2>
+    <div class="row">
+        <button type="button" id="rxAudioBtn" aria-pressed="false">Receive audio</button>
+        <button type="button" id="micBtn" aria-pressed="false">Microphone</button>
+    </div>
+    <p id="audioText" class="note"></p>
+    <div class="field"><label for="volSlider">Volume in this browser</label>
+        <input type="range" id="volSlider" min="0" max="100" step="1" value="100"></div>
+</section>
+
+<section aria-labelledby="levelHead">
+    <h2 id="levelHead">Radio levels</h2>
+    <p class="note">Arrow keys change a level by 1 percent, Page Up and Page Down by 10.</p>
+    <div class="field"><label for="afGain">AF gain (radio speaker)</label><input type="range" id="afGain" data-cmd="setAfGain" min="0" max="100" step="1" value="50"></div>
+    <div class="field"><label for="rfGain">RF gain</label><input type="range" id="rfGain" data-cmd="setRfGain" min="0" max="100" step="1" value="100"></div>
+    <div class="field"><label for="squelch">Squelch</label><input type="range" id="squelch" data-cmd="setSquelch" min="0" max="100" step="1" value="0"></div>
+    <div class="field"><label for="rfPower">RF power</label><input type="range" id="rfPower" data-cmd="setRfPower" min="0" max="100" step="1" value="50"></div>
+    <div class="field"><label for="micGain">Mic gain</label><input type="range" id="micGain" data-cmd="setMicGain" min="0" max="100" step="1" value="50"></div>
+</section>
+
+<section aria-labelledby="meterHead">
+    <h2 id="meterHead">Meters</h2>
+    <p id="meterText">No reading yet</p>
+    <div class="row"><button type="button" id="readMeterBtn">Read meter</button></div>
+</section>
+
+<section aria-labelledby="optHead">
+    <h2 id="optHead">Announcements</h2>
+    <div class="row"><input type="checkbox" id="optFreq" checked><label for="optFreq">Speak the frequency when it changes</label></div>
+    <div class="row"><input type="checkbox" id="optMode" checked><label for="optMode">Speak the mode when it changes</label></div>
+</section>
+
+<section aria-labelledby="keysHead" id="keys">
+    <h2 id="keysHead">Keyboard shortcuts</h2>
+    <p class="note">They work from anywhere on this page, also inside a text box.</p>
+    <dl class="keys">
+        <dt><kbd>Alt+Shift+F</kbd></dt><dd>Say the frequency, mode and VFO</dd>
+        <dt><kbd>Alt+Shift+S</kbd></dt><dd>Say the S-meter, or power and SWR while transmitting</dd>
+        <dt><kbd>Alt+Shift+G</kbd></dt><dd>Go to the frequency box</dd>
+        <dt><kbd>Alt+Shift+Up arrow</kbd></dt><dd>Tune up one step</dd>
+        <dt><kbd>Alt+Shift+Down arrow</kbd></dt><dd>Tune down one step</dd>
+        <dt><kbd>Alt+Shift+T</kbd></dt><dd>Transmit, or back to receive</dd>
+        <dt><kbd>Escape</kbd></dt><dd>Back to receive</dd>
+    </dl>
+</section>
+</main>
+
+<div id="a11yPolite" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="a11yAlert" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+
+<script src="transport/rig-transport.js"></script>
+<script src="transport/websocket-transport.js"></script>
+<script src="rx-jitter.js"></script>
+<script src="accessible.js"></script>
+</body>
+</html>

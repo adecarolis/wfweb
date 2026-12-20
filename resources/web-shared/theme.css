@@ -505,6 +505,8 @@
 #startBtn:active { transform: scale(0.98); }
 #startBtn:disabled { opacity: 0.6; cursor: default; transform: none; filter: none; animation: none; }
 #startupOverlay .start-hint { margin-top: 18px; font-size: 14px; color: #888; }
+/* The way to the screen reader page (accessible.html): first in the card, quiet to the eye. */
+#startupOverlay #startA11y { display: block; margin-bottom: 14px; font-size: 13px; color: #9cc8ff; }
 #startupOverlay .start-error { margin-top: 10px; font-size: 14px; color: #f88; }
 #startupOverlay .start-error:empty { display: none; }
 #startupOverlay .start-touch { display: none; }

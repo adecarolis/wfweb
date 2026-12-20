@@ -1130,6 +1130,22 @@ mail); the handler is the same few lines in each page. Every browser test
 presses `#startBtn`. Test: `tests/test_start_screen.py`
 (`start_screen_browser.mjs`, the server page on the IC-7300 mock).
 
+### Accessible page (`accessible.html`, `accessible.js`)
+A second page on the server build for screen reader users (ACCESSIBILITY.md),
+served at `/accessible.html` and linked first from the start screen. It uses
+the same transport, commands, messages, `rx-jitter.js` and TX audio frames as
+index.html, with plain labelled HTML controls and two live regions
+(`announce()`). It has no single-key shortcuts: `Alt+Shift` chords only, and
+Escape unkeys. index.html is not changed by it.
+- **When you add a WebSocket message or command to index.html**, either handle
+  it in `accessible.js` too, or run `python3 tests/a11y_parity.py --update` and
+  add the feature to "Not on this page yet" in ACCESSIBILITY.md.
+  `tests/test_a11y_parity.py` fails on a message or command that is in neither.
+- When a message's fields change, change the matching case in `accessible.js`
+  (same `case` names as `handleMessage()`).
+- Nothing on that page may key the radio but the Transmit button and
+  `Alt+Shift+T`.
+
 ### Touch operating controls (#144)
 Phones and touch tablets only, gated on `(pointer: coarse)` in CSS and
 `touchUi` in JS; the desktop keeps five equal soft keys and hold-to-talk.
