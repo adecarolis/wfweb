@@ -310,6 +310,7 @@
         }
         renderConnection();
         renderSeat();
+        renderAccount();
     }
 
     // ------------------------------------------------------------------
@@ -721,7 +722,13 @@
     // ------------------------------------------------------------------
     // Shared Station: sign-in and the seat
     // ------------------------------------------------------------------
+    var signingOut = false;
     function showLogin(reason) {
+        // Our own Sign out comes back as authRequired + close 4401 ("logged
+        // out"): say it in words, once, and put the form up.
+        if (signingOut) { signingOut = false; reason = 'You are signed out.'; announce('Signed out', true); }
+        $('accountSection').hidden = true;
+        hidePasswordForm();
         $('loginSection').hidden = false;
         $('loginReason').textContent = reason || 'This station asks you to sign in.';
         $('loginSetupNote').hidden = !authSetup;
@@ -754,6 +761,84 @@
             $('loginBtn').disabled = false;
             $('loginError').textContent = 'Sign-in failed: ' + err;
         });
+    });
+
+    // ------------------------------------------------------------------
+    // Shared Station: the signed-in account (change password, sign out)
+    // ------------------------------------------------------------------
+    function renderAccount() {
+        var u = access.shared ? access.user : null;
+        $('accountSection').hidden = !u;
+        if (!u) { hidePasswordForm(); return; }
+        $('accountText').textContent = 'Signed in as ' + u.name + ', ' + u.role +
+            (u.callsign ? ', callsign ' + u.callsign : '') + '.';
+    }
+
+    function hidePasswordForm() {
+        $('pwForm').hidden = true;
+        $('pwOpenBtn').setAttribute('aria-expanded', 'false');
+        ['pwCurrent', 'pwNew', 'pwRepeat'].forEach(function (id) { $(id).value = ''; });
+        $('pwError').textContent = '';
+        $('pwSaveBtn').disabled = false;
+    }
+
+    $('pwOpenBtn').addEventListener('click', function () {
+        if (!$('pwForm').hidden) { hidePasswordForm(); return; }
+        hidePasswordForm();
+        $('pwForm').hidden = false;
+        $('pwOpenBtn').setAttribute('aria-expanded', 'true');
+        $('pwCurrent').focus();
+    });
+    $('pwCancelBtn').addEventListener('click', function () {
+        hidePasswordForm();
+        $('pwOpenBtn').focus();
+    });
+    $('pwForm').addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var cur = $('pwCurrent').value, next = $('pwNew').value;
+        // Cleared first, so the same message made twice is read again.
+        function fail(text, field) {
+            $('pwError').textContent = '';
+            if (field) $(field).focus();
+            setTimeout(function () { $('pwError').textContent = text; }, 50);
+        }
+        if (!cur) return fail('Type your current password.', 'pwCurrent');
+        if (next.length < 8) return fail('The new password needs at least 8 characters.', 'pwNew');
+        if (next !== $('pwRepeat').value) return fail('The two new passwords are different. Type them again.', 'pwRepeat');
+        $('pwError').textContent = '';
+        $('pwSaveBtn').disabled = true;
+        fetch('/api/v1/auth/password', {
+            method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ current: cur, password: next })
+        }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, body: j }; });
+        }).then(function (res) {
+            $('pwSaveBtn').disabled = false;
+            if (res.ok) {
+                hidePasswordForm();
+                announce('Password changed. Other devices signed in to this account are signed out.', true);
+                $('pwOpenBtn').focus();
+                return;
+            }
+            if (res.status === 403 && /current password/.test(res.body.error || ''))
+                return fail('The current password is wrong.', 'pwCurrent');
+            if (res.status === 429)
+                return fail('Too many wrong passwords.' + (res.body.retryAfter
+                    ? ' Try again in ' + res.body.retryAfter + ' seconds.' : ' Try again later.'));
+            fail('The password was not changed: ' + (res.body.error || ('error ' + res.status)) + '.');
+        }).catch(function (err) {
+            $('pwSaveBtn').disabled = false;
+            fail('The password was not changed: ' + err + '.');
+        });
+    });
+
+    // The server ends the session and closes the socket with 4401; the
+    // sign-in form comes up from that (showLogin).
+    $('signOutBtn').addEventListener('click', function () {
+        signingOut = true;
+        fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'same-origin' })
+            .then(function (r) { if (!r.ok) throw new Error('error ' + r.status); })
+            .catch(function (err) { signingOut = false; announce('Sign out failed: ' + err.message, true); });
     });
 
     function seatButton(label, cmd, extra) {

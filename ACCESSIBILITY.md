@@ -15,7 +15,7 @@ audio. Nothing in the standard page changes for sighted operators.
 | Area | On the page |
 |------|-------------|
 | Connection | What the server and the radio are doing, in a sentence; spoken when the connection is lost and back |
-| Shared Station | Sign-in form; the seat in words, with Take, Release, Ask, Withdraw, Hand over and Decline buttons |
+| Shared Station | Sign-in form; the seat in words, with Take, Release, Ask, Withdraw, Hand over and Decline buttons; an Account section with Change password and Sign out |
 | Frequency | Shown as text (`14.074 MHz`); a box to type one (`14.074`, `14074`, `7074k`); tuning step; Tune up and down |
 | VFO | A, B, swap, copy A to B, split |
 | Mode and filter | Two lists, the radio's own modes and filters |
@@ -52,7 +52,7 @@ The standard page's other features: FT8/FT4, JS8, CW keyer and decoder,
 RTTY, SSTV, packet, FreeDV and RADE, the contest keyer, memories, the
 logbook, band stacking, the scope, DSP (NB, NR, notch, AGC), preamp and
 attenuator, antenna, tuner, repeater tones and offset, filter width and PBT,
-compressor and monitor, recording, the station settings and Shared Station
+compressor and monitor, recording, the station settings, Shared Station first-time setup and
 administration. The Standalone (browser-only) build has no accessible page
 yet either.
 

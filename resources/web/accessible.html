@@ -181,6 +181,30 @@ kbd { font: inherit; font-weight: 700; }
     <div class="row"><input type="checkbox" id="optMode" checked><label for="optMode">Speak the mode when it changes</label></div>
 </section>
 
+<!-- Shared Station account: shown while signed in. -->
+<section id="accountSection" aria-labelledby="accountHead" hidden>
+    <h2 id="accountHead">Account</h2>
+    <p id="accountText"></p>
+    <div class="row">
+        <button type="button" id="pwOpenBtn" aria-expanded="false" aria-controls="pwForm">Change password</button>
+        <button type="button" id="signOutBtn">Sign out</button>
+    </div>
+    <!-- novalidate: the page says what is wrong in its alert line; the
+         browser's own bubble is not read reliably by screen readers. -->
+    <form id="pwForm" hidden novalidate>
+        <div class="field"><label for="pwCurrent">Current password</label>
+            <input id="pwCurrent" type="password" autocomplete="current-password" required></div>
+        <div class="field"><label for="pwNew">New password</label>
+            <input id="pwNew" type="password" autocomplete="new-password" minlength="8" aria-describedby="pwRule" required></div>
+        <p id="pwRule" class="note">At least 8 characters. Other devices signed in to this account are signed out when it changes.</p>
+        <div class="field"><label for="pwRepeat">New password again</label>
+            <input id="pwRepeat" type="password" autocomplete="new-password" minlength="8" required></div>
+        <div class="row"><button type="submit" id="pwSaveBtn">Save new password</button>
+            <button type="button" id="pwCancelBtn">Cancel</button></div>
+        <p id="pwError" class="err" role="alert"></p>
+    </form>
+</section>
+
 <section aria-labelledby="keysHead" id="keys">
     <h2 id="keysHead">Keyboard shortcuts</h2>
     <p class="note">They work from anywhere on this page, also inside a text box.</p>
