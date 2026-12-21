@@ -969,13 +969,26 @@
     // Keyboard: Alt+Shift chords, and Escape. Plain keys are left alone, so
     // screen reader browse keys and form controls work as everywhere else.
     // ------------------------------------------------------------------
+    // The physical key of a chord. Keys sent by a program (an on-screen
+    // keyboard, a macro tool, SendInput without a scan code) reach Chrome on
+    // Windows with an empty `code`; the legacy keyCode still names the key.
+    function chordKey(e) {
+        if (e.code) return e.code;
+        var c = e.keyCode;
+        if (c >= 65 && c <= 90) return 'Key' + String.fromCharCode(c);
+        if (c >= 48 && c <= 57) return 'Digit' + (c - 48);
+        if (c === 38) return 'ArrowUp';
+        if (c === 40) return 'ArrowDown';
+        return '';
+    }
+
     document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') {
             if (S.tx || pttSentHere) { e.preventDefault(); unkey(); }
             return;
         }
         if (!(e.altKey && e.shiftKey) || e.ctrlKey || e.metaKey) return;
-        var k = e.code;
+        var k = chordKey(e);
         var handled = true;
         if (k === 'KeyF') announce(formatFreq(S.freq) + ', ' + (S.mode || 'mode unknown') + ', ' + (S.vfo === 'MEM' ? 'memory' : 'VFO ' + S.vfo) + (S.split ? ', split' : ''));
         else if (k === 'KeyS') announce(meterSentence());
