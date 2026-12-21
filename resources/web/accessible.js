@@ -536,7 +536,9 @@
         if (tx === S.tx) return;
         S.tx = tx;
         if (!tx) { stopTxTimer(); pttSentHere = false; }
-        announce(tx ? 'Transmitting' : 'Receiving', true);
+        // In CW the gate lets a key through without audio or a microphone (the
+        // radio's keyer makes the signal), so say why it keyed.
+        announce(tx ? (isCw() ? 'Transmitting, CW' : 'Transmitting') : 'Receiving', true);
         renderTx();
         $('meterText').textContent = meterSentence();
     }

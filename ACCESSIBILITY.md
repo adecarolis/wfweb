@@ -83,6 +83,9 @@ it when somebody builds it here, by the rules below.
    is debounced or read on request.
 4. **Nothing transmits by accident.** Keying is the Transmit button or
    `Alt+Shift+T`. Escape always unkeys. No plain key does anything.
+   Outside CW they refuse until receive audio and the microphone are on.
+   In CW they key without either, since the radio's keyer makes the
+   signal, and the page says "Transmitting, CW".
 5. **A client of the server's protocol, not a port of index.html.** The page
    sends the server's commands, reads its messages and uses the modules in
    `resources/web-shared/` (the transport, `rx-jitter.js`). It does not copy
