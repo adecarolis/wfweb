@@ -69,6 +69,11 @@ protected:
             if (chain.size() > 1) socket->setLocalCertificateChain(chain);
             else socket->setLocalCertificate(cert);
             socket->setPrivateKey(key);
+            // Qt's default for a server socket is QueryPeer, which asks the
+            // browser for a client certificate; Chrome then shows a "Select a
+            // certificate" dialog on any PC that has one installed. We never
+            // use one.
+            socket->setPeerVerifyMode(QSslSocket::VerifyNone);
             socket->startServerEncryption();
             addPendingConnection(socket);
         } else {
