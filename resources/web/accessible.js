@@ -210,6 +210,7 @@
             if (msg.connected) { S.rigUp = true; applyCaps(msg); }
             else if (msg.connected === false) { S.rigUp = false; }
             renderConnection();
+            sayConnectionOnce();
             break;
         case 'rigConnected':
             S.rigUp = true;
@@ -723,6 +724,17 @@
     // ------------------------------------------------------------------
     // Connection line
     // ------------------------------------------------------------------
+    // Say once, a moment after the first rigInfo, whether the radio is there.
+    // The line under the heading is read only if NVDA's reading of the page
+    // starts at the top, which it often does not (it began at the links below
+    // the line in a run on Windows, 2026-12-20).
+    var connSpoken = false;
+    function sayConnectionOnce() {
+        if (connSpoken) return;
+        connSpoken = true;
+        setTimeout(function () { announce($('connText').textContent); }, 1000);
+    }
+
     function renderConnection() {
         var t;
         // The sign-in form holds the reconnect (scheduleReconnect): nothing
