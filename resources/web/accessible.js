@@ -502,7 +502,9 @@
     }
     function stopTxTimer() { if (txTimer) { clearTimeout(txTimer); txTimer = null; } }
 
-    function isCw() { return S.mode === 'CW' || S.mode === 'CW-R'; }
+    // Any CW mode the radio names: Icom CW / CW-R, Yaesu CW-U / CW-L, Kenwood CW-R.
+    function isCwName(m) { return /^CW(-[A-Z]+)?$/.test(m || ''); }
+    function isCw() { return isCwName(S.mode); }
 
     function key() {
         if (S.tx || pttSentHere) return;
