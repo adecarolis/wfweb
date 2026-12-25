@@ -1,6 +1,8 @@
 <RCC>
     <qresource prefix="/web">
         <file alias="index.html">web/index.html</file>
+        <file alias="accessible.html">web/accessible.html</file>
+        <file alias="accessible.js">web/accessible.js</file>
         <file alias="favicon.svg">web-shared/favicon.svg</file>
         <file alias="packet.js">web-shared/packet.js</file>
         <file alias="transport/rig-transport.js">web-shared/transport/rig-transport.js</file>
