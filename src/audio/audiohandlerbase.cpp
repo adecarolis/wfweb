@@ -112,6 +112,15 @@ bool audioHandlerBase::init(const audioSetup& setup)
     QMutexLocker lock(&devMutex);
     if (initialized) return true;
 
+#ifdef Q_OS_MACOS
+    // Qt 5's CoreAudio plugin is not safe to open two devices from two
+    // threads at once, which is what a rig's input and output handlers do as
+    // a client connects: it corrupts the heap and wfweb aborts (three times
+    // in fifteen on the macOS runner, 2026-12-26). One at a time.
+    static QMutex openMutex;
+    QMutexLocker openLock(&openMutex);
+#endif
+
     setupData = setup;
     radioFormat = toQAudioFormat(setup.codec, setup.sampleRate);
 

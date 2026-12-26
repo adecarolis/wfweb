@@ -202,6 +202,14 @@ servermain::~servermain()
         webThread->quit();
         webThread->wait();
     }
+    // The rig server next, before the rig configurations below go: it keeps the
+    // audio threads of its clients in them.  Deleted first, those threads were
+    // never stopped and Qt aborted the process ("QThread: Destroyed while
+    // thread is still running") whenever a client was still connected.
+    if (serverThread != Q_NULLPTR) {
+        serverThread->quit();
+        serverThread->wait();
+    }
     // ~webServer() ran at webThread finish and may have queued a last rig
     // command (the DATA MOD OFF restore for an active web mic).  The queue
     // worker dispatches one command per tick, so let it hand that command to
@@ -226,10 +234,6 @@ servermain::~servermain()
         delete radio; // This has been created by new in loadSettings();
     }
     serverConfig.rigs.clear();
-    if (serverThread != Q_NULLPTR) {
-        serverThread->quit();
-        serverThread->wait();
-    }
 
     if (audioDev != Q_NULLPTR) {
         delete audioDev;

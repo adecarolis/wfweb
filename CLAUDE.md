@@ -2842,6 +2842,17 @@ server with a browser connected died with SIGSEGV (three cores, 2026-11-18
 and 2026-11-22; `tests/test_shutdown_clients.py`). Nothing in the destructor
 may call back into the server's own slots.
 
+**`~servermain` stops the rig server's thread before it deletes the
+`RIGCONFIG`s**: `icomServer` keeps its clients' audio threads in them. The
+other way round every rig server (`--no-web`) stopped with a client still
+connected aborted ("QThread: Destroyed while thread is still running",
+2026-12-26; `test_set_powerstat_through_a_rig_server` stops the server first
+and checks its exit code). **On macOS `audioHandlerBase::init` opens one
+device at a time in the whole process**: Qt 5's CoreAudio plugin corrupts the
+heap when a rig's input and output are opened from their two threads at once
+(the rig server died in 3 of 15 runs as a client connected; 0 in 161 with
+both fixes).
+
 ## Workflow Rules
 
 ### 1. Plan First

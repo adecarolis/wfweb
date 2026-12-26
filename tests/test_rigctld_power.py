@@ -20,7 +20,7 @@ import time
 import pytest
 
 from conftest import (WFWEB_BIN, MockIcomRadio, SerialMockRadio, _find_free_port, _launch_wfweb,
-                      _run_on_loop, _stop_wfweb, _wait_for_cache, _wait_for_connected)
+                      _run_on_loop, _stop_wfweb, _wait_for_cache, _wait_for_connected, wfweb_diagnosis)
 
 IC7300 = 0x94
 
@@ -225,7 +225,10 @@ def test_set_powerstat_through_a_rig_server(tmp_path):
         stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, env=env)
     client = None
     try:
-        assert _wait(lambda: len(mock.civ_log) > 20, 30), "the rig server did not start polling the mock"
+        assert _wait(lambda: len(mock.civ_log) > 20, 30), \
+            "the rig server did not start polling the mock\n" + wfweb_diagnosis(server) + (
+                (server_home / "wfweb.log").read_text(errors="replace")[-8000:]
+                if (server_home / "wfweb.log").exists() else "")
         client_home = tmp_path / "client"
         client_home.mkdir()
         web_port, port = _find_free_port(), _find_free_port()
@@ -238,7 +241,7 @@ def test_set_powerstat_through_a_rig_server(tmp_path):
             env=dict(os.environ, HOME=str(client_home), WFWEB_NO_TUI="1"))
         rest = f"http://127.0.0.1:{web_port + 1}/api/v1/radio"
         assert _wait_for_connected(f"{rest}/info", timeout=30) and _wait_for_cache(f"{rest}/status"), \
-            "the client did not connect through the rig server" + "".join(
+            "the client did not connect through the rig server\n" + wfweb_diagnosis(server) + "".join(
                 f"\n--- {home.name} log ---\n" + "\n".join(
                     (home / "wfweb.log").read_text(errors="replace").splitlines()[-60:])
                 for home in (client_home, server_home) if (home / "wfweb.log").exists())
@@ -252,6 +255,13 @@ def test_set_powerstat_through_a_rig_server(tmp_path):
         assert _wait(lambda: _rigctl(port, "\\get_powerstat") == ["1"], 10)
         mock.set_frequency(10_136_000)
         assert _wait(lambda: _rigctl(port, "f") == ["10136000"], 15), _rigctl(port, "f")
+
+        # The rig server goes first, its client still connected: the audio
+        # threads it runs for that client have to be stopped before their rig
+        # configuration is deleted, or Qt aborts the process.
+        _stop_wfweb(server)
+        assert server.returncode == 0, "the rig server died on its way out\n" + "\n".join(
+            (server_home / "wfweb.log").read_text(errors="replace").splitlines()[-40:])
     finally:
         for p in (client, server):
             if p is not None:
