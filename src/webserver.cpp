@@ -4092,7 +4092,10 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
                 freedvSNR = 0.0f;
                 freedvFreqOffset = 0.0f;
                 freedvMistune = 0;
-                dvRxCallsign.clear();
+                // From one mode straight to another: the station the old
+                // one heard goes from the pages with it.
+                if (dvCallsignClearTimer) dvCallsignClearTimer->stop();
+                if (!dvRxCallsign.isEmpty()) setDvRxStation(QString(), QString());
                 dvRxGrid.clear();
                 QMetaObject::invokeMethod(dvModem, "setTxId", Qt::QueuedConnection,
                                           Q_ARG(QString, onAirCall()), Q_ARG(QString, reporterGrid));
@@ -4101,9 +4104,16 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             } else if (!want) {
                 qInfo().noquote() << "Web: setFreeDV for a mode this build does not have:" << modeName;
             }
-            // Reconnect reporter when entering FreeDV/RADE mode
-            if (freedvEnabled && freedvReporter && reporterEnabled)
-                freedvReporter->connectToService();
+            // The FreeDV Reporter follows the mode: connected in one it knows,
+            // gone in any other (a switch from RADE V2 to a mode of another
+            // service must take the station off its map).
+            if (freedvReporter && reporterEnabled) {
+                if (dvOnFreedvReporter()) {
+                    freedvReporter->connectToService();
+                } else {
+                    freedvReporter->disconnectFromService();
+                }
+            }
             // Even without a connect, flip "waiting" → "connecting" / "connected"
             // (or back the other way for disable) for the UI right away.
             notifyFreedvReporterStatus();
@@ -4581,8 +4591,8 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
                     freedvReporter->updateSideband(reporterSideband(modeCache.value.value<modeInfo>()));
             }
 
-            // Only connect if FreeDV/RADE mode is currently active
-            if (freedvEnabled) {
+            // Only connect while a mode the FreeDV Reporter knows is on
+            if (dvOnFreedvReporter()) {
                 freedvReporter->updateTx(dvReporterMode(), false);
                 freedvReporter->connectToService();
             }
@@ -5478,7 +5488,8 @@ void webServer::receiveCache(cacheItem item)
         break;
     case funcTransceiverStatus:
         update["transmitting"] = item.value.toBool();
-        if (freedvReporter) freedvReporter->updateTx(dvReporterMode(), item.value.toBool());
+        if (freedvReporter && dvOnFreedvReporter())
+            freedvReporter->updateTx(dvReporterMode(), item.value.toBool());
         break;
     case funcAfGain:
         update["afGain"] = item.value.toInt();
@@ -6972,6 +6983,12 @@ QString webServer::dvReporterMode() const
     return m ? QString::fromLatin1(m->reporterMode) : freedvModeName;
 }
 
+bool webServer::dvOnFreedvReporter() const
+{
+    const DvMode *m = dvMode();
+    return freedvEnabled && m && qstrcmp(m->reporter, "freedv") == 0;
+}
+
 void webServer::onDvRxReady(audioPacket audio)
 {
     if (rxConverter) {
@@ -7119,17 +7136,10 @@ void webServer::onDvStats(float snr, bool sync, float freqOffset, int mistune)
         if (!dvRxCallsign.isEmpty()) setDvRxStation(QString(), QString());
     } else if (!dvRxCallsign.isEmpty()) {
         // The over ended: the station stays readable for a while.
-        if (!dvCallsignClearTimer) {
-            dvCallsignClearTimer = new QTimer(this);
-            dvCallsignClearTimer->setSingleShot(true);
-            connect(dvCallsignClearTimer, &QTimer::timeout, this, [this]() {
-                setDvRxStation(QString(), QString());
-            });
-        }
-        dvCallsignClearTimer->start(10000);
+        dvKeepStationAWhile();
     }
 
-    if (freedvReporter) {
+    if (freedvReporter && dvOnFreedvReporter()) {
         if (sync) {
             // Sync acquired: send immediate report, start periodic updates
             lastReportedCallsign.clear();
@@ -7140,6 +7150,19 @@ void webServer::onDvStats(float snr, bool sync, float freqOffset, int mistune)
             stopReporterSnrTimer();
         }
     }
+}
+
+// The station shown goes away ten seconds from now.
+void webServer::dvKeepStationAWhile()
+{
+    if (!dvCallsignClearTimer) {
+        dvCallsignClearTimer = new QTimer(this);
+        dvCallsignClearTimer->setSingleShot(true);
+        connect(dvCallsignClearTimer, &QTimer::timeout, this, [this]() {
+            setDvRxStation(QString(), QString());
+        });
+    }
+    dvCallsignClearTimer->start(10000);
 }
 
 // The station the receiver is hearing, for the page ("radeCallsign" is the
@@ -7155,17 +7178,21 @@ void webServer::setDvRxStation(const QString &callsign, const QString &grid)
     sendJsonToAll(notify);
 }
 
-// The station ID arrives during the over (RADE V2 streams it, a block every
-// 4.5 s), so the signal is normally still there.
+// The station ID arrives during the over where the mode streams it (RADE V2
+// a block every 4.5 s, Mondrian and NORA V1 every 4.8 s), so the signal is
+// normally still there.  NORA V2 sends it in pauses of the voice and at the
+// end of the over: that one arrives as the signal goes, after the loss of
+// lock has been told, and stays readable as long as any other.
 void webServer::onDvRxCallsign(const QString &callsign, const QString &grid)
 {
     if (!freedvEnabled) return;
     qInfo().noquote() << "Web: digital voice station ID:" << callsign << grid;
     if (dvCallsignClearTimer && freedvSync) dvCallsignClearTimer->stop();
     setDvRxStation(callsign, grid);
+    if (!freedvSync) dvKeepStationAWhile();
 
     lastReportedCallsign = callsign;
-    if (freedvReporter)
+    if (freedvReporter && dvOnFreedvReporter())
         freedvReporter->updateRxSpot(callsign, dvReporterMode(), (int)freedvSNR);
 }
 
@@ -7199,7 +7226,7 @@ void webServer::notifyFreedvReporterStatus()
     QJsonObject notify;
     notify["type"] = "reporterStatus";
     notify["enabled"] = reporterEnabled;
-    notify["state"] = reporterDisplayState(s, reporterEnabled, freedvEnabled);
+    notify["state"] = reporterDisplayState(s, reporterEnabled, dvOnFreedvReporter());
     sendJsonToAll(notify);
 }
 
@@ -7230,7 +7257,7 @@ void webServer::startReporterSnrTimer()
         reporterSnrTimer = new QTimer(this);
         reporterSnrTimer->setInterval(4000);
         connect(reporterSnrTimer, &QTimer::timeout, this, [this]() {
-            if (freedvReporter && freedvSync)
+            if (freedvReporter && freedvSync && dvOnFreedvReporter())
                 freedvReporter->updateRxSpot(lastReportedCallsign, dvReporterMode(), (int)freedvSNR);
         });
     }

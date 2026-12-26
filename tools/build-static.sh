@@ -106,6 +106,24 @@ fi
 # MIT notice of the sstv crate compiled into sstv.wasm.
 cp "$SRC"/wasm/sstv-LICENSE "$DIST/wasm/"
 
+# Digital voice: the networks of Mondrian, Mondrian Lite, NORA V1 and NORA V2
+# (N4IP, MIT), straight from the two submodules.  wasm/vocoder.wasm is code
+# only; wasm/dv-modem-worker.js fetches the one file a mode needs when it is
+# first switched on and checks its SHA-256.  Without the submodules the
+# bundle is built without them and those modes say why they cannot start.
+MONDRIAN_DIR="$REPO_ROOT/resources/mondrian-vocoder"
+NORA_DIR="$REPO_ROOT/resources/nora-vocoder"
+if [ -f "$MONDRIAN_DIR/weights/mondrian.bin" ] && [ -f "$NORA_DIR/v2/weights/nora2.bin" ]; then
+    cp "$MONDRIAN_DIR/weights/mondrian.bin" "$MONDRIAN_DIR/weights/mondrian_lite.bin" "$DIST/models/"
+    cp "$NORA_DIR/weights/nora.bin" "$NORA_DIR/v2/weights/nora2.bin" "$DIST/models/"
+    cp "$MONDRIAN_DIR/LICENSE" "$DIST/models/mondrian-LICENSE"
+    cp "$NORA_DIR/LICENSE" "$DIST/models/nora-LICENSE"
+else
+    echo "WARNING: resources/mondrian-vocoder or resources/nora-vocoder is not checked out:" >&2
+    echo "  the bundle has no weights for Mondrian and NORA.  Run:" >&2
+    echo "  git submodule update --init resources/mondrian-vocoder resources/nora-vocoder" >&2
+fi
+
 # FT8/FT4 module + sourcemap (the index.html imports it from /ft8ts.mjs)
 cp "$FT8/ft8ts.mjs"     "$DIST/"
 cp "$FT8/ft8ts.mjs.map" "$DIST/"

@@ -7,10 +7,14 @@
 //        caller's buffer and has to be collected in parts;
 //        sync while the input's first sample is >= 1000; mistune = +1 while
 //        it is exactly 500; a station ID "K1FM" / "FN30" once when the
-//        first sample is 2000
+//        first sample is 2000, and once without sync when it is 300 (an
+//        ID read from the end of an over, as NORA V2 sends it)
 //   tx   modem out = the input negated, only during an over
 //   end  a 6240-sample tail of 7s, 130 ms
 //   id   refused when the callsign has a '-'
+//   open "NORAV1" stands for the modes that load their network from a file:
+//        it opens only when the worker has put /dv/nora.bin into the
+//        module's file system (FS below), and remembers how long it was
 export default async function factory() {
     let mem = new ArrayBuffer(1 << 20);
     let top = 16;
@@ -27,7 +31,15 @@ export default async function factory() {
             return at;
         },
         _free() {},
+        // As much of Emscripten's FS as the worker uses.
+        FS: {
+            mkdirTree() {},
+            writeFile(path, bytes) { files[path] = bytes; },
+            unlink(path) { delete files[path]; },
+        },
     };
+    const files = {};
+    let weightsBytes = -1;
 
     let open = false, over = false, rate = 0, tail = 0;
     let rxOut = [], txOut = [], last = rxOut;
@@ -43,7 +55,11 @@ export default async function factory() {
 
     const fns = {
         wfweb_dv_open(mode, r) {
-            if (mode !== 'RADEV2') { error = 'no such mode: ' + mode; return 0; }
+            if (mode === 'NORAV1') {
+                const w = files['/dv/nora.bin'];
+                if (!w) { error = 'the weights file nora.bin has not been loaded'; return 0; }
+                weightsBytes = w.length;
+            } else if (mode !== 'RADEV2') { error = 'no such mode: ' + mode; return 0; }
             open = true; over = false; rate = r; rxOut.length = 0; txOut.length = 0;
             sync = false; mistune = 0; idPending = false;
             return 1;
@@ -59,7 +75,7 @@ export default async function factory() {
                 const first = h[inp >> 1];
                 sync = first >= 1000;
                 mistune = first === 500 ? 1 : 0;
-                if (first === 2000) idPending = true;
+                if (first === 2000 || first === 300) idPending = true;
                 for (let i = 0; i < n; i++) { const v = h[(inp >> 1) + i] + 1; rxOut.push(v, v); }
             }
             return deliver(rxOut, out, cap);
@@ -97,7 +113,11 @@ export default async function factory() {
         if (!fns[name]) throw new Error('fake module has no ' + name);
         return fns[name];
     };
-    M.fake = { get call() { return call; }, get open() { return open; } };
+    M.fake = {
+        get call() { return call; }, get open() { return open; },
+        get weightsBytes() { return weightsBytes; },
+        get files() { return Object.keys(files); },
+    };
     globalThis.__dvFakeModule = M;
     return M;
 }

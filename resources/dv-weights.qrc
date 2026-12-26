@@ -1,0 +1,12 @@
+<!-- The weights of the digital voice modes that load their networks from a
+     file (Mondrian, Mondrian Lite, NORA V1, NORA V2), straight from the
+     submodules.  src/dvweights.cpp writes them to the cache directory and
+     checks their SHA-256 before a codec opens one. -->
+<RCC>
+    <qresource prefix="/dv">
+        <file alias="mondrian.bin">mondrian-vocoder/weights/mondrian.bin</file>
+        <file alias="mondrian_lite.bin">mondrian-vocoder/weights/mondrian_lite.bin</file>
+        <file alias="nora.bin">nora-vocoder/weights/nora.bin</file>
+        <file alias="nora2.bin">nora-vocoder/v2/weights/nora2.bin</file>
+    </qresource>
+</RCC>

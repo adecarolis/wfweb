@@ -4,3 +4,9 @@
 [submodule "radae_nopy"]
 	path = resources/rade_c
 	url = https://github.com/freedv/rade_c.git
+[submodule "resources/mondrian-vocoder"]
+	path = resources/mondrian-vocoder
+	url = https://github.com/ibelinp/mondrian-vocoder.git
+[submodule "resources/nora-vocoder"]
+	path = resources/nora-vocoder
+	url = https://github.com/ibelinp/nora-vocoder.git

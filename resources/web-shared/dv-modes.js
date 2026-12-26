@@ -18,7 +18,17 @@
 
     var MODES = [
         { id: 'RADEV2', label: 'RADE V2', short: 'RADE', hasFreqOffset: true, hasMistune: true,
-          sendsGrid: false, logMode: 'FREEDV', txGain: 0.26 }
+          sendsGrid: false, logMode: 'FREEDV', txGain: 0.26 },
+        // The modes of N4IP.  Mondrian and Mondrian Lite are one signal on
+        // the air, with networks of two sizes.
+        { id: 'MONDRIAN', label: 'Mondrian', short: 'MOND', hasFreqOffset: true, hasMistune: false,
+          sendsGrid: true, logMode: 'DIGITALVOICE', txGain: 0.165 },
+        { id: 'MONDRIANLITE', label: 'Mondrian Lite', short: 'MONL', hasFreqOffset: true, hasMistune: false,
+          sendsGrid: true, logMode: 'DIGITALVOICE', txGain: 0.165 },
+        { id: 'NORAV1', label: 'NORA V1', short: 'NOR1', hasFreqOffset: true, hasMistune: false,
+          sendsGrid: true, logMode: 'DIGITALVOICE', txGain: 0.165 },
+        { id: 'NORAV2', label: 'NORA V2', short: 'NOR2', hasFreqOffset: true, hasMistune: false,
+          sendsGrid: true, logMode: 'DIGITALVOICE', txGain: 0.165 }
     ];
     // Names older links and settings may still carry.
     var ALIASES = { RADE: 'RADEV2' };

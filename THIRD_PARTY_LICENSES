@@ -121,6 +121,69 @@ https://datatracker.ietf.org/ipr/1526/
 
 
 ================================================================================
+Mondrian and Mondrian Lite (neural digital voice) — MIT
+https://github.com/ibelinp/mondrian-vocoder
+================================================================================
+
+Mondrian by Pieter Ibelings (N4IP). The C library and the weights files
+(mondrian.bin, mondrian_lite.bin) come from the resources/mondrian-vocoder
+submodule: the library is compiled into the server and into
+wasm/vocoder.wasm, the weights are embedded in the server binary and shipped
+as models/*.bin with the Standalone bundle. Code and weights are under the
+same licence.
+
+Copyright (c) 2026 Pieter Ibelings
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================================
+NORA V1 and NORA V2 (neural digital voice) — MIT
+https://github.com/ibelinp/nora-vocoder
+================================================================================
+
+NORA by Pieter Ibelings (N4IP). The C libraries and the weights files
+(nora.bin, nora2.bin) come from the resources/nora-vocoder submodule, used
+as Mondrian's are above. Code and weights are under the same licence.
+
+Copyright (c) 2026 Pieter Ibelings
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================================
 DeepCW model — AGPL-3.0-only
 https://github.com/e04/deepcw-engine
 ================================================================================

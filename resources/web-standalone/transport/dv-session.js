@@ -47,7 +47,7 @@
     }
 
     // The modes this build has a WebAssembly module for.
-    WfDvSession.MODES = ['RADEV2'];
+    WfDvSession.MODES = ['RADEV2', 'MONDRIAN', 'MONDRIANLITE', 'NORAV1', 'NORAV2'];
 
     WfDvSession.prototype.canonical = function (id) {
         return global.WfDvModes ? global.WfDvModes.canonical(id) : String(id || '').toUpperCase();
@@ -75,6 +75,16 @@
         this._h.message({ type: 'radeCallsign', callsign: call, grid: grid });
     };
 
+    // The station shown goes away a while from now.
+    WfDvSession.prototype._keepStationAWhile = function () {
+        var self = this;
+        this._stopClearTimer();
+        this._clearTimer = setTimeout(function () {
+            self._clearTimer = null;
+            self._setStation('', '');
+        }, CALLSIGN_KEEP_MS);
+    };
+
     WfDvSession.prototype._stopClearTimer = function () {
         if (this._clearTimer) { clearTimeout(this._clearTimer); this._clearTimer = null; }
     };
@@ -92,6 +102,9 @@
             this._h.message(this.status());
             return Promise.resolve(true);
         }
+        // From one mode straight to another: the station the old one heard
+        // goes from the page with it.
+        if (this._rxCall) this._setStation('', '');
         this._teardown();
         var gen = ++this._gen;
         // A literal, so tools/fingerprint-static.py can version the URL.
@@ -153,17 +166,16 @@
                 self._stopClearTimer();
                 if (self._rxCall) self._setStation('', '');
             } else if (self._rxCall) {
-                self._stopClearTimer();
-                self._clearTimer = setTimeout(function () {
-                    self._clearTimer = null;
-                    self._setStation('', '');
-                }, CALLSIGN_KEEP_MS);
+                self._keepStationAWhile();
             }
         });
         modem.addEventListener('rxCallsign', function (ev) {
             if (self.modem !== modem) return;
             if (self.sync) self._stopClearTimer();
             self._setStation(ev.detail.callsign, ev.detail.grid);
+            // An ID read from the end of an over (NORA V2 sends it in pauses
+            // and at the end) arrives with the signal already gone.
+            if (!self.sync) self._keepStationAWhile();
         });
         modem.addEventListener('txIdStatus', function (ev) {
             if (self.modem !== modem) return;

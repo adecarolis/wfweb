@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the Standalone build's RADE V2 modem: the digital voice engine
-# (src/dvengine.cpp + src/radev2codec.cpp, the same sources the server
-# compiles), freedv/rade_c 2.x, FreeDV's rade_text, the speex resampler and
+# (src/dvengine.cpp + src/dvcodecs.cpp + src/radev2codec.cpp, the same
+# sources the server compiles), freedv/rade_c 2.x, FreeDV's rade_text, the speex resampler and
 # RADE's patched Opus (LPCNet, FARGAN, OSCE), as one WebAssembly ES module.
 #
 # Output: resources/web-standalone/wasm/rade.mjs + rade.wasm (committed).
@@ -59,11 +59,25 @@ if [ ! -d "$OPUS_NATIVE_SRC" ]; then
     exit 1
 fi
 
-mkdir -p "$OUT_DIR" "$WASM_BUILD_DIR" "$OBJ_DIR"
+mkdir -p "$OUT_DIR" "$WASM_BUILD_DIR"
+
+# The cached Opus belongs to one pin of the submodule and one set of flags.
+# A tree left from another pin still links, and gives a module that aborts
+# in the receiver (an Opus built for RADE V1 under the RADE V2 sources:
+# "assertion failed: layer->nb_inputs <= MAX_CONV_INPUTS_ALL", 2026-12-25).
+STAMP="$WASM_BUILD_DIR/.built-for"
+WANT="$(git -C "$RADE_DIR" rev-parse HEAD 2>/dev/null || echo unknown) $WASM_CFLAGS"
+if [ "$(cat "$STAMP" 2>/dev/null)" != "$WANT" ]; then
+    if [ -d "$OPUS_WASM_SRC" ] || [ -d "$OBJ_DIR" ]; then
+        echo "==> $WASM_BUILD_DIR was built for another pin or other flags: starting over"
+    fi
+    rm -rf "$OPUS_WASM_SRC" "$OBJ_DIR"
+fi
+mkdir -p "$OBJ_DIR"
 
 # -----------------------------------------------------------------------------
-# Step 1: libopus.a for WASM (cached; delete build-wasm/rade to redo it, as
-# after a change of the submodule pin or of WASM_CFLAGS)
+# Step 1: libopus.a for WASM (cached for the submodule's pin and
+# WASM_CFLAGS; delete build-wasm/rade to redo it by hand)
 # -----------------------------------------------------------------------------
 if [ ! -f "$OPUS_WASM_LIB" ]; then
     echo "==> Building Opus (LPCNet, FARGAN, OSCE) for WASM"
@@ -98,6 +112,7 @@ if [ ! -f "$OPUS_WASM_LIB" ]; then
     echo "ERROR: the Opus WASM build did not produce $OPUS_WASM_LIB" >&2
     exit 1
 fi
+printf '%s\n' "$WANT" > "$STAMP"
 ls -lh "$OPUS_WASM_LIB" | awk '{print "    libopus.a (wasm): "$5}'
 
 # -----------------------------------------------------------------------------
@@ -134,10 +149,13 @@ emcc $WASM_CFLAGS -I"$REPO_ROOT/src/audio/resampler" \
 OBJS="$OBJS $OBJ_DIR/resample.o"
 
 CXX_INC="-I$REPO_ROOT/include -I$REPO_ROOT/src -I$REPO_ROOT/src/audio/resampler -I$REPO_ROOT/resources/rade-text -I$SRC"
-CXX_DEFS="-DOUTSIDE_SPEEX=1 -DRANDOM_PREFIX=wf"
+# The other digital voice modes are a module of their own
+# (tools/build-vocoder-wasm.sh).
+CXX_DEFS="-DOUTSIDE_SPEEX=1 -DRANDOM_PREFIX=wf -DWFWEB_DV_WITHOUT_VOCODERS"
 for f in \
     "$REPO_ROOT/resources/rade-text/pipeline/rade_text.cpp" \
     "$REPO_ROOT/src/dvengine.cpp" \
+    "$REPO_ROOT/src/dvcodecs.cpp" \
     "$REPO_ROOT/src/radev2codec.cpp" \
     "$SHIM"; do
     o="$OBJ_DIR/$(basename "${f%.cpp}").o"

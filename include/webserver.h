@@ -942,7 +942,12 @@ private:
     QJsonObject dvStatusJson() const;           // a whole freedvStatus message
     const DvMode *dvMode() const { return Dv::find(freedvModeName); }
     QString dvReporterMode() const;             // the mode's name at its spotting service
+    // Digital voice is on in a mode the FreeDV Reporter knows.  A mode is
+    // reported to its own service and never to another (DvMode::reporter):
+    // the reporter connects, and is told anything, only while this is true.
+    bool dvOnFreedvReporter() const;
     void setDvRxStation(const QString &callsign, const QString &grid);
+    void dvKeepStationAWhile();                 // the station shown goes in 10 s
     QTimer *dvCallsignClearTimer = nullptr;     // clears the station a while after its over
     bool freedvEnabled = false;
     QString freedvModeName = Dv::defaultId();

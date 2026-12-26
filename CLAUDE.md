@@ -69,7 +69,7 @@ Standalone build:
 | `ConsoleStatus` | Terminal status page (URLs, rig, ports) shown instead of the log on an interactive TTY; main thread |
 | `audioConverter` | Codec conversion (rig format <-> PCM) |
 | `icomUdpHandler` | LAN UDP transport (3 channels) |
-| `DvModem` | Digital voice modem host: one mode's codec (`DvCodec`), resampling, its own QThread (RADE V2 today) |
+| `DvModem` | Digital voice modem host: one mode's codec (`DvCodec`), resampling, its own QThread (RADE V2, Mondrian, Mondrian Lite, NORA V1, NORA V2) |
 | `freedvReporter` | Socket.IO client for FreeDV Reporter (qso.freedv.org) |
 | `resources/rade-text/` | FreeDV's `rade_text` (the callsign channel of RADE V2), vendored unchanged |
 | `direwolfProcessor` | Vendored Direwolf modem (300/1200/9600 baud, AFSK + G3RUH FSK) |
@@ -1330,7 +1330,7 @@ Without a server, the browser does in JS / WASM what the Server does in Qt:
 | `cachingQueue` + `rigCommander`       | dedup FIFO + CI-V codec inside `serial-transport.js` and `civ/icom.js` |
 | serial port / `icomUdpHandler`        | `transport/serial-transport.js` (Web Serial) |
 | Per-rig `.rig` files in `rigs/`       | `civ/rig-caps.js` (generated from `rigs/*.rig` by `tools/extract-rig-caps.py`) |
-| `DvModem` (digital voice) / `direwolfProcessor` | `wasm/{rade,direwolf}.{mjs,wasm}` — committed in tree; rebuild only when WASM source changes via `tools/build-{rade,direwolf}-wasm.sh` (Emscripten). `rade.wasm` is the server's own `DvEngine` + codec, see "Standalone" under Digital voice |
+| `DvModem` (digital voice) / `direwolfProcessor` | `wasm/{rade,vocoder,direwolf}.{mjs,wasm}` — committed in tree; rebuild only when WASM source changes via `tools/build-{rade,vocoder,direwolf}-wasm.sh` (Emscripten). `rade.wasm` (RADE V2) and `vocoder.wasm` (Mondrian, NORA) are the server's own `DvEngine` + codecs, see "Standalone" under Digital voice; the Mondrian / NORA weights are `models/*.bin` |
 | `aprsProcessor` / `ax25LinkProcessor` | Browser-side AX.25 stack in `resources/web-shared/packet.js` driving the Direwolf WASM modem |
 | _nothing_ (JTTY is browser-side in both) | `wasm/jtty.mjs`, the OpenX6100 modem, behind `resources/web-shared/jtty.mjs` |
 | SSTV gallery (`/api/v1/sstv/images`)  | `IdbStore` in `resources/web-shared/sstv-panel.js` (IndexedDB, this browser only); the codec `wasm/sstv.wasm` is browser-side in both builds |
@@ -1451,7 +1451,7 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/web-standalone/civ/rig-caps.js` | Generated per-rig caps for Standalone |
 | `resources/web-standalone/transport/serial-transport.js` | Web Serial transport + dedup FIFO (Standalone) |
 | `resources/web-standalone/transport/virtual-transport.js` | Browser virtual-rig transport (Standalone) |
-| `resources/web-standalone/wasm/` | Committed RADE V2 + Direwolf + JS8 + JTTY WASM modems (used by both builds; standalone owns the dir, server aliases `wasm/js8.*` and `wasm/jtty.mjs` via web.qrc); `dv-modem.js` / `dv-modem-worker.js` host the digital voice module |
+| `resources/web-standalone/wasm/` | Committed RADE V2 + Mondrian / NORA (`vocoder`) + Direwolf + JS8 + JTTY WASM modems (used by both builds; standalone owns the dir, server aliases `wasm/js8.*` and `wasm/jtty.mjs` via web.qrc); `dv-modem.js` / `dv-modem-worker.js` host the digital voice module |
 | `resources/web-standalone/transport/dv-session.js` | Digital voice for both browser transports: the page's `setFreeDV` protocol around the WASM modem |
 | `include/dvengine.h` / `src/dvengine.cpp` | `DvEngine`: codec + resampling + station ID + the over, standard C++ only; the server's `DvModem` wraps it and `resources/dv-shim/` exports it to WebAssembly |
 | `resources/web-shared/transport/rig-transport.js` | Transport base class (both builds) |
@@ -1502,6 +1502,10 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/js8-src/` | Vendored JS8Call-improved subset — JS8 mode codec only, compiled to WASM (see `README-vendoring.md`) |
 | `include/dvmodes.h` / `src/dvmodes.cpp` | The digital voice mode table (server); `resources/web-shared/dv-modes.js` is the pages' copy |
 | `include/dvcodec.h` / `src/radev2codec.cpp` | One mode's codec behind a plain C++ interface; RADE V2 on `rade_c` |
+| `src/dvcodecs.cpp` / `src/mondriancodec.cpp` | `Dv::createCodec` (which codec for a mode id); Mondrian, Mondrian Lite, NORA V1 and NORA V2 on N4IP's C libraries (`VocoderCodec<Api>`) |
+| `src/dvweights.cpp` / `resources/dv-weights.qrc` | Server: the vocoder weights files, embedded as Qt resources, written to the cache directory and checked by SHA-256 |
+| `resources/mondrian-vocoder/`, `resources/nora-vocoder/` | Submodules `ibelinp/mondrian-vocoder` and `ibelinp/nora-vocoder` (MIT): the C libraries, their weights and their reference programs |
+| `tools/build-vocoder-wasm.sh` | Emscripten build of `wasm/vocoder.{mjs,wasm}` (Mondrian and NORA for Standalone) |
 | `include/dvmodem.h` / `src/dvmodem.cpp` | `DvModem`: hosts a codec, resamples, runs in its own thread |
 | `src/dvfile.cpp` | `wfweb --dv-file`: the modem on WAV files, for `tests/test_dv_interop.py` |
 | `resources/rade_c/` | Submodule `freedv/rade_c` (RADE V1 + V2 C library, builds its own Opus) |
@@ -1577,7 +1581,7 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 
 ---
 
-## Digital voice (RADE V2) Architecture
+## Digital voice Architecture (RADE V2, Mondrian, NORA)
 
 RADE V1 and the classic codec2 modes (700D / 700E / 1600) are gone, as in
 FreeDV 3.0; codec2 is no longer a dependency (#180, 2026-12-25). The
@@ -1589,8 +1593,9 @@ changed.
 - `Dv::find(id)` / `Dv::ids()` (`dvmodes.h`) on the server,
   `WfDvModes` (`dv-modes.js`, loaded ahead of `urltune.js`) in the pages,
   the recorder and urltune: id, label, a `short` name of at most four
-  characters for the phone's mode tile, reporter mode string, the fixed TX
-  gain, whether the receiver reports an offset / a tuning hint, whether the
+  characters for the phone's mode tile, the spotting service (`reporter`:
+  `freedv`, or `hamdv`, which has no client yet) and the mode's name there,
+  the fixed TX gain, whether the receiver reports an offset / a tuning hint, whether the
   ID carries a grid, the ADIF `logMode`. **Keep the two copies in step, and
   never test for a mode by name** (`== "RADE"`): ask the table. `RADE` is an
   alias of `RADEV2` for old links and settings.
@@ -1706,6 +1711,112 @@ changed.
   `RADE_STATIC` empties `RADE_EXPORT`, build Opus with MSVC, and
   `wfweb.pro` compiles the RADE sources. Opus's include dirs must come
   ahead of `rade_c/src` (both have a `kiss_fft.h`).
+
+### Mondrian, Mondrian Lite, NORA V1, NORA V2 (#180 phase 2, 2026-12-25)
+Neural voice modes by Pieter Ibelings (N4IP), next to RADE V2 in both
+builds. Escher, his third family, is left out (the owner's decision).
+- **Libraries**: submodules `resources/mondrian-vocoder` (pin `b1d1fa26`)
+  and `resources/nora-vocoder` (pin `8a752893`), MIT, code and weights.
+  Three single-file C99 libraries with no dependency but libm: `c/mondrian.c`
+  (`mondrian_*`; Mondrian and Mondrian Lite are one library with two weights
+  files and **one signal on the air**: they work each other), `c/nora.c`
+  (`nora_*`), `v2/c/nora2.c` (`nora2_*`). 16 kHz speech and 8 kHz modem,
+  float. Used unmodified. NORA V1 and V2 are different signals; no mode
+  hears another.
+- **Codec**: `src/mondriancodec.cpp`, one `VocoderCodec<Api>` template over
+  three small traits structs. `Dv::createCodec` lives in `src/dvcodecs.cpp`
+  and asks `createRadeV2Codec()` or `createVocoderCodec(id)`;
+  `WFWEB_DV_WITHOUT_RADE` / `WFWEB_DV_WITHOUT_VOCODERS` leave a family out,
+  which is how the two WebAssembly modules are split. Table ids `MONDRIAN`,
+  `MONDRIANLITE`, `NORAV1`, `NORAV2`; `reporter` `hamdv` with the names
+  `MONDRIAN1`, `NORAV1`, `NORAV2` (phase 3, the hamdv.rfcake.com reporter,
+  is not written: nothing is spotted in these modes, and
+  `dvOnFreedvReporter()` keeps the FreeDV Reporter disconnected while one is
+  on). `logMode` `DIGITALVOICE`.
+- **Tail** (what the unkey waits for): 91 ms for Mondrian / Lite / NORA V1,
+  503 ms for NORA V2 (its end-of-over frame). The server's log line
+  "end-of-over queued ( 211 ms )" can be one voice frame (120 ms) longer:
+  the last, partly filled frame is flushed with it.
+- **Station ID**: callsign and grid. The callsign is packed like FT8's
+  28-bit field, so only a standard one fits: `F/K1FM`, `K1FM/P`, `K1ABCD`
+  and `K1FM-7` make `*_tx_set_id` return -1, `setTxId` says false and the
+  page shows `ID NOT SENT`; nothing cut short is sent. The grid goes as its
+  first four characters; a malformed one is left out and the call still
+  goes. Mondrian and NORA V1 send the ID every 4.8 s (first by about 5 s).
+  **NORA V2 sends it in the pauses of the voice and as the over ends**, so
+  it usually arrives with the signal already lost: `onDvRxCallsign` (server)
+  and the session's `rxCallsign` handler then start the 10 s keep
+  themselves (`dvKeepStationAWhile` / `_keepStationAWhile`).
+- **The codec reports a station when the library's station changes.**
+  Mondrian's and NORA V1's receivers keep the last station until
+  `*_rx_reset()`, so a second over from the same station is locked and
+  decoded but its callsign is not shown again (the display was cleared at
+  the new lock). **Not settled**: clearing the library's ID state between
+  overs is the owner's open decision (2026-12-25); the interop test asserts
+  the second-over ID only for NORA V2. `nora2_rx_reset()` leaves the
+  station in the status: `VocoderCodec::rxReset` takes it as already heard,
+  else the next signal was given the previous station's callsign.
+- **Loss of lock needs audio**: these receivers notice a signal gone by
+  what follows it (RADE V2 is told by its end-of-over frame). A rig always
+  delivers noise; the Standalone virtual rig sends nothing on a quiet air,
+  so `dv_browser.mjs` feeds the listener quiet noise after the unkey.
+- **From one mode straight to another** (new with several modes): the
+  station the old mode heard is taken from the pages first (`setFreeDV` on
+  the server: `setDvRxStation("")`; the session's `enable()`; `dvStart` in
+  the pages drops SYNC and the station it shows). Before that the new
+  mode's indicator kept the old callsign and SYNC.
+- **Level**: `txGain` 0.165 for all four, computed from the reference
+  transmitters' file peaks against RADE V2's so that the rig is fed the
+  same peak. **Not measured on a rig.**
+- **Weights** (name, bytes, SHA-256 in `src/dvweights.cpp` and in the
+  worker's `WEIGHTS` table; `test_weights_hashes_in_the_source_are_the_submodules`
+  holds both to the submodule files): `mondrian.bin` 15.5 MB,
+  `mondrian_lite.bin` 3.2 MB, `nora.bin` 3.1 MB, `nora2.bin` 6.9 MB. The
+  libraries open a file by path. **Server**: `resources/dv-weights.qrc`
+  embeds the four (the binary grew by about 29 MB); `Dv::weightsFile`
+  writes the one a mode needs to `QStandardPaths::CacheLocation/dv`
+  (`~/.cache/wfweb/wfweb/dv`), verifies it, and replaces a damaged copy.
+  **Standalone**: `tools/build-static.sh` copies them from the submodules
+  to `dist/models/` (a warning, and no such modes, when the submodules are
+  not checked out; `pages.yml` inits them); the worker fetches
+  `../models/<name>`, checks length and SHA-256, keeps the file in Cache
+  Storage `wfweb-dv-weights`, writes it to the module's MEMFS as
+  `/dv/<name>`, opens the codec and unlinks it. `Dv::weightsFile` is the
+  host's to supply: `dvweights.cpp` on the server, the shim in WebAssembly.
+- **Build**: `wfweb.pro` compiles the three C files through a
+  `QMAKE_EXTRA_COMPILERS` entry with the author's flags (`-O3 -ffast-math
+  -std=c99`) in every configuration; they are several times slower
+  without, and `-ffast-math` must not reach the rest of wfweb. The MSVC
+  variant (`/O2 /fp:fast /Drestrict=__restrict`; the libraries have a
+  plain-C fallback for their GCC vector code) has only ever been written,
+  **never compiled**. `tools/build-vocoder-wasm.sh` makes
+  `wasm/vocoder.{mjs,wasm}` (0.3 MB, all four modes, `-msimd128
+  -msse4.1`); `rade.wasm` is built with `-DWFWEB_DV_WITHOUT_VOCODERS`.
+  `tools/build-rade-wasm.sh` now stamps its Opus cache with the rade_c pin
+  and flags (`build-wasm/rade/.built-for`): an Opus tree left from the
+  RADE V1 pin linked into a module that aborted in the receiver ("nnet.c
+  ... MAX_CONV_INPUTS_ALL"), 2026-12-25.
+- **Cost**, CPU seconds per second of audio on an i5-10310U, TX / RX:
+  native Mondrian 0.074 / 0.21, Lite 0.015 / 0.042, NORA V1 0.015 / 0.045,
+  NORA V2 0.077 / 0.092; WebAssembly 0.091 / 0.23, 0.019 / 0.053, 0.019 /
+  0.057, 0.092 / 0.13.
+- **Tests** (our plumbing on clean files against the author's reference
+  programs, as for RADE; on-air performance is upstream's business):
+  `tests/test_dv_vocoder_interop.py` builds `mondrian` / `nora` / `nora2`
+  from the submodules with `cc` into `~/.cache/wfweb-tests/vocoder-ref`
+  and runs `wfweb --dv-file` both ways at 48 / 16 / 8 kHz (level, tail,
+  IDs carried and not carried, two overs, Mondrian against Lite, modes
+  deaf to each other, the weights cache, the mode tables and hashes in
+  step); `tests/dv_modem_sim.mjs --real <dir> --mode <id>` and
+  `test_real_vocoder_module_against_server_and_reference` do the same for
+  the WebAssembly module; `tests/dv_browser.mjs` runs overs in all of them
+  on the page; `tests/rade_lan_bench.py --mode <id> [--rx-mode <id>]` on
+  the two-rig bench (all five modes passed, 2026-12-25). **Not proven**:
+  nothing has been sent or received on the air, and no other program than
+  the reference command-line tools has been worked.
+- **Phones**: the tile reads `USB | MOND` / `MONL` / `NOR1` / `NOR2`. The
+  Server page's top bar fits 390 px and is 3-4 px over at 360 px with any
+  digital voice mode on, RADE V2 included (not fixed).
 
 ### Pages (both forks identical)
 - `dvStart(id)` / `dvStop()` / `toggleFreeDV()`; `dvPrepareRig()` is the
@@ -1824,7 +1935,7 @@ changed.
 
 ### FreeDV Reporter
 - Socket.IO Engine.IO v4 client over QWebSocket → qso.freedv.org
-- Connects ONLY when digital voice is active; disconnects on mode switch to SSB
+- Connects ONLY while a FreeDV mode is on (`dvOnFreedvReporter()`: the table's `reporter` is `freedv`); disconnects on a switch to SSB or to a mode of another service (Mondrian, NORA)
 - Reporter settings (callsign, grid, enabled) are saved regardless of mode
 - The mode string is the table's (`DvMode::reporterMode`, `"RADEV2"`)
 - `freq_change` carries `sideband` (`"USB"`, `"LSB"`, or `""` off SSB), as

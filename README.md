@@ -2,7 +2,7 @@
 
 **Control your Icom radio from any browser — phone, tablet, or desktop.**
 
-wfweb turns your transceiver into a web-accessible station. Waterfall, SSB, CW decoding, RTTY, JTTY keyboard QSOs, SSTV pictures, FT8/FT4, JS8 messaging, a contest keyer for CW, phone and RTTY, FreeDV digital voice ([RADE V2](https://freedv.org/)), and AX.25 packet (APRS, connected QSOs, file transfer) — all in the browser, no client software required.
+wfweb turns your transceiver into a web-accessible station. Waterfall, SSB, CW decoding, RTTY, JTTY keyboard QSOs, SSTV pictures, FT8/FT4, JS8 messaging, a contest keyer for CW, phone and RTTY, digital voice ([RADE V2](https://freedv.org/), Mondrian, NORA), and AX.25 packet (APRS, connected QSOs, file transfer) — all in the browser, no client software required.
 
 More than one person at the station? **[Shared Station](#shared-station--accounts-access-levels-and-one-operators-seat)** (`--shared`) adds accounts, access levels, a single operator's seat with a schedule, and an audit log of who transmitted.
 
@@ -73,7 +73,7 @@ wfweb keeps wfview's radio engine and replaces the desktop GUI with a built-in w
 | FT8/FT4 DIGI panel (full QSO) | — | ✓ |
 | Contest keyer (N1MM-style entry line for CW, phone and RTTY; a log per contest, Cabrillo export) | — | ✓ |
 | JS8 messenger (chat-style, QSO tabs) | — | ✓ |
-| FreeDV digital voice (RADE V2, the Radio Autoencoder) | — | ✓ |
+| Digital voice: FreeDV RADE V2, Mondrian, Mondrian Lite, NORA V1, NORA V2 | — | ✓ |
 | AX.25 packet — 300/1200/9600, APRS, terminal, YAPP | — | ✓ |
 | Server-side ADIF logbook, remote logging (GridTracker, JTAlert, Log4OM…) | — | ✓ |
 | Recording — MP3 audio, or video of the waterfall with frequency and settings | — | ✓ |
@@ -98,7 +98,7 @@ wfweb ships in two flavours. Both run in the browser; they differ in what drives
 | Headless / multi-user / unattended | — | ✓ |
 | FT8/FT4, JS8, CW, RTTY, JTTY, SSTV, AX.25 packet | ✓ | ✓ |
 | Contest keyer and contest logs | ✓ | ✓ |
-| FreeDV digital voice (RADE V2) | ✓ | ✓ |
+| Digital voice (RADE V2, Mondrian, NORA) | ✓ | ✓ |
 | PSK Reporter / FreeDV Reporter spotting | — | ✓ |
 | Accounts and access control (Shared Station) | — | ✓ |
 
@@ -264,9 +264,33 @@ TX:  Browser (speech) → RADE V2 encode → modem signal → radio (SSB)
 
 RADE V1 and the classic FreeDV modes (700D, 700E, 1600) are gone, as they are in FreeDV 3.0. RADE V1 and V2 cannot hear each other: a station still on FreeDV 2.x needs to update.
 
+### Mondrian and NORA
+
+Four more neural voice modes, all by Pieter Ibelings (N4IP), sit next to RADE V2 in the same place: **DIGI VOICE** in the MODE grid opens the list, and the mode you used last is the one a press starts next time.
+
+| Mode | What it is |
+|---|---|
+| **Mondrian** | Neural voice in an SSB channel, from [mondrian-vocoder](https://github.com/ibelinp/mondrian-vocoder) |
+| **Mondrian Lite** | The same signal on the air with a network a fifth the size: Mondrian and Mondrian Lite stations work each other, and it costs a fifth of the processor |
+| **NORA V1** | From [nora-vocoder](https://github.com/ibelinp/nora-vocoder) |
+| **NORA V2** | A different signal from NORA V1 (the two do not hear each other), with a start frame and an end-of-over frame |
+
+wfweb uses the author's own C libraries and trained weights, unmodified, so it works the stations that run his programs and they work it. None of these modes hears another, or RADE V2: both ends pick the same one (Mondrian and Mondrian Lite count as one).
+
+What differs from RADE V2:
+
+- **Station ID.** These modes send your **grid** (its first four characters) with the callsign, and show the other station's. Their ID packs a callsign the way FT8 does, so it holds a standard callsign only: one with a stroke (`F/K1FM`, `K1FM/P`) or a four-letter suffix cannot be carried, the indicator says `ID NOT SENT`, and the over still goes out. Mondrian and NORA V1 send the ID every 4.8 s; NORA V2 sends it in the pauses of your speech and as the over ends, so the other station's callsign appears when they stop talking.
+- **Tuning.** There is no `TUNE UP` / `TUNE DOWN` hint; the indicator shows the frequency offset while locked.
+- **Spotting.** The FreeDV Reporter is for FreeDV's modes: it is disconnected while one of these is on.
+- **Log.** A QSO logged while one of them is on gets the mode `DIGITALVOICE` (RADE V2: `FREEDV`).
+
+On the Server build the weights files (3 to 15 MB a mode) are inside the binary and are written once to the cache directory (`~/.cache/wfweb/wfweb/dv` on Linux). Standalone downloads the file of the mode you start, once, and keeps it in the browser.
+
 ### Performance
 
 RADE V2 runs neural networks in real time. On the server, one receiver or transmitter takes about 2 % of one core of an Apple M4 (9 s of audio in under 0.2 s); expect more on a small machine.
+
+The other modes, as a share of one core of a 2020 laptop (Intel i5-10310U), server / Standalone in the browser: Mondrian receive 21 % / 23 %, transmit 7 % / 9 %; Mondrian Lite and NORA V1 receive 4-5 % / 5-6 %, transmit 2 %; NORA V2 receive 9 % / 13 %, transmit 8 % / 9 %. On a small machine (a Raspberry Pi) prefer Mondrian Lite to Mondrian.
 
 ---
 
@@ -584,7 +608,7 @@ https://your-server:8080/?f=7024.5&m=CW
 ```
 
 - `f` — frequency in **kHz** (decimals allowed, DX-cluster convention)
-- `m` — either a rig mode (`USB`, `LSB`, `CW`, `CW-R`, `AM`, `FM`, `RTTY`, …, case-insensitive, matched against the modes your rig supports) or an app mode: `FT8`, `FT4`, `JS8`, `JTTY`, `RADEV2` (digital voice; `RADE` means the same), `PKT`, or `CONTEST` (the contest entry line, when a contest is selected) — which opens that panel just like tapping its button, including switching the rig to the mode the app needs
+- `m` — either a rig mode (`USB`, `LSB`, `CW`, `CW-R`, `AM`, `FM`, `RTTY`, …, case-insensitive, matched against the modes your rig supports) or an app mode: `FT8`, `FT4`, `JS8`, `JTTY`, `RADEV2` (digital voice; `RADE` means the same; also `MONDRIAN`, `MONDRIANLITE`, `NORAV1`, `NORAV2`), `PKT`, or `CONTEST` (the contest entry line, when a contest is selected) — which opens that panel just like tapping its button, including switching the rig to the mode the app needs
 
 Both parameters are optional and work on the Server and Standalone builds alike (Standalone tunes after you connect the rig). The jump happens once per page load — reconnects don't re-tune the radio. App panels open after your first click on the page (browsers require a gesture before audio can start).
 
@@ -645,7 +669,7 @@ tools/serve-static.py
 
 `serve-static.py` takes no arguments — it always serves the repo's `dist/` directory on port 8000 with `Cache-Control: no-store`. Localhost is treated as a secure context, so Web Serial works without HTTPS during local testing. Public hosting requires HTTPS — Web Serial refuses to operate on plain HTTP.
 
-The pre-built RADE, Direwolf, JS8, JTTY and SSTV WebAssembly modules are committed under `resources/web-standalone/wasm/`, so `build-static.sh` produces a working bundle out of the box. Rebuilding them from source (only needed when that source changes) is a separate step: Emscripten for the C/C++ modems (`tools/build-direwolf-wasm.sh`, `tools/build-rade-wasm.sh`, `tools/build-js8-wasm.sh`, `tools/build-jtty-wasm.sh`), Rust and `wasm-opt` for SSTV (`tools/build-sstv-wasm.sh`).
+The pre-built RADE, Mondrian / NORA, Direwolf, JS8, JTTY and SSTV WebAssembly modules are committed under `resources/web-standalone/wasm/`, so `build-static.sh` produces a working bundle out of the box (the Mondrian and NORA weights files are copied from their submodules, so check those out). Rebuilding the modules from source (only needed when that source changes) is a separate step: Emscripten for the C/C++ modems (`tools/build-direwolf-wasm.sh`, `tools/build-rade-wasm.sh`, `tools/build-vocoder-wasm.sh`, `tools/build-js8-wasm.sh`, `tools/build-jtty-wasm.sh`), Rust and `wasm-opt` for SSTV (`tools/build-sstv-wasm.sh`).
 
 ---
 
@@ -763,7 +787,7 @@ The CW decoder runs the [DeepCW](https://github.com/e04/deepcw-engine) neural mo
 The RTTY decoder runs the [DeepRTTY](https://github.com/e04/DeepRTTY) neural model by e04 (MIT) on the same runtime, with a classic FSK demodulator as the fallback.
 JTTY uses the modem of the [OpenX6100](https://github.com/OpenX6100/x6100_gui) firmware by Kris SP2KMO (GPL-3.0-or-later), compiled to WebAssembly with one small patch; JTTY itself is the keyboard mode of [WSJT-X](https://wsjt.sourceforge.io/) 3.2 and later.
 SSTV encoding and decoding use the [sstv](https://github.com/unexcellent/sstv) Rust crate (MIT), the engine behind [slowscan.space](https://slowscan.space), compiled to WebAssembly (vendored with two small patches: one re-locks on the sync pulses after a timing jump in the audio, the other makes a mode's line layout public).
-FreeDV digital voice is [RADE](https://github.com/drowe67/radae), the Radio Autoencoder by David Rowe VK5DGR, in the FreeDV project's C implementation [rade_c](https://github.com/freedv/rade_c) (begun as radae_nopy by Peter Marks VK5APM), with the callsign code of the [FreeDV backend](https://github.com/freedv/freedv-backend) by Mooneer Salem and the neural speech coding of [Opus](https://opus-codec.org).
+FreeDV digital voice is [RADE](https://github.com/drowe67/radae), the Radio Autoencoder by David Rowe VK5DGR, in the FreeDV project's C implementation [rade_c](https://github.com/freedv/rade_c) (begun as radae_nopy by Peter Marks VK5APM), with the callsign code of the [FreeDV backend](https://github.com/freedv/freedv-backend) by Mooneer Salem and the neural speech coding of [Opus](https://opus-codec.org). Mondrian and NORA by Pieter Ibelings (N4IP): [mondrian-vocoder](https://github.com/ibelinp/mondrian-vocoder), [nora-vocoder](https://github.com/ibelinp/nora-vocoder).
 AX.25 packet — modems, framing, link control, APRS, and YAPP — is powered by [Direwolf](https://github.com/wb2osz/direwolf) by John Langner WB2OSZ.
 The contest keyer's text-to-speech is [Piper](https://github.com/rhasspy/piper) by Michael Hansen (MIT), with [piper-phonemize](https://github.com/rhasspy/piper-phonemize) and [espeak-ng](https://github.com/espeak-ng/espeak-ng) (GPLv3) compiled to WebAssembly, on ONNX Runtime Web; its shipped voice clips were made with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0). Its keys and messages follow [N1MM Logger+](https://n1mmwp.hamdocs.com), with which wfweb is not affiliated.
 MP3 recording uses [lamejs](https://github.com/zhuker/lamejs), a JavaScript port of the [LAME](https://lame.sourceforge.io) encoder (LGPL).

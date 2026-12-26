@@ -23,8 +23,9 @@ submodule, which downloads and builds the Opus it needs.
 ### Clone
 
 The repository uses git submodules for the FT8/FT4 decoder (`resources/ft8ts`,
-required) and the RADE V2 digital voice modem (`resources/rade_c`, required).
-Make sure to initialise them when cloning:
+required) and the digital voice modems: RADE V2 (`resources/rade_c`), Mondrian
+(`resources/mondrian-vocoder`) and NORA (`resources/nora-vocoder`), all
+required. Make sure to initialise them when cloning:
 
 ```bash
 git clone --recursive https://github.com/adecarolis/wfweb.git
@@ -57,6 +58,14 @@ make -j$(nproc)
 The binary finds `librade.so` in `resources/rade_c/build/src` (rpath); the
 packages carry it in `/usr/lib`. The same build leaves the reference programs
 `rade_tx_wav` and `rade_rx_wav` there, which `tests/test_dv_interop.py` uses.
+
+Mondrian and NORA need no step of their own: `wfweb.pro` compiles the three
+C files from their submodules (plain C99, no dependency) and embeds the four
+weights files (about 29 MB) in the binary. At run time the weights of the
+mode in use are written once to the cache directory
+(`~/.cache/wfweb/wfweb/dv` on Linux), checked by SHA-256, and read from
+there. `tests/test_dv_vocoder_interop.py` builds the reference programs
+(`mondrian`, `nora`, `nora2`) from the same submodules with `cc`.
 
 A build from a checkout that is not the commit tagged for a release says so:
 `./wfweb --version`, the terminal status page and the page footer read
@@ -322,17 +331,23 @@ browsers don't cache stale assets between rebuilds. Localhost is treated
 as a secure context, so Web Serial works without HTTPS during local
 testing; public hosting needs HTTPS.
 
-The pre-built RADE, Direwolf, JS8 and JTTY WebAssembly modems are committed
-under `resources/web-standalone/wasm/` — `build-static.sh` produces a
+The pre-built RADE, Mondrian / NORA, Direwolf, JS8 and JTTY WebAssembly
+modems are committed under `resources/web-standalone/wasm/` — `build-static.sh` produces a
 working bundle out of the box. Rebuilding the WASM modules from source
 (only needed when their C/C++ source changes) requires Emscripten and is
 a separate one-off step: `tools/build-direwolf-wasm.sh`,
-`tools/build-rade-wasm.sh`, `tools/build-js8-wasm.sh`,
-`tools/build-jtty-wasm.sh`. The RADE one
+`tools/build-rade-wasm.sh`, `tools/build-vocoder-wasm.sh`,
+`tools/build-js8-wasm.sh`, `tools/build-jtty-wasm.sh`. The RADE one
 compiles the same digital voice sources as the server (`src/dvengine.cpp`,
 `src/radev2codec.cpp`) and needs the `resources/rade_c` submodule built
 natively first, as for the server: that build fetches and patches Opus.
-`tests/test_dv_modem_sim.py` then checks the module against the server and
+The vocoder one (`wasm/vocoder.wasm`, Mondrian, Mondrian Lite, NORA V1 and
+NORA V2 in one module of about 0.3 MB) compiles `src/dvengine.cpp`,
+`src/mondriancodec.cpp` and the C files of the two vocoder submodules; the
+weights are not in it: `build-static.sh` copies them from the submodules to
+`dist/models/`, so the submodules must be checked out for a Standalone
+build that has those modes.
+`tests/test_dv_modem_sim.py` then checks the modules against the server and
 the reference programs. The SSTV codec
 (`wasm/sstv.wasm`, the `sstv` Rust crate behind a C ABI in
 `resources/sstv-shim/`) is committed too; `tools/build-sstv-wasm.sh`

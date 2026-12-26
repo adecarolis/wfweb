@@ -11,11 +11,29 @@
 // function again with no input.
 
 #include "dvengine.h"
+#include "dvcodec.h"
 
 #include <emscripten/emscripten.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
+
+#ifndef WFWEB_DV_WITHOUT_VOCODERS
+// The modes that load their network from a file (Mondrian, NORA): the worker
+// downloads the file, checks it against its SHA-256 and writes it into the
+// module's in-memory file system under /dv before it opens the mode.
+std::string Dv::weightsFile(const std::string &name, std::string *error)
+{
+    const std::string path = "/dv/" + name;
+    if (FILE *f = fopen(path.c_str(), "rb")) {
+        fclose(f);
+        return path;
+    }
+    if (error) *error = "the weights file " + name + " has not been loaded";
+    return std::string();
+}
+#endif
 
 namespace {
 

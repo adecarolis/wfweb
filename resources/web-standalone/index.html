@@ -7952,6 +7952,9 @@ function dvStart(id) {
     closeOtherModes('freedv');
     dvPrepareRig();
     if (send({ cmd: 'setFreeDV', enabled: true, mode: id }) === false) return;
+    // From one mode straight to another: what the old one heard is not the
+    // new one's to show.
+    if (freedvEnabled) { freedvSync = false; freedvMistune = 0; radeRxCallsign = ''; radeRxGrid = ''; }
     freedvModeName = id;
     try { localStorage.setItem('wfDvMode', id); } catch (e) {}
     freedvHoldModLevel();
@@ -13608,6 +13611,9 @@ function initDigiHandlers() {
             try { localStorage.setItem('digiGrid', this.value); } catch(e) {}
             updateDigiMsgRows();
             sendReporterConfig();
+            // The digital voice modes that carry a grid send it with the
+            // callsign: the modem in this page has to hear of a new one.
+            if (freedvEnabled) dvPushId();
         });
     }
 

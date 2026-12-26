@@ -256,9 +256,42 @@ HEADERS += resources/rade-text/pipeline/rade_text.h
 
 # Digital voice: the mode table, the modem that hosts a mode's codec, and the
 # codecs.
-SOURCES += src/dvmodes.cpp src/dvmodem.cpp src/dvengine.cpp src/radev2codec.cpp src/dvfile.cpp
+SOURCES += src/dvmodes.cpp src/dvmodem.cpp src/dvengine.cpp src/dvcodecs.cpp src/radev2codec.cpp src/dvfile.cpp
 HEADERS += include/dvmodes.h include/dvmodem.h include/dvengine.h include/dvcodec.h include/dvfile.h
 message("RADE V2 enabled ($$RADE_DIR)")
+
+# Mondrian, Mondrian Lite, NORA V1 and NORA V2 (N4IP; MIT, code and weights).
+# Two submodules, three C99 libraries of one file each with no dependency
+# but libm.  Mandatory, like RADE:
+#   git submodule update --init resources/mondrian-vocoder resources/nora-vocoder
+MONDRIAN_DIR = $$PWD/resources/mondrian-vocoder
+NORA_DIR = $$PWD/resources/nora-vocoder
+!exists($$MONDRIAN_DIR/c/mondrian.c): error("Mondrian submodule not found - run: git submodule update --init resources/mondrian-vocoder")
+!exists($$NORA_DIR/v2/c/nora2.c): error("NORA submodule not found - run: git submodule update --init resources/nora-vocoder")
+INCLUDEPATH += $$MONDRIAN_DIR/c $$NORA_DIR/c $$NORA_DIR/v2/c
+SOURCES += src/mondriancodec.cpp src/dvweights.cpp
+# The weights travel inside the binary (29 MB) and are written to the cache
+# directory when a mode is first switched on (src/dvweights.cpp).
+RESOURCES += resources/dv-weights.qrc
+# The libraries are compiled with the flags their author builds and tests
+# them with, in every configuration: they are several times slower without
+# optimisation, and -ffast-math is theirs alone, not the rest of wfweb's.
+# Each .c includes its own rx.inc / notch.inc from its own directory.
+VOCODER_SOURCES = \
+    $$MONDRIAN_DIR/c/mondrian.c \
+    $$NORA_DIR/c/nora.c \
+    $$NORA_DIR/v2/c/nora2.c
+vocoder.name = vocoder
+vocoder.input = VOCODER_SOURCES
+vocoder.dependency_type = TYPE_C
+vocoder.variable_out = OBJECTS
+vocoder.output = ${QMAKE_VAR_OBJECTS_DIR}${QMAKE_FILE_BASE}$${first(QMAKE_EXT_OBJ)}
+vocoder.commands = $$QMAKE_CC -c $(CFLAGS) -O3 -ffast-math -std=c99 ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+# MSVC: its C mode has no `restrict`; /fp:fast is its -ffast-math.  Compiled
+# by CI only.
+win32-msvc*: vocoder.commands = $$QMAKE_CC -c $(CFLAGS) /O2 /fp:fast /Drestrict=__restrict /Fo${QMAKE_FILE_OUT} ${QMAKE_FILE_IN}
+QMAKE_EXTRA_COMPILERS += vocoder
+message("Mondrian and NORA enabled ($$MONDRIAN_DIR, $$NORA_DIR)")
 
 # Spot reporters (FreeDV Reporter, PSK Reporter)
 SOURCES += src/freedvreporter.cpp src/pskreporter.cpp

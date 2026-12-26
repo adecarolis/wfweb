@@ -55,8 +55,25 @@ public:
 
 namespace Dv {
 // The codec for a mode id of the table in dvmodes.h ("RADE" is RADEV2);
-// nullptr for a name that is no mode.  The caller owns it.
+// nullptr for a name that is no mode, or one this build has no codec for.
+// The caller owns it.  (src/dvcodecs.cpp)
 DvCodec *createCodec(const std::string &id);
+
+// One factory per family of modes, each in the family's own source file.
+// A build that leaves a family out (a WebAssembly module carries one)
+// defines WFWEB_DV_WITHOUT_<FAMILY> and does not compile that file.
+DvCodec *createRadeV2Codec();
+// Mondrian, Mondrian Lite, NORA V1, NORA V2 (src/mondriancodec.cpp);
+// nullptr for any other id.
+DvCodec *createVocoderCodec(const std::string &id);
+
+// The path of a weights file a codec loads by name ("mondrian.bin"), for
+// the modes whose networks are not compiled in.  Supplied by the host: the
+// server writes the file out of its resources and checks it
+// (src/dvweights.cpp), a WebAssembly module names the place in its
+// in-memory file system where the worker put the download
+// (resources/dv-shim).  Empty, with `error` set, when there is no such file.
+std::string weightsFile(const std::string &name, std::string *error);
 }
 
 #endif // DVCODEC_H

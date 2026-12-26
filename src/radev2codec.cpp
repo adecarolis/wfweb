@@ -280,9 +280,7 @@ bool RadeV2Codec::takeRxId(std::string *call, std::string *grid)
 
 }
 
-DvCodec *Dv::createCodec(const std::string &id)
+DvCodec *Dv::createRadeV2Codec()
 {
-    if (id == "RADEV2" || id == "RADE")
-        return new RadeV2Codec();
-    return nullptr;
+    return new RadeV2Codec();
 }

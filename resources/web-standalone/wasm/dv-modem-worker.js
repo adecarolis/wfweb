@@ -33,9 +33,45 @@
 // table (dv-modes.js).  Each URL is written out in full so that
 // tools/fingerprint-static.py can version it.  DV_MODULE_URLS lets a test
 // point elsewhere.
+//
+// RADE V2's module carries its network.  The modes of N4IP share one small
+// module of code (tools/build-vocoder-wasm.sh) and each loads its network
+// from a weights file, fetched when the mode is first switched on.
+const RADE_MODULE = new URL('./rade.mjs', import.meta.url).href;
+const VOCODER_MODULE = new URL('./vocoder.mjs', import.meta.url).href;
 const MODULES = {
-    RADEV2: new URL('./rade.mjs', import.meta.url).href,
+    RADEV2:       { module: RADE_MODULE },
+    MONDRIAN:     { module: VOCODER_MODULE, weights: 'mondrian.bin' },
+    MONDRIANLITE: { module: VOCODER_MODULE, weights: 'mondrian_lite.bin' },
+    NORAV1:       { module: VOCODER_MODULE, weights: 'nora.bin' },
+    NORAV2:       { module: VOCODER_MODULE, weights: 'nora2.bin' },
 };
+
+// The weights files, as tools/build-static.sh copies them from the
+// submodules to models/.  A file is used only when it is the one its mode
+// was added with: the SHA-256 is the one src/dvweights.cpp holds the
+// server's copy to (tests/test_dv_vocoder_interop.py keeps the two tables
+// and the files in step).  DV_WEIGHTS_BASE lets a test fetch them from
+// elsewhere.
+const WEIGHTS = {
+    'mondrian.bin': {
+        url: new URL('../models/mondrian.bin', import.meta.url).href, bytes: 15475052,
+        sha256: '0ed4159a40a8af90926457c9a92584faaeaee7702bd1ce63cf22bf018a75a9aa' },
+    'mondrian_lite.bin': {
+        url: new URL('../models/mondrian_lite.bin', import.meta.url).href, bytes: 3180484,
+        sha256: '95e4e54751f27fcf18aa503e65290fa2214d3f05c44efb21058c925de6a4fefc' },
+    'nora.bin': {
+        url: new URL('../models/nora.bin', import.meta.url).href, bytes: 3092648,
+        sha256: 'bb8011b88d141eff438d658d1449bb492ee36a0eb068b167cccff1e56512c124' },
+    'nora2.bin': {
+        url: new URL('../models/nora2.bin', import.meta.url).href, bytes: 6948912,
+        sha256: 'f0582a627f22b99bd21629b6e9443be68f3c33dcb920acb25cd5d50af082ffe6' },
+};
+// Cache Storage, for the reasons the CW model is kept there
+// (cw-decoder-worker.js): Chrome keeps nothing in its HTTP cache for an
+// origin whose certificate it was told to accept.
+const WEIGHTS_CACHE = 'wfweb-dv-weights';
+const WEIGHTS_DIR = '/dv';
 
 let M = null;           // the Emscripten module
 let api = null;
@@ -52,7 +88,83 @@ function post(msg, transfer) {
 function moduleUrl(mode) {
     const over = self.DV_MODULE_URLS && self.DV_MODULE_URLS[mode];
     if (over) return over;
-    return MODULES[mode] || null;
+    return (MODULES[mode] && MODULES[mode].module) || null;
+}
+
+async function sha256Hex(bytes) {
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    let s = '';
+    for (const b of d) s += (b < 16 ? '0' : '') + b.toString(16);
+    return s;
+}
+
+// True when `bytes` is the file the mode was added with.  Without Web
+// Crypto (a page that is not a secure context) only the length is known.
+async function isTheWeights(w, bytes) {
+    if (bytes.length !== w.bytes) return false;
+    if (typeof crypto === 'undefined' || !crypto.subtle) return true;
+    return (await sha256Hex(bytes)) === w.sha256;
+}
+
+// The bytes of a weights file: the copy in Cache Storage when it is whole,
+// otherwise a download, kept for the next time.  The address carries the
+// start of the hash, so a file that changed is never answered from an HTTP
+// cache or from the stored copy of the one before.
+async function weightsBytes(name) {
+    const w = WEIGHTS[name];
+    if (!w) throw new Error('no such weights file: ' + name);
+    const base = self.DV_WEIGHTS_BASE;
+    const url = (base ? base + name : w.url) + (base ? '' : (w.url.indexOf('?') < 0 ? '?' : '&') + 'sha=' + w.sha256.slice(0, 16));
+    let cache = null;
+    try {
+        if (typeof caches !== 'undefined') cache = await caches.open(WEIGHTS_CACHE);
+    } catch (e) { cache = null; }       // no Cache Storage here: download every time
+    if (cache) {
+        try {
+            const hit = await cache.match(url);
+            if (hit) {
+                const b = new Uint8Array(await hit.arrayBuffer());
+                if (await isTheWeights(w, b)) return b;
+                await cache.delete(url);
+            }
+        } catch (e) { /* a broken entry is a miss */ }
+    }
+    let resp;
+    try {
+        resp = await fetch(url);
+    } catch (e) {
+        throw new Error('could not download ' + name + ' (' + ((e && e.message) || e) + ')');
+    }
+    if (!resp.ok) throw new Error('could not download ' + name + ' (HTTP ' + resp.status + ')');
+    const bytes = new Uint8Array(await resp.arrayBuffer());
+    if (!(await isTheWeights(w, bytes)))
+        throw new Error(name + ' is not the file its mode was added with (' + bytes.length + ' bytes)');
+    if (cache) {
+        try {
+            // One copy of each file: an older one is of no use any more.
+            for (const req of await cache.keys())
+                if (req.url !== url && req.url.split('?')[0].split('/').pop() === name) await cache.delete(req);
+            await cache.put(url, new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
+        } catch (e) { console.warn('[DV worker] could not store ' + name + ': ' + ((e && e.message) || e)); }
+    }
+    return bytes;
+}
+
+// Put the mode's weights where its codec opens them (Dv::weightsFile in
+// resources/dv-shim), run fn, and take them away again: the codec has read
+// them into its own memory by then, and a second copy of 15 MB would stay
+// in the module's heap for as long as the page is open.
+async function withWeights(mode, fn) {
+    const name = MODULES[mode] && MODULES[mode].weights;
+    if (!name || !M.FS) return fn();
+    const path = WEIGHTS_DIR + '/' + name;
+    M.FS.mkdirTree(WEIGHTS_DIR);
+    M.FS.writeFile(path, await weightsBytes(name));
+    try {
+        return fn();
+    } finally {
+        try { M.FS.unlink(path); } catch (e) { /* not there */ }
+    }
 }
 
 function bind(m) {
@@ -152,7 +264,8 @@ async function init(mode, rate) {
         api = bind(M);
         inPtr = outPtr = 0; inCap = outCap = 0;
     }
-    if (!api.open(mode, rate)) throw new Error(api.lastError() || ('could not open ' + mode));
+    const ok = await withWeights(mode, () => api.open(mode, rate));
+    if (!ok) throw new Error(api.lastError() || ('could not open ' + mode));
     opened = true;
     last = { sync: null, snr: 0, freqOffset: 0, mistune: 0, at: 0 };
     post({ type: 'ready', mode, speechRate: api.speechRate(), modemRate: api.modemRate() });

@@ -17,7 +17,9 @@ struct DvMode {
     const char *label;
     // Which spotting service knows this mode, and by what name.  A mode is
     // reported to that one service and never to another: "freedv" is the
-    // FreeDV Reporter (qso.freedv.org).  Empty: not spotted.
+    // FreeDV Reporter (qso.freedv.org), "hamdv" the map at hamdv.rfcake.com
+    // (no client for it yet: those modes are not spotted).  Empty: not
+    // spotted.
     const char *reporter;
     const char *reporterMode;
     // Fixed gain on the modem's output on its way to the rig, USB and LAN

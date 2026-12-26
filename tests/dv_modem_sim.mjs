@@ -10,8 +10,11 @@
 // the TX gain, MON, the station ID in both directions, the status messages
 // the page reads.
 //
-// Part 2, with --real <dir>: the real WebAssembly module (rade.mjs /
-// rade.wasm as tools/build-rade-wasm.sh makes them).  <dir> holds
+// Part 2, with --real <dir> [--mode <id>]: the real WebAssembly module of a
+// mode (RADEV2 by default: rade.mjs / rade.wasm as tools/build-rade-wasm.sh
+// makes them; MONDRIAN, MONDRIANLITE, NORAV1, NORAV2: vocoder.mjs /
+// vocoder.wasm of tools/build-vocoder-wasm.sh, with the mode's weights file
+// from its submodule).  <dir> holds
 //   speech.wav      16 kHz speech (the test's input)
 //   ref_tx.wav      the reference transmitter's signal for it, 8 kHz
 // and receives
@@ -22,6 +25,7 @@
 //
 // Exit status 0 when everything passes.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -65,6 +69,29 @@ class FakeWorker {
     }
     terminate() { this.dead = true; }
 }
+
+// The weights files of the modes that load their network from one.  The
+// worker fetches them; node's fetch has no file: scheme, so the test answers
+// for it, from the submodules or from wherever a check points
+// (weightsFrom).
+const WEIGHT_FILES = {
+    'mondrian.bin': path.join(root, 'resources', 'mondrian-vocoder', 'weights', 'mondrian.bin'),
+    'mondrian_lite.bin': path.join(root, 'resources', 'mondrian-vocoder', 'weights', 'mondrian_lite.bin'),
+    'nora.bin': path.join(root, 'resources', 'nora-vocoder', 'weights', 'nora.bin'),
+    'nora2.bin': path.join(root, 'resources', 'nora-vocoder', 'v2', 'weights', 'nora2.bin'),
+};
+let weightsFrom = (name) => WEIGHT_FILES[name];
+let weightFetches = 0;
+globalThis.DV_WEIGHTS_BASE = 'file:///dv-weights/';
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (u, opts) => {
+    const s = String(u);
+    if (!s.startsWith(globalThis.DV_WEIGHTS_BASE)) return realFetch(u, opts);
+    weightFetches++;
+    const file = weightsFrom(s.slice(globalThis.DV_WEIGHTS_BASE.length));
+    if (!file || !fs.existsSync(file)) return new Response('', { status: 404 });
+    return new Response(fs.readFileSync(file));
+};
 
 globalThis.DV_MODULE_URLS = { RADEV2: url(path.join(here, 'dv_fake_module.mjs')) };
 await import(url(path.join(WASM, 'dv-modem-worker.js')));
@@ -185,6 +212,44 @@ async function hostChecks() {
     dv.close();
     dv.processRx(ramp(480, 1));
     check((await dv.endOver()) === 0 && dv._w.dead, 'a closed modem takes nothing and its worker is gone');
+
+    // A mode whose network is a file: the worker fetches it, checks it and
+    // hands it to the module before the mode opens.
+    if (!fs.existsSync(WEIGHT_FILES['nora.bin'])) {
+        console.log('  skip the weights checks (resources/nora-vocoder not checked out)');
+        return;
+    }
+    globalThis.DV_MODULE_URLS.NORAV1 = good;
+    const real = fs.readFileSync(WEIGHT_FILES['nora.bin']);
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wfweb-dv-sim-'));
+    try {
+        const nora = await createModem('NORAV1', 48000);
+        const fake = globalThis.__dvFakeModule.fake;
+        check(nora.mode === 'NORAV1' && fake.weightsBytes === real.length, 'a mode with a weights file opens with the whole file in the module', fake.weightsBytes);
+        check(fake.files.length === 0, 'the file is taken out of the module once the codec has read it', fake.files);
+        nora.close();
+
+        // The same length with one byte changed, a short file, no file.
+        const flipped = Buffer.from(real);
+        flipped[flipped.length >> 1] ^= 0xff;
+        fs.writeFileSync(path.join(tmp, 'flipped.bin'), flipped);
+        fs.writeFileSync(path.join(tmp, 'short.bin'), real.subarray(0, 1000));
+        const refused = async (file) => {
+            weightsFrom = () => file;
+            try { await createModem('NORAV1', 48000); } catch (e) { return e.message; }
+            return null;
+        };
+        const a = await refused(path.join(tmp, 'flipped.bin'));
+        check(a && /nora\.bin is not the file its mode was added with/.test(a), 'weights with one byte changed are refused in words', a);
+        const b = await refused(path.join(tmp, 'short.bin'));
+        check(b && /not the file its mode was added with \(1000 bytes\)/.test(b), 'a cut-off download is refused', b);
+        const c = await refused(path.join(tmp, 'nothing.bin'));
+        check(c && /could not download nora\.bin \(HTTP 404\)/.test(c), 'a missing weights file says so', c);
+    } finally {
+        weightsFrom = (name) => WEIGHT_FILES[name];
+        delete globalThis.DV_MODULE_URLS.NORAV1;
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
 }
 
 // ---- Part 1: the session ---------------------------------------------------
@@ -232,6 +297,28 @@ async function sessionChecks() {
     dv.feedRx(ramp(480, 1000));
     await until(() => last('dvStats').sync === true);
     check(last('radeCallsign').callsign === '', 'a new signal clears the station shown', last('radeCallsign'));
+
+    // An ID read as the signal goes (NORA V2 sends it at the end of the
+    // over) is shown, and goes like any other a while later.
+    dv.feedRx(ramp(480, 300));
+    await until(() => last('radeCallsign').callsign === 'K1FM', 5000, 'the late ID');
+    check(last('dvStats').sync === false && dv._clearTimer !== null, 'an ID that arrives after the signal went is shown and will be cleared', last('dvStats'));
+    dv.feedRx(ramp(480, 1000));
+    await until(() => last('dvStats').sync === true);
+    check(last('radeCallsign').callsign === '' && dv._clearTimer === null, '... and a new signal clears it at once');
+
+    // From one mode straight to another: the station the old mode heard
+    // is taken from the page before the new one starts.
+    dv.feedRx(ramp(480, 2000));
+    await until(() => last('radeCallsign').callsign === 'K1FM', 5000, 'a station before the switch');
+    const mark = out.msgs.length;
+    check(await dv.enable('NORAV1'), 'a switch to another mode while one is on');
+    const after = out.msgs.slice(mark);
+    const gone = after.findIndex(m => m.type === 'radeCallsign' && m.callsign === '');
+    const started = after.findIndex(m => m.type === 'freedvStatus' && m.freedvMode === 'NORAV1');
+    check(gone >= 0 && started > gone && after[started].freedvSync === false && dv._clearTimer === null,
+        'the old mode\'s station is cleared first and the new mode starts without sync', after.map(m => m.type));
+    check(await dv.enable('RADEV2'), 'and back');
 
     // MON: the page hears the modem signal itself.
     dv.setMonitor(true);
@@ -360,17 +447,32 @@ function concat(parts) {
     return out;
 }
 
-async function realChecks(dir) {
-    console.log('real module (' + path.join(WASM, 'rade.mjs') + ')');
+// What an over of each mode looks like from outside: the module's file, the
+// tail the transmitter adds at the end of the over, a station ID the mode
+// carries and one it does not.
+const REAL = {
+    // lockBy: event times are told to the second they fall in; NORA V2
+    // locks after its start frame, 1.1 s in.
+    RADEV2:       { label: 'RADE V2', wasm: 'rade.wasm', tail: 130, frame: 640, call: 'F/K1FM/P', grid: '', bad: 'K1FM-7' },
+    MONDRIAN:     { label: 'Mondrian', wasm: 'vocoder.wasm', tail: 91, call: 'K1FM', grid: 'FN30', bad: 'K1FM/P' },
+    MONDRIANLITE: { label: 'Mondrian Lite', wasm: 'vocoder.wasm', tail: 91, call: 'K1FM', grid: 'FN30', bad: 'K1FM/P' },
+    NORAV1:       { label: 'NORA V1', wasm: 'vocoder.wasm', tail: 91, call: 'K1FM', grid: 'FN30', bad: 'K1FM/P' },
+    NORAV2:       { label: 'NORA V2', wasm: 'vocoder.wasm', tail: 503, call: 'K1FM', grid: 'FN30', bad: 'K1FM/P', lockBy: 3 },
+};
+
+async function realChecks(dir, mode) {
+    const spec = REAL[mode];
+    if (!spec) throw new Error('no such mode: ' + mode);
+    console.log('real module (' + path.join(WASM, spec.wasm.replace('.wasm', '.mjs')) + ', ' + mode + ')');
     delete globalThis.DV_MODULE_URLS;
     const RATE = 48000, CHUNK = RATE / 50;
     const speech = readWav(path.join(dir, 'speech.wav'));
     if (speech.rate !== 16000) throw new Error('speech.wav must be 16 kHz');
     const mic = upsample(speech.samples, 3);
-    const report = { rate: RATE, speechSeconds: speech.samples.length / 16000 };
+    const report = { mode, rate: RATE, speechSeconds: speech.samples.length / 16000 };
 
-    const dv = await createModem('RADEV2', RATE);
-    check(dv.speechRate === 16000 && dv.modemRate === 8000, 'RADE V2 opens: 16 kHz speech, 8 kHz modem', [dv.speechRate, dv.modemRate]);
+    const dv = await createModem(mode, RATE);
+    check(dv.speechRate === 16000 && dv.modemRate === 8000, spec.label + ' opens: 16 kHz speech, 8 kHz modem', [dv.speechRate, dv.modemRate]);
     const ev = { speech: [], tx: [], locks: [], ids: [], idStatus: [] };
     let fedRx = 0, sync = false, snrSum = 0, snrN = 0, offMax = 0;
     dv.addEventListener('rxSpeech', (e) => ev.speech.push(e.detail.samples));
@@ -380,20 +482,20 @@ async function realChecks(dir) {
         if (d.sync !== sync) { sync = d.sync; ev.locks.push({ t: fedRx / RATE, event: sync ? 'lock' : 'lost' }); }
         if (d.sync) { snrSum += d.snr; snrN++; offMax = Math.max(offMax, Math.abs(d.freqOffset)); }
     });
-    dv.addEventListener('rxCallsign', (e) => ev.ids.push({ t: fedRx / RATE, call: e.detail.callsign }));
+    dv.addEventListener('rxCallsign', (e) => ev.ids.push({ t: fedRx / RATE, call: e.detail.callsign, grid: e.detail.grid }));
     dv.addEventListener('txIdStatus', (e) => ev.idStatus.push(e.detail.sent));
 
     // The worker handles messages in order: a marker round trip (a setId)
     // says everything sent before it has been dealt with.
     const drain = async () => {
         const n = ev.idStatus.length;
-        dv.setTxId(currentId, '');
+        dv.setTxId(currentId, spec.grid);
         await until(() => ev.idStatus.length > n, 600000, 'the worker to catch up');
     };
-    let currentId = 'F/K1FM/P';
+    let currentId = spec.call;
 
     // TX: two overs, timed.
-    dv.setTxId(currentId, '');
+    dv.setTxId(currentId, spec.grid);
     const overs = [];
     const tails = [];
     const t0 = Date.now();
@@ -408,18 +510,20 @@ async function realChecks(dir) {
     report.tailMs = tails;
     report.txSeconds = overs.map((o) => o.length / RATE);
     report.idSent = ev.idStatus[0];
-    check(tails[0] === 130 && tails[1] === 130, 'each over ends with the 130 ms end-of-over signal', tails);
-    // Whole 40 ms modem frames of the speech, plus the tail.
-    const want = Math.floor(speech.samples.length / 640) * 0.04 + 0.13;
-    check(overs.every((o) => Math.abs(o.length / RATE - want) < 0.05), 'the signal is as long as the speech in whole frames plus the tail', [report.txSeconds, want]);
-    check(ev.idStatus[0] === true, 'RADE V2 carries a callsign with /');
+    check(tails[0] === spec.tail && tails[1] === spec.tail, 'each over ends with the ' + spec.tail + ' ms end-of-over signal', tails);
+    // RADE V2 sends whole 40 ms modem frames of the speech; the others all
+    // of it.  Then the tail.
+    const voice = spec.frame ? Math.floor(speech.samples.length / spec.frame) * spec.frame / 16000 : speech.samples.length / 16000;
+    const want = voice + spec.tail / 1000;
+    check(overs.every((o) => Math.abs(o.length / RATE - want) < 0.05), 'the signal is as long as the speech plus the tail', [report.txSeconds, want]);
+    check(ev.idStatus[0] === true, spec.label + ' carries ' + spec.call);
     writeWav(path.join(dir, 'wasm_tx.wav'), RATE, overs[0]);
     writeWav(path.join(dir, 'wasm_tx_8k.wav'), 8000, downsample(overs[0], 6));
 
-    currentId = 'K1FM-7';
+    currentId = spec.bad;
     await drain();
-    check(ev.idStatus[ev.idStatus.length - 1] === false, 'RADE V2 does not carry K1FM-7');
-    currentId = 'F/K1FM/P';
+    check(ev.idStatus[ev.idStatus.length - 1] === false, spec.label + ' does not carry ' + spec.bad);
+    currentId = spec.call;
 
     // RX of our own signal, timed: lock, the ID, speech of the right length.
     const quiet = new Int16Array(RATE);         // a second of nothing after the signal
@@ -445,8 +549,8 @@ async function realChecks(dir) {
     const own = await rxRun(overs[0]);
     report.rxOwn = own;
     const locks = own.events.filter((e) => e.event === 'lock'), losts = own.events.filter((e) => e.event === 'lost');
-    check(locks.length === 1 && locks[0].t < 2 && losts.length === 1 && !own.lockedAtEnd, 'our own signal: one lock, held to the end of the over', own.events);
-    check(own.ids.length >= 1 && own.ids.every((i) => i.call === 'F/K1FM/P'), 'our own signal: the station ID is read', own.ids);
+    check(locks.length === 1 && locks[0].t < (spec.lockBy || 2) && losts.length === 1 && !own.lockedAtEnd, 'our own signal: one lock, held to the end of the over', own.events);
+    check(own.ids.length >= 1 && own.ids.every((i) => i.call === spec.call && i.grid === spec.grid), 'our own signal: the station ID is read', own.ids);
     check(Math.abs(own.speechSeconds - speech.samples.length / 16000) < 0.8, 'our own signal: speech of the right length', own.speechSeconds);
     check(own.offsetMaxHz < 2 && own.snrDb > 10, 'our own signal: on frequency and clean', [own.offsetMaxHz, own.snrDb]);
 
@@ -458,14 +562,18 @@ async function realChecks(dir) {
         const r = await rxRun(upsample(ref.samples, 6));
         report.rxReference = r;
         const l = r.events.filter((e) => e.event === 'lock'), g = r.events.filter((e) => e.event === 'lost');
-        check(l.length === 1 && l[0].t < 2 && g.length === 1 && !r.lockedAtEnd, 'the reference transmitter: one lock, held to the end', r.events);
+        check(l.length === 1 && l[0].t < (spec.lockBy || 2) && g.length === 1 && !r.lockedAtEnd, 'the reference transmitter: one lock, held to the end', r.events);
         check(Math.abs(r.speechSeconds - speech.samples.length / 16000) < 0.8, 'the reference transmitter: speech of the right length', r.speechSeconds);
         check(r.offsetMaxHz < 2 && r.snrDb > 10, 'the reference transmitter: on frequency and clean', [r.offsetMaxHz, r.snrDb]);
+        // The receiver was reset between the two signals: nothing of the
+        // first is told as the second's station.
+        check(r.ids.every((i) => i.t >= l[0].t), 'the reference transmitter: no station from before the reset', r.ids);
     }
     dv.close();
 
-    const wasm = path.join(WASM, 'rade.wasm');
+    const wasm = path.join(WASM, spec.wasm);
     report.wasmBytes = fs.statSync(wasm).size;
+    report.weightFetches = weightFetches;
     console.log('REPORT ' + JSON.stringify(report));
 }
 
@@ -473,7 +581,8 @@ try {
     await hostChecks();
     await sessionChecks();
     const at = process.argv.indexOf('--real');
-    if (at > 0) await realChecks(process.argv[at + 1]);
+    const m = process.argv.indexOf('--mode');
+    if (at > 0) await realChecks(process.argv[at + 1], m > 0 ? process.argv[m + 1] : 'RADEV2');
 } catch (e) {
     failed++;
     console.log('  FAIL ' + (e && e.stack || e));

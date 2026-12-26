@@ -21,10 +21,16 @@ test_dv_interop.py does for the server:
 It also checks that the decoder keeps real time with room to spare, and
 that the module has not grown past what a page should download.
 
+The same for Mondrian, Mondrian Lite, NORA V1 and NORA V2, whose module is
+vocoder.mjs + vocoder.wasm (tools/build-vocoder-wasm.sh) and whose networks
+are weights files the worker fetches and checks.
+
 The third is the page itself: tests/dv_browser.mjs on two Standalone
 virtual rigs in Chromium, speech from its fake microphone (A to B and back
 with the callsign shown, MON, ID NOT SENT, off when the rig leaves the voice
-modes).
+modes; then the list of five modes, an over in Mondrian / Mondrian Lite,
+NORA V1 and NORA V2 with callsign and grid, a switch from one mode to
+another, the phone's mode tile, ?m=<id>, the weights kept in the browser).
 """
 
 import json
@@ -33,6 +39,7 @@ import subprocess
 
 import pytest
 
+import test_dv_vocoder_interop as vocoder
 from conftest import PROJECT_ROOT
 from test_dv_interop import (FRAME_S, SPEECH, db, dv_file, events, reference_rx,
                              reference_tx, wav_info)
@@ -48,10 +55,10 @@ def _node(*args, timeout=900):
                           capture_output=True, text=True, timeout=timeout)
 
 
-def _module_is_v2():
+def _module_is_v2(name="rade.wasm"):
     """True when the committed module is the digital voice engine's build
     (it exports wfweb_dv_open), not one from before RADE V2."""
-    wasm = WASM_DIR / "rade.wasm"
+    wasm = WASM_DIR / name
     if not wasm.exists() or not shutil.which("node"):
         return False
     script = ("const fs=require('fs');"
@@ -123,15 +130,82 @@ def test_real_module_against_server_and_reference(tmp_path):
     assert server["tailMs"] == report["tailMs"][:1]
 
 
+def test_committed_vocoder_module_is_the_engine_build():
+    """Mondrian and NORA on the Standalone page need wasm/vocoder.wasm."""
+    if not shutil.which("node"):
+        pytest.skip("node unavailable")
+    assert _module_is_v2("vocoder.wasm"), \
+        "resources/web-standalone/wasm/vocoder.wasm is missing or not the engine's build: run tools/build-vocoder-wasm.sh"
+    # Code only: the networks are fetched as files.
+    assert (WASM_DIR / "vocoder.wasm").stat().st_size < 2_000_000
+
+
+@pytest.mark.parametrize("mode", vocoder.ALL)
+def test_real_vocoder_module_against_server_and_reference(tmp_path, mode):
+    if not _module_is_v2("vocoder.wasm"):
+        pytest.skip("vocoder.wasm is not built (tools/build-vocoder-wasm.sh)")
+    if not SPEECH.exists():
+        pytest.skip(f"no speech sample at {SPEECH}")
+    shutil.copy(SPEECH, tmp_path / "speech.wav")
+    vocoder.reference_tx(mode, tmp_path)        # tmp_path / ref_tx.wav, 8 kHz, K1FM FN30
+
+    r = _node("--real", tmp_path, "--mode", mode)
+    assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-2000:]
+    lines = [l for l in r.stdout.splitlines() if l.startswith("REPORT ")]
+    assert lines, r.stdout[-2000:]
+    report = json.loads(lines[-1][len("REPORT "):])
+    print(json.dumps(report, indent=1))
+
+    # Real time with room to spare on the machine that runs the tests.
+    # Mondrian's receiver is the heaviest of the four (0.23 s per second of
+    # audio on a laptop).
+    assert report["rxOwn"]["cpuPerSecond"] < 0.7, f"decoding takes {report['rxOwn']['cpuPerSecond']:.2f} s per second of audio"
+    assert report["txSecondsPerSecond"] < 0.5, f"encoding takes {report['txSecondsPerSecond']:.2f} s per second of audio"
+
+    spec = vocoder.MODES[mode]
+    # The browser's signal in the server's receiver.
+    ours = tmp_path / "wasm_tx.wav"
+    seconds = wav_info(ours)["seconds"]
+    rx = dv_file(mode, "rx", ours, tmp_path / "server_speech.wav", "--rate", 48000)
+    locks, losses = events(rx, "lock"), events(rx, "lost")
+    assert len(locks) == 1 and locks[0]["t"] < spec["lock_s"], rx["events"]
+    assert len(losses) == 1 and losses[0]["t"] > seconds - 0.6, rx["events"]
+    assert rx["offsetMaxHz"] < 2.0 and rx["snrDb"] > 10.0
+    ids = events(rx, "id")
+    assert ids and all((e["call"], e["grid"]) == ("K1FM", "FN30") for e in ids), rx["events"]
+
+    # ... and in the reference receiver.
+    ref = vocoder.reference_rx(mode, tmp_path, tmp_path / "wasm_tx_8k.wav")
+    assert ref["locks"] == 1, ref
+    assert (ref["call"], ref["grid"]) == ("K1FM", "FN30"), ref
+    assert abs(ref["offset"]) < 2.0 and ref["snr"] > 10.0, ref
+
+    # Same speech, same level and length as the server's transmitter (both
+    # without the mode's TX gain, which the page and the server apply after
+    # the modem), and the same tail to wait for.
+    server = dv_file(mode, "tx", tmp_path / "speech.wav", tmp_path / "server_tx.wav",
+                     "--call", "K1FM", "--grid", "FN30", "--rate", 48000)
+    theirs, mine = wav_info(tmp_path / "server_tx.wav"), wav_info(tmp_path / "wasm_tx_8k.wav")
+    assert abs(db(mine["rms"], theirs["rms"])) < 1.0, f"browser {mine['rms']:.0f} vs server {theirs['rms']:.0f} rms"
+    assert abs(mine["seconds"] - theirs["seconds"]) < 0.05
+    assert server["tailMs"] == report["tailMs"][:1] == [spec["tail_ms"]]
+
+
 def test_dv_browser():
     """Digital voice on the Standalone page, two virtual rigs sharing the
     browser air bus: STARTING then the indicator, an over each way with real
     speech and the callsign shown, the key held for the end of over, MON
     giving the page the channel untouched, ID NOT SENT for a callsign the ID
-    cannot carry, off when the rig goes to CW (dv_browser.mjs).  Needs
-    playwright-core and a Chromium; skipped without them."""
+    cannot carry, off when the rig goes to CW; then the other modes: the
+    MODE grid's list, overs in Mondrian / Mondrian Lite, NORA V1 and NORA V2
+    with callsign and grid, nothing left of the mode before after a switch,
+    the short name on a phone's mode tile, ?m=NORAV1, the weights files
+    downloaded once (dv_browser.mjs).  Needs playwright-core and a Chromium;
+    skipped without them."""
     if not _module_is_v2():
         pytest.skip("rade.wasm is not the RADE V2 build (tools/build-rade-wasm.sh)")
+    if not _module_is_v2("vocoder.wasm"):
+        pytest.skip("vocoder.wasm is not built (tools/build-vocoder-wasm.sh)")
     script = str(PROJECT_ROOT / "tests" / "dv_browser.mjs")
     probe = subprocess.run(["node", script, "--probe"], check=False, capture_output=True, text=True, timeout=60)
     if probe.returncode != 0:

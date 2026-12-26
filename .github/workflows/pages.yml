@@ -33,10 +33,13 @@ jobs:
       - uses: actions/checkout@v4
 
       # ft8ts ships its built dist/ inside the submodule; the build script
-      # copies dist/ft8ts.mjs straight out. rade_c isn't used by the
-      # standalone bundle, so init only the one submodule we need.
-      - name: Init ft8ts submodule
-        run: git submodule update --init --depth 1 resources/ft8ts
+      # copies dist/ft8ts.mjs straight out. The two vocoder submodules hold
+      # the weights files of Mondrian and NORA, which the build script
+      # copies to models/ (their code is the committed wasm/vocoder.wasm).
+      # rade_c isn't used by the standalone bundle (wasm/rade.wasm is
+      # committed), so init only the submodules we need.
+      - name: Init ft8ts and vocoder submodules
+        run: git submodule update --init --depth 1 resources/ft8ts resources/mondrian-vocoder resources/nora-vocoder
 
       - uses: actions/configure-pages@v5
 

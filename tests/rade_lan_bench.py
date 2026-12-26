@@ -11,6 +11,12 @@ over from rig A with real speech as the mic and checks, at rig B:
      (a block takes about 4.5 s), so it shows the over's frames arrived in
      order with none missing.
 
+--mode takes any digital voice mode of the server (RADEV2, MONDRIAN,
+MONDRIANLITE, NORAV1, NORAV2).  The modes of N4IP carry a grid with the
+callsign, and B must show both; NORA V2 sends them in pauses of the voice
+and as the over ends.  --rx-mode puts B in another mode than A (MONDRIAN
+and MONDRIANLITE are one signal).
+
 The virtual rig takes TX audio in any shape, so this cannot show what a
 real IC-705 does with a burst; it shows the paced audio is intact and in
 real time.  A's log has the pacer's own account at the end of each mic
@@ -18,7 +24,7 @@ session ("LAN modem TX - 15.0 s sent in 751 slices, encoder ran dry 0
 time(s)").
 
     scripts/testrig.sh up 2
-    uv run --with websockets --with numpy tests/rade_lan_bench.py
+    uv run --with websockets --with numpy tests/rade_lan_bench.py [--mode NORAV1]
     scripts/testrig.sh down
 
 Speech and not a tone: the encoder is a speech model.
@@ -35,8 +41,14 @@ ap.add_argument('--a', type=int, default=9080, help='web port of the transmittin
 ap.add_argument('--b', type=int, default=9090, help='web port of the receiving rig')
 ap.add_argument('--seconds', type=float, default=12.0)
 ap.add_argument('--call', default='W1AAA')
+ap.add_argument('--grid', default='FN42')
+ap.add_argument('--mode', default='RADEV2', help='digital voice mode of the transmitting rig')
+ap.add_argument('--rx-mode', default='', help='mode of the receiving rig (default: the same)')
 ap.add_argument('--wav', default=os.path.join(HERE, '..', 'resources', 'rade_c', 'wav', 'peter.wav'))
 args = ap.parse_args()
+RX_MODE = args.rx_mode or args.mode
+# RADE V2's ID is the callsign alone.
+GRID = '' if args.mode == 'RADEV2' else args.grid[:4].upper()
 
 
 def tls():
@@ -71,7 +83,8 @@ class Rig:
     def __init__(self, port):
         self.ws = connect(f"wss://127.0.0.1:{port}", ssl=tls(), open_timeout=10, max_size=None)
         self.audio = []          # (monotonic time, int16 array) of 0x02 frames
-        self.calls = []          # station IDs decoded
+        self.calls = []          # station IDs decoded: (callsign, grid)
+        self.status = {}         # the last freedvStatus
         self.stop = threading.Event()
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -92,7 +105,9 @@ class Rig:
                 except ValueError:
                     continue
                 if j.get('type') == 'radeCallsign' and j.get('callsign'):
-                    self.calls.append(j['callsign'])
+                    self.calls.append((j['callsign'], j.get('grid', '')))
+                if j.get('type') == 'freedvStatus':
+                    self.status = j
 
     def send(self, **cmd):
         self.ws.send(json.dumps(cmd))
@@ -136,11 +151,13 @@ def check(ok, msg):
 
 
 a, b = Rig(args.a), Rig(args.b)
-a.send(cmd='setStationCallsign', callsign=args.call, grid='FN42')
-a.send(cmd='setFreeDV', enabled=True, mode='RADEV2')
+a.send(cmd='setStationCallsign', callsign=args.call, grid=args.grid)
+a.send(cmd='setFreeDV', enabled=True, mode=args.mode)
 b.send(cmd='setFreeDV', enabled=False)
 b.send(cmd='enableAudio', value=True)
 time.sleep(2.0)
+check(a.status.get('enabled') is True and a.status.get('freedvMode') == args.mode,
+      f"A is in {args.mode}: {json.dumps({k: a.status.get(k) for k in ('enabled', 'freedvMode', 'freedvIdSent', 'error')})}")
 
 # ---- 1. the modem signal as B's receiver hears it
 b.audio.clear()
@@ -175,18 +192,19 @@ if len(loud):
     check(abs(heard - (t_unkey - t_key)) < 1.0,
           f"over heard for {heard:.2f} s, keyed for {t_unkey - t_key:.2f} s")
 
-# ---- 2. the callsign streamed with the over, B in RADE V2
-b.send(cmd='setFreeDV', enabled=True, mode='RADEV2')
+# ---- 2. the station ID sent with the over, B in the mode
+b.send(cmd='setFreeDV', enabled=True, mode=RX_MODE)
 time.sleep(2.0)
+check(b.status.get('enabled') is True and b.status.get('freedvMode') == RX_MODE, f"B is in {RX_MODE}")
 got = False
 for attempt in range(3):
     b.calls.clear()
     one_over(a, args.seconds)
     time.sleep(1.5)
-    if args.call in b.calls:
+    if (args.call, GRID) in b.calls:
         got = True
         break
-check(got, f"B decoded the callsign {args.call} (attempt {attempt + 1} of 3)")
+check(got, f"B decoded the station ID {args.call} {GRID} (attempt {attempt + 1} of 3; heard {sorted(set(b.calls))})")
 
 a.send(cmd='setFreeDV', enabled=False)
 b.send(cmd='setFreeDV', enabled=False)
