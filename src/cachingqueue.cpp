@@ -584,6 +584,11 @@ void cachingQueue::updateCache(bool reply, queueItem item)
             qDebug(logRig()) << "updateCache: receiver ->" << item.param.value<uchar>() << "(was" << rigState.receiver << ")";
             rigState.receiver = item.param.value<uchar>();
         }
+        if (item.command == funcSelectVFO && item.param.value<vfo_t>() != vfoUnknown) {
+            // The rig said which VFO it is on (Kenwood IF).
+            rigState.vfo = item.param.value<vfo_t>();
+            rigState.vfoMode = (rigState.vfo == vfoMem) ? vfoModeType_t::vfoModeMem : vfoModeType_t::vfoModeVfo;
+        }
     } else {
         // If we are requesting a particular VFO, set our state as the rig will not reply
         if (item.command == funcSelectVFO) {
