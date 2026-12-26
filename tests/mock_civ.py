@@ -111,7 +111,11 @@ class CivRadioBase:
         self.settings = {}      # 1A 05 register (xxyy) -> bytes written
 
         # Radio state
-        self._frequency: int = 14_074_000
+        self._frequency: int = 14_074_000   # the VFO in use
+        # The VFO not in use: None until the two have parted (selected, set),
+        # so that a test which knows one frequency only still sees one.
+        self._other_frequency: int | None = None
+        self._vfo_b = False
         self._mode: int = 0x01  # USB
         self._filter: int = 1
         self._data: int = 0  # DATA-mode byte of the 26 0N slot (0 = off, 1 = DATA)
@@ -312,11 +316,26 @@ class CivRadioBase:
         if cmd == CMD_POWER_CTRL:
             return self.civ_ack(to, frm)   # a read, or a value the mock does not model
 
+        # 07: 00 / 01 pick VFO A / B, A0 copies the VFO in use to the other,
+        # B0 exchanges the two.
+        if cmd == 0x07 and payload[:1] in (b"\x00", b"\x01", b"\xa0", b"\xb0"):
+            other = self._frequency if self._other_frequency is None else self._other_frequency
+            op = payload[0]
+            if op == 0xA0:
+                self._other_frequency = self._frequency
+            elif op == 0xB0 or self._vfo_b != bool(op):
+                self._frequency, self._other_frequency = other, self._frequency
+                if op != 0xB0:
+                    self._vfo_b = bool(op)
+            return self.civ_ack(to, frm)
+
         if cmd == CMD_RX_FREQ:
             receiver = payload[0] if payload else 0
             rest = payload[1:]
             if rest:
-                if len(rest) == 5:
+                if len(rest) == 5 and receiver == 1:
+                    self._other_frequency = bcd_decode_freq(rest)
+                elif len(rest) == 5:
                     self._frequency = bcd_decode_freq(rest)
                 return self.civ_ack(to, frm)
             else:
@@ -324,7 +343,9 @@ class CivRadioBase:
                     return self.civ_frame(to, frm, CMD_RX_FREQ,
                                           data=bytes([receiver, 0xFF]))
                 return self.civ_frame(to, frm, CMD_RX_FREQ,
-                                      data=bytes([receiver]) + bcd_encode_freq(self._frequency))
+                                      data=bytes([receiver]) + bcd_encode_freq(
+                                          self._other_frequency if receiver == 1 and self._other_frequency is not None
+                                          else self._frequency))
 
         if cmd == CMD_RX_MODE:
             receiver = payload[0] if payload else 0

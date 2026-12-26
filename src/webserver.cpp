@@ -2809,6 +2809,9 @@ void webServer::requestVfoUpdate()
             queue->add(priorityImmediate, tA.freqFunc, false, 0);
         if (tA.modeFunc != funcNone)
             queue->add(priorityImmediate, tA.modeFunc, false, 0);
+        // A copy or a swap changes the other VFO too.
+        if (!cmd29 && rigCaps && rigCaps->commands.contains(funcUnselectedFreq))
+            queue->add(priorityImmediate, funcUnselectedFreq, false, 0);
         // On cmd29 rigs also refresh the sub receiver (VFO B).
         if (cmd29) {
             vfoCommandType tB = queue->getVfoCommand(vfoB, 1, false);
@@ -4785,6 +4788,9 @@ QJsonObject webServer::buildInfoJson() const
         info["hasPowerControl"] = rigCaps->commands.contains(funcPowerControl);
         info["powerOnNeedsRemoteJack"] = powerOnNeedsRemoteJack(rigCaps);
         info["hasMainSub"] = rigCaps->hasCommand29;
+        info["hasVfoSwap"] = rigCaps->commands.contains(funcVFOSwapAB) || rigCaps->commands.contains(funcVFOSwapMS);
+        info["hasVfoEqual"] = rigCaps->commands.contains(funcVFOEqualAB) || rigCaps->commands.contains(funcVFOEqualMS);
+        info["hasSplit"] = rigCaps->commands.contains(funcSplitStatus);
         // Repeater duplex: only the rigs whose .rig declares the offset
         // command (IC-705/9700/905/785x) can shift the TX frequency, so the
         // DUP tile follows that capability rather than a model list.

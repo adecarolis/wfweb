@@ -557,7 +557,7 @@ inputs the mic level belongs to), `alcMeter`, `monitor`, `antenna`,
 `freedv*`, `dvReceiver` and reporter state (the digital voice modes; the
 names kept their FreeDV spelling). Likewise `info` says what the rig has:
 `hasCompressor`, `hasCompLevel`, `hasTxBandwidth`, `hasBreakIn`,
-`hasTuner`, `hasDuplex`, and each band's stacking register `bsr`.
+`hasTuner`, `hasDuplex`, `hasSplit`, `hasVfoSwap`, `hasVfoEqual`, and each band's stacking register `bsr`.
 
 ---
 

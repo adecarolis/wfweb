@@ -28,7 +28,7 @@ what you find is what the page needs most:
 | Connection | What the server and the radio are doing, in a sentence; spoken when the connection is lost and back |
 | Shared Station | Sign-in form; the seat in words, with Take, Release, Ask, Withdraw, Hand over and Decline buttons; an Account section with Change password and Sign out; a visitor the station lets in without an account is told what they may do and gets a Sign in button (Cancel puts the form away and they go on listening) |
 | Frequency | Shown as text (`14.074 MHz`); a box to type one (`14.074`, `14074`, `7074k`); tuning step; Tune up and down |
-| VFO | A, B, swap, copy A to B, split |
+| VFO | A, B, swap, make A and B the same, split; only those the radio has, and what is spoken is what the radio reports |
 | Mode and filter | Two lists, the radio's own modes and filters |
 | Transmit | One button: press to transmit, again to receive. Escape always unkeys. 3 minutes at most, as on the standard page |
 | Audio | Receive audio and microphone on and off, volume in this browser |

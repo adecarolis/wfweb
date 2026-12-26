@@ -180,6 +180,10 @@
     // Messages from the server (the same cases as index.html handleMessage)
     // ------------------------------------------------------------------
     function applyCaps(msg) {
+        // Only what this radio can do (a server that does not say shows all).
+        $('swapBtn').hidden = msg.hasVfoSwap === false;
+        $('equalBtn').hidden = msg.hasVfoEqual === false;
+        $('splitBtn').hidden = msg.hasSplit === false;
         if (msg.model) S.model = msg.model;
         if (msg.modes) { S.modes = msg.modes.slice(); renderModes(); }
         if (msg.filters) { S.filters = msg.filters.slice(); renderFilters(); }
@@ -379,12 +383,42 @@
         $('vfoBBtn').setAttribute('aria-pressed', String(S.vfo === 'B'));
         $('splitBtn').setAttribute('aria-pressed', String(S.split));
     }
+    // Say what the radio did, not what it was asked: `happened` looks at the
+    // radio's own report, `late` is said when that has not come in 5 seconds.
+    var vfoTimer = null;
+    function afterVfoCommand(happened, late) {
+        clearInterval(vfoTimer);
+        var end = Date.now() + 5000;
+        vfoTimer = setInterval(function () {
+            var t = happened();
+            if (!t && Date.now() < end) return;
+            clearInterval(vfoTimer);
+            announce(t || late);
+        }, 100);
+    }
     $('vfoABtn').addEventListener('click', function () { send({ cmd: 'selectVFO', value: 'A' }); });
     $('vfoBBtn').addEventListener('click', function () { send({ cmd: 'selectVFO', value: 'B' }); });
-    $('swapBtn').addEventListener('click', function () { if (send({ cmd: 'swapVFO' })) announce('Swapped A and B'); });
-    $('equalBtn').addEventListener('click', function () { if (send({ cmd: 'equalizeVFO' })) announce('Copied A to B'); });
+    $('swapBtn').addEventListener('click', function () {
+        var a = S.vfoA, b = S.vfoB;
+        if (!send({ cmd: 'swapVFO' })) return;
+        afterVfoCommand(function () { return a !== b && S.vfoA === b && S.vfoB === a && 'Swapped A and B'; },
+                        a === b ? 'A and B have the same frequency' : 'The radio has not shown a swap');
+    });
+    $('equalBtn').addEventListener('click', function () {
+        // Icom and Kenwood copy the VFO in use to the other, Yaesu always A to
+        // B: which one kept its frequency tells.
+        var a = S.vfoA, b = S.vfoB;
+        if (!send({ cmd: 'equalizeVFO' })) return;
+        afterVfoCommand(function () {
+            if (a === b || S.vfoA !== S.vfoB) return '';
+            return S.vfoA === a ? 'Copied A to B' : S.vfoB === b ? 'Copied B to A' : '';
+        }, a === b ? 'A and B have the same frequency' : 'The radio has not shown a copy');
+    });
     $('splitBtn').addEventListener('click', function () {
-        if (send({ cmd: 'setSplit', value: !S.split })) announce(S.split ? 'Split off' : 'Split on');
+        var want = !S.split;
+        if (!send({ cmd: 'setSplit', value: want })) return;
+        afterVfoCommand(function () { return S.split === want && (want ? 'Split on' : 'Split off'); },
+                        'The radio has not confirmed split ' + (want ? 'on' : 'off'));
     });
 
     // ------------------------------------------------------------------
