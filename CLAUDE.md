@@ -70,7 +70,7 @@ Standalone build:
 | `audioConverter` | Codec conversion (rig format <-> PCM) |
 | `icomUdpHandler` | LAN UDP transport (3 channels) |
 | `DvModem` | Digital voice modem host: one mode's codec (`DvCodec`), resampling, its own QThread (RADE V2, Mondrian, Mondrian Lite, NORA V1, NORA V2) |
-| `freedvReporter` | Socket.IO client for FreeDV Reporter (qso.freedv.org) |
+| `freedvReporter` | Socket.IO client for FreeDV Reporter (qso.freedv.org); a second instance (`hamdvReporter`) is the station on hamdv.rfcake.com, the map of Mondrian and NORA stations |
 | `resources/rade-text/` | FreeDV's `rade_text` (the callsign channel of RADE V2), vendored unchanged |
 | `direwolfProcessor` | Vendored Direwolf modem (300/1200/9600 baud, AFSK + G3RUH FSK) |
 | `ax25LinkProcessor` | AX.25 connected-mode link state machine (own dispatch thread for DLQ) |
@@ -1594,7 +1594,7 @@ changed.
   `WfDvModes` (`dv-modes.js`, loaded ahead of `urltune.js`) in the pages,
   the recorder and urltune: id, label, a `short` name of at most four
   characters for the phone's mode tile, the spotting service (`reporter`:
-  `freedv`, or `hamdv`, which has no client yet) and the mode's name there,
+  `freedv`, or `hamdv`, each with its own switch) and the mode's name there,
   the fixed TX gain, whether the receiver reports an offset / a tuning hint, whether the
   ID carries a grid, the ADIF `logMode`. **Keep the two copies in step, and
   never test for a mode by name** (`== "RADE"`): ask the table. `RADE` is an
@@ -1729,10 +1729,9 @@ builds. Escher, his third family, is left out (the owner's decision).
   `WFWEB_DV_WITHOUT_RADE` / `WFWEB_DV_WITHOUT_VOCODERS` leave a family out,
   which is how the two WebAssembly modules are split. Table ids `MONDRIAN`,
   `MONDRIANLITE`, `NORAV1`, `NORAV2`; `reporter` `hamdv` with the names
-  `MONDRIAN1`, `NORAV1`, `NORAV2` (phase 3, the hamdv.rfcake.com reporter,
-  is not written: nothing is spotted in these modes, and
-  `dvOnFreedvReporter()` keeps the FreeDV Reporter disconnected while one is
-  on). `logMode` `DIGITALVOICE`.
+  `MONDRIAN1`, `NORAV1`, `NORAV2` (see "The hamdv.rfcake.com reporter"
+  below; `dvOnFreedvReporter()` keeps the FreeDV Reporter disconnected
+  while one of these is on). `logMode` `DIGITALVOICE`.
 - **Tail** (what the unkey waits for): 91 ms for Mondrian / Lite / NORA V1,
   503 ms for NORA V2 (its end-of-over frame). The server's log line
   "end-of-over queued ( 211 ms )" can be one voice frame (120 ms) longer:
@@ -1940,6 +1939,61 @@ builds. Escher, his third family, is left out (the owner's decision).
 - The mode string is the table's (`DvMode::reporterMode`, `"RADEV2"`)
 - `freq_change` carries `sideband` (`"USB"`, `"LSB"`, or `""` off SSB), as
   the FreeDV 3.0 clients send it: `updateSideband()`, fed from the rig's mode
+
+### The hamdv.rfcake.com reporter (#180 phase 3, 2026-12-26)
+The live map of Mondrian and NORA stations. Its protocol is the FreeDV
+Reporter's (`resources/nora-vocoder/docs/reporting.md`,
+`resources/mondrian-vocoder/docs/reporting.md`: read them before changing
+anything here), so `FreeDVReporter` is one client for both, built from a
+`FreeDVReporter::Service` (`freedv()` / `hamdv()`: log name, address, sign-on
+role `report` / `report_wo`, SNR in whole dB / tenths). Server build only.
+- **A switch of its own, off until the operator turns it on**: `setReporter
+  {hamdvEnabled}`, `hamdvReporterEnabled`; the FreeDV Reporter being on is
+  not consent for this map (the map's own rule). The page's box
+  (`#digiHamdvReporterEnable`, `localStorage digiHamdvReporterEnabled`) says
+  the map is public and what it shows. The flag is not in the settings file:
+  like the FreeDV one, the page says it again at connect.
+- **A mode is told to its own service only**: `dvReporter()` is the reporter
+  of the mode that is on (`DvMode::reporter`), never the other. RADE V2
+  never reaches hamdv; Mondrian / NORA never reach the FreeDV Reporter.
+  `dv-modes.js` has the same `reporter` column: the indicator's dot is that
+  service's (`dvReporterOfMode`).
+- `hamdvFollowMode()` is the one place it connects and leaves: signed on
+  while the switch is on, one of its modes is on **and a radio is
+  connected** (`dvOnHamdv()` asks `rigCaps`), gone otherwise; closing the
+  connection is what takes the station off the map. Called from `setFreeDV`,
+  `disableFreeDV`, `setReporter`, `receiveRigCaps` and `applyOnAirCall`. It
+  sends the `tx_report` first: the station appears on the map with it, and a
+  change of mode is told the same way (Mondrian and Mondrian Lite are both
+  `MONDRIAN1`; `updateTx` says nothing twice).
+- **What is heard**: an `rx_report` with an empty callsign as the signal
+  locks, then one a second while in sync (`startReporterSnrTimer`; the
+  FreeDV Reporter keeps its 4 s), with the callsign once this signal's ID
+  is decoded, and one more as an ID arrives after the signal went (NORA V2
+  gives it as the over ends). None while we transmit or for 2 s after
+  (`dvMayReportRx()`, `rigTransmitting` / `dvUnkeyed`). The codec reports a
+  station only when the library's station changes, which is the map's rule
+  for Mondrian and NORA V1 (a second over from the same station is reported
+  without a callsign and the map matches it by frequency).
+- **A refused sign-on** (`44{"message"}`: no locator, a callsign the map
+  does not take) is not tried again until the station changes or the
+  reporter is connected anew (`refusal()`); the page shows the map's words
+  (`hamdvReporterStatus {enabled, state, refused}`), and "needs a callsign
+  and a locator" when there is none to sign on with. The on-air call is
+  what signs on (`applyOnAirCall`), so under `--shared` it follows the seat.
+- The ping watchdog is `pingInterval + pingTimeout` (it was `pingTimeout +
+  5 s`, the FreeDV Reporter's 5 s interval written in; hamdv pings every
+  25 s).
+- **Never try it against the live map** (the map's rule: every test station
+  is on show). `WFWEB_HAMDV_URL` / `WFWEB_FREEDV_REPORTER_URL` name another
+  service; `tests/mock_reporter.py` is one, and `tests/conftest.py` points
+  both at a closed port for every server a test starts.
+  `tests/test_hamdv_reporter.py` (LAN mock rig, both services stood in: no
+  report without the switch, the sign-on, frequency, key, mode names, ping,
+  each mode to its own service, leaving, a lost connection, a refusal) and
+  `tests/rade_lan_bench.py --reporter PORT` on the two-rig bench for what
+  is heard (all five modes passed, 2026-12-26). **Not proven**: wfweb has
+  never signed on to the live map.
 
 ### Web UI Command Flow
 - `enableMic` — mic on/off (ALSA setup/teardown, DATA MOD switch)

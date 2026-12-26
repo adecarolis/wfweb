@@ -353,6 +353,10 @@ def test_mode_tables_agree():
     js = (PROJECT_ROOT / "resources" / "web-shared" / "dv-modes.js").read_text()
     pages = {i: float(g) for i, g in re.findall(r"\{\s*id:\s*'(\w+)'[^}]*?txGain:\s*([\d.]+)", js, re.S)}
     assert server == pages, f"server {server}\npages  {pages}"
+    # ... and the same spotting service: the page's reporter dot follows it.
+    service = dict(re.findall(r'\{\s*"(\w+)",\s*"[^"]+",\s*"(\w*)"', cpp))
+    told = dict(re.findall(r"\{\s*id:\s*'(\w+)',\s*reporter:\s*'(\w*)'", js))
+    assert service == told, f"server {service}\npages  {told}"
     assert set(ALL) < set(server)
     for i in re.findall(r"short:\s*'([^']*)'", js):
         assert 0 < len(i) <= 4, f"short name {i!r} is longer than the phone's mode tile holds"

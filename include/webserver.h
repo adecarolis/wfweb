@@ -214,6 +214,7 @@ private slots:
     void onDvTxIdStatus(bool sent);
     void onReporterStateChanged(int state);
     void onPskReporterStateChanged(int state);
+    void onHamdvReporterStateChanged(int state);
     void drainFreeDVTxBuffer();
     void modemLanTxDrain();
     void usbTxPump();
@@ -497,6 +498,7 @@ private:
     // state distinguishes "waiting" (checkbox on but the matching mode isn't
     // active) from "connecting" (actually trying to reach the server).
     void notifyFreedvReporterStatus();
+    void notifyHamdvReporterStatus();
     void notifyPskReporterStatus();
     void sendBinaryToAll(const QByteArray &data);
     void sendBinaryToAudioClients(const QByteArray &data);
@@ -888,6 +890,7 @@ private:
 
     // Spot reporters
     FreeDVReporter *freedvReporter = nullptr;
+    FreeDVReporter *hamdvReporter = nullptr;    // hamdv.rfcake.com: Mondrian and NORA
     PskReporter *pskReporter = nullptr;
     QString reporterCallsign;
     QString reporterGrid;
@@ -930,6 +933,7 @@ private:
     QString contestActive_;             // session id, empty = the station log
     mutable QHash<QString, QSharedPointer<Logbook>> contestLogs_;   // opened on first use
     bool reporterEnabled = false;       // FreeDV Reporter toggle
+    bool hamdvReporterEnabled = false;  // hamdv.rfcake.com toggle: its own consent, never implied by the other
     bool pskReporterEnabled = false;    // pskreporter.info toggle (FT8/FT4)
     bool digiActive = false;            // browser DIGI panel open (FT8/FT4)
     QString digiMode = QStringLiteral("FT8");
@@ -946,6 +950,13 @@ private:
     // reported to its own service and never to another (DvMode::reporter):
     // the reporter connects, and is told anything, only while this is true.
     bool dvOnFreedvReporter() const;
+    bool dvOnHamdv() const;                     // a Mondrian / NORA mode is on and a rig is connected
+    FreeDVReporter *dvReporter() const;         // the reporter of the mode that is on, or nullptr
+    bool dvMayReportRx() const;
+    void seedDvReporter(FreeDVReporter *r);     // station, frequency and sideband as they are now
+    void hamdvFollowMode();
+    bool rigTransmitting = false;               // the rig's own TX state, as last read
+    QElapsedTimer dvUnkeyed;                    // since the last unkey
     void setDvRxStation(const QString &callsign, const QString &grid);
     void dvKeepStationAWhile();                 // the station shown goes in 10 s
     QTimer *dvCallsignClearTimer = nullptr;     // clears the station a while after its over

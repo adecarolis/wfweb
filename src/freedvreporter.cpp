@@ -6,8 +6,33 @@
 #include <QJsonArray>
 #include <QUrl>
 
+// A test names its own service in WFWEB_FREEDV_REPORTER_URL / WFWEB_HAMDV_URL:
+// nobody is to try a program against the live maps, where every test station
+// would be on show.
+FreeDVReporter::Service FreeDVReporter::freedv()
+{
+    QString url = qEnvironmentVariable("WFWEB_FREEDV_REPORTER_URL");
+    if (url.isEmpty())
+        url = QStringLiteral("ws://qso.freedv.org:80/socket.io/?EIO=4&transport=websocket");
+    return { QStringLiteral("FreeDVReporter"), url, QStringLiteral("report"), true };
+}
+
+// The map of Mondrian and NORA stations (resources/*-vocoder/docs/reporting.md).
+FreeDVReporter::Service FreeDVReporter::hamdv()
+{
+    QString url = qEnvironmentVariable("WFWEB_HAMDV_URL");
+    if (url.isEmpty())
+        url = QStringLiteral("wss://hamdv.rfcake.com/socket.io/?EIO=4&transport=websocket");
+    return { QStringLiteral("HamDV reporter"), url, QStringLiteral("report_wo"), false };
+}
+
 FreeDVReporter::FreeDVReporter(QObject *parent)
-    : SpotReporter(parent)
+    : FreeDVReporter(freedv(), parent)
+{
+}
+
+FreeDVReporter::FreeDVReporter(const Service &service, QObject *parent)
+    : SpotReporter(parent), service_(service)
 {
     socket_ = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
     connect(socket_, &QWebSocket::connected, this, &FreeDVReporter::onWsConnected);
@@ -41,8 +66,8 @@ void FreeDVReporter::setStation(const QString &callsign, const QString &grid)
     callsign_ = callsign;
     grid_ = grid;
 
-    // If connected with different credentials, reconnect
-    if (changed && state_ == Connected) {
+    // Signed on, or refused, as another station: sign on again as this one
+    if (changed && (state_ == Connected || !refusal_.isEmpty())) {
         disconnectFromService();
         connectToService();
     }
@@ -51,7 +76,7 @@ void FreeDVReporter::setStation(const QString &callsign, const QString &grid)
 void FreeDVReporter::connectToService()
 {
     if (callsign_.isEmpty() || grid_.isEmpty()) {
-        qWarning() << "FreeDVReporter: cannot connect without callsign and grid";
+        qWarning().noquote() << tag() << "cannot connect without callsign and grid";
         return;
     }
     if (state_ == Connected || state_ == Connecting)
@@ -60,16 +85,11 @@ void FreeDVReporter::connectToService()
     intentionalDisconnect_ = false;
     reconnectDelay_ = 2000;
     fullyConnected_ = false;
+    refusal_.clear();
     setState(Connecting);
 
-    QUrl url;
-    url.setScheme("ws");
-    url.setHost(DEFAULT_HOST);
-    url.setPort(DEFAULT_PORT);
-    url.setPath("/socket.io/");
-    url.setQuery("EIO=4&transport=websocket");
-
-    qInfo() << "FreeDVReporter: connecting to" << url.toString();
+    const QUrl url(service_.url);
+    qInfo().noquote() << tag() << "connecting to" << url.toString();
     socket_->open(url);
 }
 
@@ -77,6 +97,7 @@ void FreeDVReporter::disconnectFromService()
 {
     intentionalDisconnect_ = true;
     fullyConnected_ = false;
+    refusal_.clear();
     reconnectTimer_->stop();
     pingTimer_->stop();
     freqDebounceTimer_->stop();
@@ -116,6 +137,8 @@ void FreeDVReporter::emitFreq()
 
 void FreeDVReporter::updateTx(const QString &mode, bool transmitting)
 {
+    // Told already: the web server says it again on every page that connects.
+    if (fullyConnected_ && mode == lastMode_ && transmitting == lastTx_) return;
     lastMode_ = mode;
     lastTx_ = transmitting;
 
@@ -129,18 +152,25 @@ void FreeDVReporter::updateTx(const QString &mode, bool transmitting)
 
 void FreeDVReporter::updateRxSpot(const QString &callsign, const QString &mode, int snr)
 {
+    updateRxReport(callsign, mode, snr);
+}
+
+// The FreeDV Reporter takes whole dB; the other map a tenth.
+void FreeDVReporter::updateRxReport(const QString &callsign, const QString &mode, double snr)
+{
     if (!fullyConnected_) {
-        qInfo() << "FreeDVReporter: rx_report skipped (not connected), callsign=" << callsign;
+        qInfo().noquote() << tag() << "rx_report skipped (not connected), callsign=" << callsign;
         return;
     }
 
     QJsonObject data;
     data["callsign"] = callsign;
     data["mode"] = reporterModeName(mode);
-    data["snr"] = snr;
+    if (service_.wholeDbSnr) data["snr"] = (int)snr;
+    else                     data["snr"] = qRound(snr * 10.0) / 10.0;
     sioEmit("rx_report", data);
-    qInfo() << "FreeDVReporter: sent rx_report callsign=" << callsign
-            << "mode=" << reporterModeName(mode) << "snr=" << snr;
+    qInfo().noquote() << tag() << "sent rx_report callsign=" << callsign
+                      << "mode=" << reporterModeName(mode) << "snr=" << data["snr"].toDouble();
 }
 
 // The caller hands over the mode under the service's own name
@@ -164,7 +194,7 @@ void FreeDVReporter::setMessage(const QString &message)
 
 void FreeDVReporter::onWsConnected()
 {
-    qInfo() << "FreeDVReporter: WebSocket connected, awaiting Engine.IO open";
+    qInfo().noquote() << tag() << "WebSocket connected, awaiting Engine.IO open";
     // Wait for Engine.IO open packet (type 0)
 }
 
@@ -173,8 +203,11 @@ void FreeDVReporter::onWsDisconnected()
     pingTimer_->stop();
     fullyConnected_ = false;
 
-    if (!intentionalDisconnect_) {
-        qWarning() << "FreeDVReporter: disconnected unexpectedly";
+    if (!refusal_.isEmpty()) {
+        // Refused: signing on again as the same station would be refused again.
+        setState(Error);
+    } else if (!intentionalDisconnect_) {
+        qWarning().noquote() << tag() << "disconnected unexpectedly";
         setState(Error);
         scheduleReconnect();
     } else {
@@ -196,15 +229,17 @@ void FreeDVReporter::onWsTextMessage(const QString &message)
             QJsonObject obj = doc.object();
             int pingInterval = obj["pingInterval"].toInt(5000);
             pingTimeout_ = obj["pingTimeout"].toInt(20000);
-            Q_UNUSED(pingInterval);
-            // Start ping watchdog — server should ping within pingInterval + pingTimeout
-            pingTimer_->setInterval(pingTimeout_ + 5000);
+            // Ping watchdog: the server pings every pingInterval, so the next
+            // one is due within pingInterval + pingTimeout.  (pingTimeout + 5 s
+            // was the FreeDV Reporter's 5 s interval written in; the other
+            // map pings every 25 s.)
+            pingTimer_->setInterval(pingInterval + pingTimeout_);
             pingTimer_->start();
         }
 
         // Send Socket.IO namespace connect with auth
         QJsonObject auth;
-        auth["role"] = "report";
+        auth["role"] = service_.role;
         auth["callsign"] = callsign_;
         auth["grid_square"] = grid_;
         auth["version"] = QString("wfweb %1").arg(
@@ -224,7 +259,7 @@ void FreeDVReporter::onWsTextMessage(const QString &message)
         QString connectMsg = "40" + QString::fromUtf8(
             QJsonDocument(auth).toJson(QJsonDocument::Compact));
         socket_->sendTextMessage(connectMsg);
-        qInfo() << "FreeDVReporter: sent auth for" << callsign_;
+        qInfo().noquote() << tag() << "sent auth for" << callsign_;
         break;
     }
     case '2':
@@ -243,7 +278,7 @@ void FreeDVReporter::onWsTextMessage(const QString &message)
 
         if (sioType == '0') {
             // Socket.IO connect ACK: 40{"sid":"..."}
-            qInfo() << "FreeDVReporter: namespace connected";
+            qInfo().noquote() << tag() << "namespace connected";
             // The server will send events now; connection_successful comes as a 42 event
         }
         else if (sioType == '2') {
@@ -255,8 +290,8 @@ void FreeDVReporter::onWsTextMessage(const QString &message)
                 QString event = arr.at(0).toString();
 
                 if (event == "connection_successful") {
-                    qInfo() << "FreeDVReporter: connection successful, reporting as"
-                            << callsign_ << grid_;
+                    qInfo().noquote() << tag() << "connection successful, reporting as"
+                                      << callsign_ << grid_;
                     fullyConnected_ = true;
                     reconnectDelay_ = 2000; // reset backoff on success
                     setState(Connected);
@@ -265,11 +300,25 @@ void FreeDVReporter::onWsTextMessage(const QString &message)
                 // Other events (new_connection, freq_change, etc.) ignored for now
             }
         }
+        else if (sioType == '4') {
+            // Socket.IO connect error: 44{"message":"..."}.  The sign-on was
+            // refused (no locator, a callsign the service does not take) and
+            // the server closes the connection.
+            const QJsonObject obj = QJsonDocument::fromJson(message.mid(2).toUtf8()).object();
+            refusal_ = obj.value("message").toString().simplified().left(200);
+            if (refusal_.isEmpty()) refusal_ = QStringLiteral("sign-on refused");
+            qWarning().noquote() << tag() << "refused the sign-on of" << callsign_ << grid_
+                                 << ":" << refusal_;
+            fullyConnected_ = false;
+            reconnectTimer_->stop();
+            setState(Error);
+            socket_->close();
+        }
         break;
     }
     case '1':
         // Engine.IO close
-        qInfo() << "FreeDVReporter: server closed connection";
+        qInfo().noquote() << tag() << "server closed connection";
         socket_->close();
         break;
     default:
@@ -280,8 +329,8 @@ void FreeDVReporter::onWsTextMessage(const QString &message)
 void FreeDVReporter::onWsError(QAbstractSocket::SocketError error)
 {
     Q_UNUSED(error);
-    qWarning() << "FreeDVReporter: WebSocket error:" << socket_->errorString();
-    if (state_ != Disconnected) {
+    qWarning().noquote() << tag() << "WebSocket error:" << socket_->errorString();
+    if (state_ != Disconnected && refusal_.isEmpty()) {
         setState(Error);
         scheduleReconnect();
     }
@@ -289,7 +338,7 @@ void FreeDVReporter::onWsError(QAbstractSocket::SocketError error)
 
 void FreeDVReporter::onPingTimeout()
 {
-    qWarning() << "FreeDVReporter: ping timeout, reconnecting";
+    qWarning().noquote() << tag() << "ping timeout, reconnecting";
     fullyConnected_ = false;
     socket_->close();
     // onWsDisconnected will trigger reconnect
@@ -298,7 +347,7 @@ void FreeDVReporter::onPingTimeout()
 void FreeDVReporter::onReconnectTimer()
 {
     if (intentionalDisconnect_) return;
-    qInfo() << "FreeDVReporter: attempting reconnect (delay was" << reconnectDelay_ << "ms)";
+    qInfo().noquote() << tag() << "attempting reconnect (delay was" << reconnectDelay_ << "ms)";
     connectToService();
 }
 

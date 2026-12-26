@@ -631,6 +631,7 @@ static bool powerOnNeedsRemoteJack(const rigCapabilities *caps)
 void webServer::receiveRigCaps(rigCapabilities *caps)
 {
     rigCaps = caps;
+    if (hamdvReporter) hamdvFollowMode();   // on its map only while a radio is connected
     tunerRejected = false;   // new rig, new evidence
     agcModeSeen = -1;
     // Each rig keeps its own local channel list, so swapping radios doesn't
@@ -2819,6 +2820,8 @@ void webServer::requestVfoUpdate()
     });
 }
 
+static QString reporterDisplayState(SpotReporter::State s, bool enabled, bool modeActive);
+
 // The sideband as the FreeDV reporter wants it: "" on anything but SSB.
 static QString reporterSideband(const modeInfo &m)
 {
@@ -2874,6 +2877,7 @@ void webServer::disableFreeDV()
     // Reporter checkbox may still be on — flip the displayed state from
     // "connected" to "waiting" so the UI stops looking active.
     notifyFreedvReporterStatus();
+    hamdvFollowMode();
     qInfo() << "Web: digital voice off";
 }
 
@@ -4117,6 +4121,7 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             // Even without a connect, flip "waiting" → "connecting" / "connected"
             // (or back the other way for disable) for the UI right away.
             notifyFreedvReporterStatus();
+            hamdvFollowMode();
         } else {
             disableFreeDV();
         }
@@ -4576,20 +4581,7 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
                 connect(freedvReporter, &FreeDVReporter::stateChanged,
                         this, &webServer::onReporterStateChanged);
             }
-            freedvReporter->setStation(onAirCall(), reporterGrid);
-
-            // Seed reporter with current frequency from cache
-            if (queue) {
-                vfoCommandType t = queue->getVfoCommand(vfoA, 0, false);
-                cacheItem freqCache = queue->getCache(t.freqFunc, 0);
-                if (freqCache.value.isValid()) {
-                    freqt f = freqCache.value.value<freqt>();
-                    if (f.Hz > 0) freedvReporter->updateFrequency(f.Hz);
-                }
-                cacheItem modeCache = queue->getCache(t.modeFunc, 0);
-                if (modeCache.value.isValid())
-                    freedvReporter->updateSideband(reporterSideband(modeCache.value.value<modeInfo>()));
-            }
+            seedDvReporter(freedvReporter);
 
             // Only connect while a mode the FreeDV Reporter knows is on
             if (dvOnFreedvReporter()) {
@@ -4600,6 +4592,23 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             if (freedvReporter)
                 freedvReporter->disconnectFromService();
         }
+
+        // ---- hamdv.rfcake.com (Mondrian, NORA) ----
+        // A switch of its own: that map is public, and the FreeDV Reporter
+        // being on is not the operator's word for it.
+        const bool wantHamdv = cmd["hamdvEnabled"].toBool();
+        if (wantHamdv != hamdvReporterEnabled)
+            qInfo().noquote() << "Web: reporting to hamdv.rfcake.com" << (wantHamdv ? "on" : "off");
+        hamdvReporterEnabled = wantHamdv;
+        if (hamdvReporterEnabled) {
+            if (!hamdvReporter) {
+                hamdvReporter = new FreeDVReporter(FreeDVReporter::hamdv(), this);
+                connect(hamdvReporter, &FreeDVReporter::stateChanged,
+                        this, &webServer::onHamdvReporterStateChanged);
+            }
+            seedDvReporter(hamdvReporter);
+        }
+        hamdvFollowMode();
 
         // ---- PSK Reporter (FT8/FT4) ----
         pskReporterEnabled = wantPsk;
@@ -5120,6 +5129,10 @@ QJsonObject webServer::buildStatusJson()
         int s = static_cast<int>(freedvReporter->state());
         status["reporterState"] = QString(reporterStateNames[qBound(0, s, 3)]);
     }
+    status["hamdvReporterEnabled"] = hamdvReporterEnabled;
+    status["hamdvReporterState"] = reporterDisplayState(
+        hamdvReporter ? hamdvReporter->state() : SpotReporter::Disconnected,
+        hamdvReporterEnabled, dvOnHamdv());
     status["pskReporterEnabled"] = pskReporterEnabled;
     if (pskReporter) {
         int s = static_cast<int>(pskReporter->state());
@@ -5383,6 +5396,7 @@ void webServer::receiveCache(cacheItem item)
             update["frequency"] = hz;
             // Reporters keep the last real frequency while the rig has none.
             if (f.Hz && freedvReporter) freedvReporter->updateFrequency(f.Hz);
+            if (f.Hz && hamdvReporter) hamdvReporter->updateFrequency(f.Hz);
             if (f.Hz && pskReporter) pskReporter->updateFrequency(f.Hz);
         }
         break;
@@ -5450,6 +5464,7 @@ void webServer::receiveCache(cacheItem item)
         update["mode"] = modeJson(m);
         update["filter"] = filterJson(m);
         if (freedvReporter) freedvReporter->updateSideband(reporterSideband(m));
+        if (hamdvReporter) hamdvReporter->updateSideband(reporterSideband(m));
         // FreeDV/RADE only makes sense on voice-carrying modes. If the rig
         // (or the user) switches to CW/RTTY/PSK/etc, tear it down so it
         // doesn't keep trying to decode/encode through a non-audio modem.
@@ -5488,8 +5503,10 @@ void webServer::receiveCache(cacheItem item)
         break;
     case funcTransceiverStatus:
         update["transmitting"] = item.value.toBool();
-        if (freedvReporter && dvOnFreedvReporter())
-            freedvReporter->updateTx(dvReporterMode(), item.value.toBool());
+        rigTransmitting = item.value.toBool();
+        if (!rigTransmitting) dvUnkeyed.start();
+        if (FreeDVReporter *r = dvReporter())
+            r->updateTx(dvReporterMode(), rigTransmitting);
         break;
     case funcAfGain:
         update["afGain"] = item.value.toInt();
@@ -6989,6 +7006,62 @@ bool webServer::dvOnFreedvReporter() const
     return freedvEnabled && m && qstrcmp(m->reporter, "freedv") == 0;
 }
 
+// Mondrian and NORA are reported to another map than FreeDV's, and only
+// while a radio is connected.
+bool webServer::dvOnHamdv() const
+{
+    const DvMode *m = dvMode();
+    return freedvEnabled && rigCaps && m && qstrcmp(m->reporter, "hamdv") == 0;
+}
+
+// The reporter of the mode that is on.  Never the other one: a mode is told
+// to its own service only.
+FreeDVReporter *webServer::dvReporter() const
+{
+    if (dvOnFreedvReporter()) return freedvReporter;
+    if (dvOnHamdv() && hamdvReporterEnabled) return hamdvReporter;
+    return nullptr;
+}
+
+// hamdv's rule: nothing heard is reported while we transmit, nor for 2 s
+// after.  The FreeDV Reporter has no such rule and is left as it was.
+bool webServer::dvMayReportRx() const
+{
+    if (!dvOnHamdv()) return true;
+    return !rigTransmitting && (!dvUnkeyed.isValid() || dvUnkeyed.elapsed() >= 2000);
+}
+
+void webServer::seedDvReporter(FreeDVReporter *r)
+{
+    r->setStation(onAirCall(), reporterGrid);
+    if (!queue) return;
+    vfoCommandType t = queue->getVfoCommand(vfoA, 0, false);
+    cacheItem freqCache = queue->getCache(t.freqFunc, 0);
+    if (freqCache.value.isValid()) {
+        freqt f = freqCache.value.value<freqt>();
+        if (f.Hz > 0) r->updateFrequency(f.Hz);
+    }
+    cacheItem modeCache = queue->getCache(t.modeFunc, 0);
+    if (modeCache.value.isValid())
+        r->updateSideband(reporterSideband(modeCache.value.value<modeInfo>()));
+}
+
+// The station is on hamdv's map while the operator has switched the
+// reporting on, one of its modes is on and a radio is connected; closing the
+// connection is what takes it off.
+void webServer::hamdvFollowMode()
+{
+    if (hamdvReporter && hamdvReporterEnabled && dvOnHamdv()) {
+        // The station appears with its first tx_report, and a change from
+        // one mode to another is told the same way.
+        hamdvReporter->updateTx(dvReporterMode(), rigTransmitting);
+        hamdvReporter->connectToService();
+    } else if (hamdvReporter) {
+        hamdvReporter->disconnectFromService();
+    }
+    notifyHamdvReporterStatus();
+}
+
 void webServer::onDvRxReady(audioPacket audio)
 {
     if (rxConverter) {
@@ -7139,11 +7212,11 @@ void webServer::onDvStats(float snr, bool sync, float freqOffset, int mistune)
         dvKeepStationAWhile();
     }
 
-    if (freedvReporter && dvOnFreedvReporter()) {
+    if (FreeDVReporter *r = dvReporter()) {
         if (sync) {
             // Sync acquired: send immediate report, start periodic updates
             lastReportedCallsign.clear();
-            freedvReporter->updateRxSpot(QString(), dvReporterMode(), (int)snr);
+            if (dvMayReportRx()) r->updateRxReport(QString(), dvReporterMode(), snr);
             startReporterSnrTimer();
         } else {
             // Sync lost: stop periodic updates
@@ -7191,9 +7264,12 @@ void webServer::onDvRxCallsign(const QString &callsign, const QString &grid)
     setDvRxStation(callsign, grid);
     if (!freedvSync) dvKeepStationAWhile();
 
+    // Told as it arrives, also when the signal has just gone: NORA V2 gives
+    // the callsign as the over ends, and without this report the map never
+    // learns who was heard.
     lastReportedCallsign = callsign;
-    if (freedvReporter && dvOnFreedvReporter())
-        freedvReporter->updateRxSpot(callsign, dvReporterMode(), (int)freedvSNR);
+    if (FreeDVReporter *r = dvReporter())
+        if (dvMayReportRx()) r->updateRxReport(callsign, dvReporterMode(), freedvSNR);
 }
 
 void webServer::onDvTxIdStatus(bool sent)
@@ -7230,6 +7306,24 @@ void webServer::notifyFreedvReporterStatus()
     sendJsonToAll(notify);
 }
 
+void webServer::notifyHamdvReporterStatus()
+{
+    SpotReporter::State s = hamdvReporter ? hamdvReporter->state()
+                                          : SpotReporter::Disconnected;
+    QJsonObject notify;
+    notify["type"] = "hamdvReporterStatus";
+    notify["enabled"] = hamdvReporterEnabled;
+    notify["state"] = reporterDisplayState(s, hamdvReporterEnabled, dvOnHamdv());
+    // Why the map would not take the station: no locator, or its own word.
+    if (hamdvReporterEnabled && dvOnHamdv()) {
+        if (onAirCall().isEmpty() || reporterGrid.isEmpty())
+            notify["refused"] = QStringLiteral("needs a callsign and a locator");
+        else if (hamdvReporter && !hamdvReporter->refusal().isEmpty())
+            notify["refused"] = hamdvReporter->refusal();
+    }
+    sendJsonToAll(notify);
+}
+
 void webServer::notifyPskReporterStatus()
 {
     SpotReporter::State s = pskReporter ? pskReporter->state()
@@ -7251,17 +7345,24 @@ void webServer::onPskReporterStateChanged(int /*state*/)
     notifyPskReporterStatus();
 }
 
+void webServer::onHamdvReporterStateChanged(int /*state*/)
+{
+    notifyHamdvReporterStatus();
+}
+
 void webServer::startReporterSnrTimer()
 {
     if (!reporterSnrTimer) {
         reporterSnrTimer = new QTimer(this);
-        reporterSnrTimer->setInterval(4000);
         connect(reporterSnrTimer, &QTimer::timeout, this, [this]() {
-            if (freedvReporter && freedvSync && dvOnFreedvReporter())
-                freedvReporter->updateRxSpot(lastReportedCallsign, dvReporterMode(), (int)freedvSNR);
+            FreeDVReporter *r = dvReporter();
+            if (r && freedvSync && dvMayReportRx())
+                r->updateRxReport(lastReportedCallsign, dvReporterMode(), freedvSNR);
         });
     }
-    reporterSnrTimer->start();
+    // hamdv asks for a report about once a second; the FreeDV Reporter gets
+    // one every four, as before.
+    reporterSnrTimer->start(dvOnHamdv() ? 1000 : 4000);
 }
 
 void webServer::stopReporterSnrTimer()
@@ -8227,6 +8328,11 @@ void webServer::applyOnAirCall(bool stationChanged)
         QMetaObject::invokeMethod(dvModem, "setTxId", Qt::QueuedConnection,
                                   Q_ARG(QString, call), Q_ARG(QString, reporterGrid));
     if (freedvReporter) freedvReporter->setStation(call, reporterGrid);
+    if (hamdvReporter) {
+        // A station that had no locator, or was refused, signs on now.
+        hamdvReporter->setStation(call, reporterGrid);
+        hamdvFollowMode();
+    }
     if (pskReporter)    pskReporter->setStation(call, reporterGrid);
     if (stationChanged || moved)
         sendJsonToAll(stationJson());

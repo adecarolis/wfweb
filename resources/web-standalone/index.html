@@ -2996,6 +2996,14 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
             </div>
             <div class="digi-settings-field" style="margin-top:6px">
                 <label style="display:flex;align-items:center;gap:6px;color:#8cf;font-size:12px;cursor:pointer">
+                    <input type="checkbox" id="digiHamdvReporterEnable">
+                    <span>hamdv.rfcake.com map (Mondrian, NORA)</span>
+                </label>
+                <span id="digiHamdvReporterStatus" style="font-size:10px;color:#556;margin-left:8px"></span>
+                <div style="font-size:10px;color:#778;margin:2px 0 0 22px">A public map: it shows your callsign, locator and frequency, and the stations you hear.</div>
+            </div>
+            <div class="digi-settings-field" style="margin-top:6px">
+                <label style="display:flex;align-items:center;gap:6px;color:#8cf;font-size:12px;cursor:pointer">
                     <input type="checkbox" id="digiPskReporterEnable">
                     <span>pskreporter.info Reporter (FT8/FT4)</span>
                 </label>
@@ -3419,6 +3427,8 @@ var freedvMistune = 0;         // +1 / -1: a signal is there, too high / too low
 var freedvIdSent = true;       // false: our callsign does not fit the mode's station ID
 var reporterEnabled = false;
 var reporterState = '';
+var hamdvReporterEnabled = false;   // hamdv.rfcake.com, the map of Mondrian and NORA stations
+var hamdvReporterState = '';
 var radeRxCallsign = '';      // station the DV receiver is hearing
 var radeRxGrid = '';
 
@@ -4020,6 +4030,8 @@ function handleMessage(msg) {
             if (msg.freedv !== undefined) updateFreeDVStatus(msg);
             if (msg.reporterEnabled !== undefined) { reporterEnabled = msg.reporterEnabled; var rcb = document.getElementById('digiReporterEnable'); if (rcb) rcb.checked = reporterEnabled; }
             if (msg.reporterState !== undefined) reporterState = msg.reporterState;
+            if (msg.hamdvReporterEnabled !== undefined)
+                updateHamdvReporterStatus({ enabled: msg.hamdvReporterEnabled, state: msg.hamdvReporterState });
             break;
         case 'lanStatus':
             updateLanStatus(!!msg.isLan, !!msg.lanConnected);
@@ -4104,6 +4116,9 @@ function handleMessage(msg) {
             break;
         case 'pskReporterStatus':
             updatePskReporterStatus(msg);
+            break;
+        case 'hamdvReporterStatus':
+            updateHamdvReporterStatus(msg);
             break;
         case 'radeCallsign':
             radeRxCallsign = msg.callsign || '';
@@ -8061,10 +8076,12 @@ function updateFreeDVStatus(msg) {
         var tuneText = dvMistuneText();
         var foHtml = '<span id="freedvFoEl" style="width:92px; display:inline-block; text-align:right;' + (tuneText ? ' color:#fa0;' : '') + '">'
             + (tuneText || ((dvMode && dvMode.hasFreqOffset) ? ('FO ' + freedvFreqOffset.toFixed(1)) : '')) + '</span>';
+        // The dot is the reporter of this mode's own service.
         var rptDot = '';
-        if (reporterEnabled) {
-            var rc = reporterState === 'connected' ? '#0c6' : reporterState === 'error' ? '#f44' : '#fa0';
-            rptDot = '<span style="width:6px;height:6px;border-radius:50%;background:' + rc + ';display:inline-block" title="Reporter: ' + (reporterState || 'off') + '"></span>';
+        var rpt = dvReporterOfMode(dvMode);
+        if (rpt.enabled) {
+            var rc = rpt.state === 'connected' ? '#0c6' : rpt.state === 'error' ? '#f44' : '#fa0';
+            rptDot = '<span style="width:6px;height:6px;border-radius:50%;background:' + rc + ';display:inline-block" title="' + rpt.name + ': ' + (rpt.state || 'off') + '"></span>';
         }
         // The station being heard: its ID comes during the over and stays
         // for as long as the signal does.
@@ -10618,13 +10635,34 @@ function sendReporterConfig() {
     if (!window.WfwebReporters || !window.WfwebReporters.available) return;
     var fdvCb = document.getElementById('digiReporterEnable');
     var pskCb = document.getElementById('digiPskReporterEnable');
+    var hamdvCb = document.getElementById('digiHamdvReporterEnable');
     send({
         cmd: 'setReporter',
         freedvEnabled: !!(fdvCb && fdvCb.checked),
+        hamdvEnabled: !!(hamdvCb && hamdvCb.checked),
         pskEnabled: !!(pskCb && pskCb.checked),
         callsign: getMyCall(),
         grid: getMyGrid()
     });
+}
+// Which reporter a digital voice mode is told to, and how it stands.
+function dvReporterOfMode(mode) {
+    if (mode && mode.reporter === 'hamdv')
+        return { name: 'hamdv.rfcake.com', enabled: hamdvReporterEnabled, state: hamdvReporterState };
+    return { name: 'FreeDV Reporter', enabled: reporterEnabled, state: reporterState };
+}
+function updateHamdvReporterStatus(msg) {
+    if (msg.enabled !== undefined) hamdvReporterEnabled = msg.enabled;
+    if (msg.state !== undefined) hamdvReporterState = msg.state;
+    var cb = document.getElementById('digiHamdvReporterEnable');
+    var st = document.getElementById('digiHamdvReporterStatus');
+    if (cb && msg.enabled !== undefined) cb.checked = msg.enabled;
+    if (st && msg.state !== undefined) {
+        st.textContent = msg.state === 'waiting' ? 'waiting for Mondrian or NORA'
+                       : msg.refused ? 'not on the map: ' + msg.refused : msg.state;
+        st.style.color = reporterStateColor(msg.refused ? 'error' : msg.state);
+    }
+    if (freedvEnabled) updateFreeDVStatus({});
 }
 function reporterStateColor(state) {
     if (state === 'connected') return '#0c6';
@@ -10705,6 +10743,16 @@ function initReporter() {
         try { cb.checked = localStorage.getItem('digiReporterEnabled') === '1'; } catch(e) {}
         cb.addEventListener('change', function() {
             try { localStorage.setItem('digiReporterEnabled', this.checked ? '1' : '0'); } catch(e) {}
+            sendReporterConfig();
+        });
+    }
+    // Off until switched on here: the FreeDV Reporter being on is not the
+    // operator's word for this map.
+    var hamdvCb = document.getElementById('digiHamdvReporterEnable');
+    if (hamdvCb) {
+        try { hamdvCb.checked = localStorage.getItem('digiHamdvReporterEnabled') === '1'; } catch(e) {}
+        hamdvCb.addEventListener('change', function() {
+            try { localStorage.setItem('digiHamdvReporterEnabled', this.checked ? '1' : '0'); } catch(e) {}
             sendReporterConfig();
         });
     }

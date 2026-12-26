@@ -99,7 +99,7 @@ wfweb ships in two flavours. Both run in the browser; they differ in what drives
 | FT8/FT4, JS8, CW, RTTY, JTTY, SSTV, AX.25 packet | ✓ | ✓ |
 | Contest keyer and contest logs | ✓ | ✓ |
 | Digital voice (RADE V2, Mondrian, NORA) | ✓ | ✓ |
-| PSK Reporter / FreeDV Reporter spotting | — | ✓ |
+| PSK Reporter / FreeDV Reporter / hamdv.rfcake.com spotting | — | ✓ |
 | Accounts and access control (Shared Station) | — | ✓ |
 
 ### Standalone — no install, no server
@@ -281,7 +281,7 @@ What differs from RADE V2:
 
 - **Station ID.** These modes send your **grid** (its first four characters) with the callsign, and show the other station's. Their ID packs a callsign the way FT8 does, so it holds a standard callsign only: one with a stroke (`F/K1FM`, `K1FM/P`) or a four-letter suffix cannot be carried, the indicator says `ID NOT SENT`, and the over still goes out. Mondrian and NORA V1 send the ID every 4.8 s; NORA V2 sends it in the pauses of your speech and as the over ends, so the other station's callsign appears when they stop talking.
 - **Tuning.** There is no `TUNE UP` / `TUNE DOWN` hint; the indicator shows the frequency offset while locked.
-- **Spotting.** The FreeDV Reporter is for FreeDV's modes: it is disconnected while one of these is on.
+- **Spotting.** The FreeDV Reporter is for FreeDV's modes: it is disconnected while one of these is on. Mondrian and NORA stations have a live map of their own, [hamdv.rfcake.com](https://hamdv.rfcake.com), and the Server build can put yours on it: tick **hamdv.rfcake.com map** in the station settings (the `RPT` button of the digital voice indicator). It is off until you do, whatever the FreeDV Reporter is set to. The map is public: it shows your callsign, locator and frequency while one of these modes is on, when you transmit, and the stations you hear. It needs a callsign and a locator; leaving the mode, or unticking the box, takes you off it.
 - **Log.** A QSO logged while one of them is on gets the mode `DIGITALVOICE` (RADE V2: `FREEDV`).
 
 On the Server build the weights files (3 to 15 MB a mode) are inside the binary and are written once to the cache directory (`~/.cache/wfweb/wfweb/dv` on Linux). Standalone downloads the file of the mode you start, once, and keeps it in the browser.
