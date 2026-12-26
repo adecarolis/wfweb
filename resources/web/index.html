@@ -4085,7 +4085,7 @@ function gearCallValue() {
 // seat under their own call.
 function stationCallEdited(v) {
     stationInfo.club = window.App.callsign.normalize(v);
-    send({ cmd: 'setStationCallsign', callsign: stationInfo.club, grid: getMyGrid() });
+    send({ cmd: 'setStationCallsign', callsign: stationInfo.club, grid: getStationGrid() });
 }
 
 function updateCallsignUi() {
@@ -12356,6 +12356,14 @@ function initCWHandlers() {
 function digiPeriod() { return digiMode === 'FT4' ? 7.5 : 15; }
 function getMyCall() { return (window.App && window.App.callsign && window.App.callsign.get()) || ''; }
 function getMyGrid() { return ((document.getElementById('digiGrid') || {}).value || '').toUpperCase().substr(0, 4); }
+// The station's locator for the server (reporters, logger): all six characters
+// when they are there. The centre of a four-character square can be 100 km
+// from the station, FN30's is in the Atlantic. getMyGrid() is the four an
+// FT8 message carries. A half-typed subsquare goes out as the square.
+function getStationGrid() {
+    var g = ((document.getElementById('digiGrid') || {}).value || '').toUpperCase().trim();
+    return /^[A-R]{2}[0-9]{2}[A-X]{2}$/.test(g) ? g : g.substr(0, 4);
+}
 
 // --- Reporters (FreeDV + pskreporter.info) ---
 function sendReporterConfig() {
@@ -12378,6 +12386,8 @@ function sendReporterConfig() {
 function adoptStationGrid(g) {
     var v = String(g || '').toUpperCase();
     var gridEl = document.getElementById('digiGrid');
+    // The echo of our own square while the subsquare is being typed.
+    if (gridEl && document.activeElement === gridEl && v && gridEl.value.indexOf(v) === 0) return;
     if (gridEl && gridEl.value !== v) {
         gridEl.value = v;
         if (typeof updateDigiMsgRows === 'function') updateDigiMsgRows();
@@ -12400,7 +12410,7 @@ function pushStationCallsign() {
     // Shared Station: App.callsign is the on-air call, which is a member's
     // own while they hold the seat; what is pushed is the station call.
     var call = (accessState.shared && stationInfo.own) ? stationInfo.club : getMyCall();
-    send({ cmd: 'setStationCallsign', callsign: call, grid: getMyGrid() });
+    send({ cmd: 'setStationCallsign', callsign: call, grid: getStationGrid() });
 }
 
 // Push the callsign whenever App.callsign changes. The DIGI panel's input
