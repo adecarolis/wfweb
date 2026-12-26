@@ -1530,6 +1530,21 @@ changed.
   back with `wfweb --dv-file` and the reference programs.
   `test_committed_module_is_the_rade_v2_build` fails while `rade.wasm` is
   not the engine's build.
+- The module (22 MB, 20 MB gzipped: the weights) is built with `-msse4.1`
+  next to `-msimd128`: Opus's neural code then takes its SSE path, which
+  Emscripten maps onto WebAssembly SIMD; scalar it cost 3.5 times as much
+  (receive 0.045 against 0.15 CPU-s per second of audio, transmit 0.018,
+  under node on an i5-10310U, 2026-12-25). It is linked at `-O2`: from
+  `-O3` the link renames the wasm's exports to `a`, `b`, ... and the test
+  looks for `wfweb_dv_open` in `rade.wasm` itself.
+- `tests/dv_browser.mjs` (via `test_dv_modem_sim.py`): the page on two
+  Standalone virtual rigs, Chromium's fake microphone playing
+  `rade_c/wav/peter.wav`: an over each way with the callsign shown, the key
+  held for the end of over, MON giving the page the air untouched, ID NOT
+  SENT, off when the rig goes to CW. The page's callsign field keeps only
+  A-Z 0-9 `/` (`App.callsign.normalize`), so in Standalone only a callsign
+  past 32 characters is one the ID cannot carry; the test sends `K1FM-7`
+  by `setDvId`.
 
 ### `--dv-file` and the interop tests
 - `wfweb --dv-file <mode> tx|rx <in.wav> <out.wav> [--call C] [--grid G]

@@ -35,8 +35,13 @@ OPUS_WASM_LIB="$OPUS_WASM_SRC/.libs/libopus.a"
 OUT_DIR="$REPO_ROOT/resources/web-standalone/wasm"
 OUT_MJS="$OUT_DIR/rade.mjs"
 JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
-# Flags for Opus and for our own C / C++ alike.
-WASM_CFLAGS="${WASM_CFLAGS:--O3 -msimd128}"
+# Flags for Opus and for our own C / C++ alike.  -msse4.1 lets Opus's
+# neural code (dnn/vec_avx.h) take its SSE path, which Emscripten maps onto
+# WebAssembly SIMD (already required by -msimd128); without it that code is
+# scalar ("Compiling without any vectorization") and the receiver costs 3.5
+# times as much (0.15 against 0.045 s per second of audio under node on a
+# laptop, 2026-12-25).
+WASM_CFLAGS="${WASM_CFLAGS:--O3 -msimd128 -msse4.1}"
 
 if ! command -v emcc >/dev/null 2>&1; then
     echo "ERROR: emcc not on PATH - install Emscripten first." >&2
@@ -145,7 +150,11 @@ done
 # runs the real worker and this module under node.
 # -----------------------------------------------------------------------------
 echo "==> Linking $OUT_MJS"
-em++ $WASM_CFLAGS \
+# Linked at -O2 (the objects stay at WASM_CFLAGS): from -O3 up the link
+# renames the wasm's exports to "a", "b", ..., and DECLARE_ASM_MODULE_EXPORTS=0,
+# which would keep them, is refused with MODULARIZE.  The names are how
+# tests/test_dv_modem_sim.py tells this build from an older module.
+em++ $WASM_CFLAGS -O2 \
     -s MODULARIZE=1 \
     -s EXPORT_ES6=1 \
     -s ENVIRONMENT=web,worker,node \

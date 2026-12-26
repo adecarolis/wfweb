@@ -20,6 +20,11 @@ test_dv_interop.py does for the server:
 
 It also checks that the decoder keeps real time with room to spare, and
 that the module has not grown past what a page should download.
+
+The third is the page itself: tests/dv_browser.mjs on two Standalone
+virtual rigs in Chromium, speech from its fake microphone (A to B and back
+with the callsign shown, MON, ID NOT SENT, off when the rig leaves the voice
+modes).
 """
 
 import json
@@ -116,3 +121,20 @@ def test_real_module_against_server_and_reference(tmp_path):
     assert abs(db(mine["rms"], theirs["rms"])) < 1.0, f"browser {mine['rms']:.0f} vs server {theirs['rms']:.0f} rms"
     assert abs(mine["seconds"] - theirs["seconds"]) < 0.05
     assert server["tailMs"] == report["tailMs"][:1]
+
+
+def test_dv_browser():
+    """Digital voice on the Standalone page, two virtual rigs sharing the
+    browser air bus: STARTING then the indicator, an over each way with real
+    speech and the callsign shown, the key held for the end of over, MON
+    giving the page the channel untouched, ID NOT SENT for a callsign the ID
+    cannot carry, off when the rig goes to CW (dv_browser.mjs).  Needs
+    playwright-core and a Chromium; skipped without them."""
+    if not _module_is_v2():
+        pytest.skip("rade.wasm is not the RADE V2 build (tools/build-rade-wasm.sh)")
+    script = str(PROJECT_ROOT / "tests" / "dv_browser.mjs")
+    probe = subprocess.run(["node", script, "--probe"], check=False, capture_output=True, text=True, timeout=60)
+    if probe.returncode != 0:
+        pytest.skip("no playwright-core / Chromium / speech sample: " + probe.stdout.strip())
+    result = subprocess.run(["node", script], check=False, capture_output=True, text=True, timeout=900)
+    assert result.returncode == 0, result.stdout + result.stderr
