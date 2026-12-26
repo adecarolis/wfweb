@@ -14,7 +14,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     portaudio19-dev librtaudio-dev \
     libhidapi-dev libudev-dev libpulse-dev \
     libqcustomplot-dev \
-    libcodec2-dev \
     cmake autoconf automake libtool curl \
     openssl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -22,12 +21,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /src
 COPY . .
 
-# Build RADE (radae_nopy submodule) — clean any stale host cache first
-RUN if [ -f resources/radae_nopy/src/rade_api.h ]; then \
-      cd resources/radae_nopy && rm -rf build && mkdir build && cd build \
-      && cmake -DCMAKE_BUILD_TYPE=Release .. \
-      && make -j$(nproc); \
-    fi
+# Build RADE V2 (rade_c submodule; the build needs it) — clean any stale host
+# cache first
+RUN cd resources/rade_c && rm -rf build && mkdir build && cd build \
+    && cmake -DCMAKE_BUILD_TYPE=Release .. \
+    && make -j$(nproc)
 
 # "release" or dev.<date>.<commit> from the Docker workflow (tools/build-id.sh
 # reads it from the environment). The context carries no .git, so without it
@@ -37,10 +35,8 @@ RUN qmake wfweb.pro && make -j$(nproc)
 RUN make install INSTALL_ROOT=/install
 
 # Copy librade.so to install tree for the runtime stage
-RUN if [ -f resources/radae_nopy/build/src/librade.so ]; then \
-      mkdir -p /install/usr/lib \
-      && cp resources/radae_nopy/build/src/librade.so* /install/usr/lib/; \
-    fi
+RUN mkdir -p /install/usr/lib \
+    && cp resources/rade_c/build/src/librade.so* /install/usr/lib/
 
 # Runtime stage
 FROM ubuntu:25.10
@@ -54,7 +50,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libqt5websockets5 libqt5gamepad5 libqt5printsupport5t64 \
     libqt5multimedia5-plugins libasound2-data \
     libopus0 libportaudio2 libpulse0 libhidapi-libusb0 \
-    libudev1 udev libqcustomplot2.1 libcodec2-1.2 \
+    libudev1 udev libqcustomplot2.1 \
     && rm -rf /var/lib/apt/lists/*
 
 # The binary links against librtaudio v6 (24.04) but 25.04 ships v7 with an

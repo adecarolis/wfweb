@@ -1,16 +1,20 @@
 """RADE over LAN: the pacer's delay does not grow from over to over (#167).
 
-The page keeps the mic streaming across overs, so the LAN pacer
-(modemLanTxQueue in webserver.cpp) never runs dry and its clock never
-restarts.  At every PTT-off the RADE end-of-over frame (144 ms) went into it
-on top of the voice and, the drain being real time, stayed there: each over
-started 144 ms later than the one before, and after six or so the backlog
-cap began dropping audio -- garbled, delayed speech on the receiver.
+The page keeps the mic streaming across overs.  With RADE V1 the modem
+encoded all of it, so the LAN pacer (modemLanTxQueue in webserver.cpp) never
+ran dry and its clock never restarted: at every PTT-off the end-of-over
+frame went into it on top of the voice and, the drain being real time,
+stayed there.  Each over started a frame later than the one before, and
+after six or so the backlog cap began dropping audio -- garbled, delayed
+speech on the receiver.
 
-The delayed unkey is sized from what the pacer still holds
-("delaying unkey N ms" = pending + cushion + EOO + 150), so the log line
-measures the backlog at every PTT-off.  With the mic on throughout, five
-overs must all see about the same delay.
+The modem now encodes the microphone only while the key is down (DvModem
+beginOver / endOver) and the pacer is emptied at every unkey.  The delayed
+unkey is sized from what the pacer still holds ("unkey in N ms" = pending +
+cushion + the end-of-over signal + 150), so the log line measures the
+backlog at every PTT-off.  With the mic on throughout, five overs must all
+see about the same delay, and the tail must be the mode's: RADE V2's
+end-of-over frame is 120 ms, sent with 10 ms of silence behind it.
 """
 
 import json
@@ -30,7 +34,7 @@ from mock_radio import (_HEADER_SIZE, _PT_ARE_YOU_THERE, _PT_I_AM_HERE,
 RATE = 48000
 FRAME = 128            # samples per mic frame, as the page's worklet sends
 OVERS = 5
-EOO_MS = 144
+EOO_MS = 130
 
 
 class AudioRadio(MockIcomRadio):
@@ -63,7 +67,8 @@ def lan_server(event_loop, tmp_path):
 def _unkey_delays(proc):
     with open(proc.output_path, encoding="utf-8", errors="replace") as f:
         text = f.read()
-    return ([int(m) for m in re.findall(r"delaying unkey (\d+) ms", text)],
+    return ([int(m) for m in re.findall(r"unkey in (\d+) ms", text)],
+            [int(m) for m in re.findall(r"end-of-over queued \( (\d+) ms \)", text)],
             text.count("dropping the oldest audio"),
             re.findall(r"LAN modem TX - [\d.]+ s sent in \d+ slices, encoder ran dry \d+ time\(s\), "
                        r"longest tick gap (\d+) ms, at most (\d+) ms behind the clock, (\d+) slow tick\(s\)",
@@ -91,7 +96,7 @@ def test_mic_left_on_across_overs_keeps_the_delay(lan_server):
 
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
-        ws.send(json.dumps({"cmd": "setFreeDV", "enabled": True, "mode": "RADE"}))
+        ws.send(json.dumps({"cmd": "setFreeDV", "enabled": True, "mode": "RADEV2"}))
         time.sleep(1.0)
         ws.send(json.dumps({"cmd": "enableMic", "value": True, "device": "test"}))
 
@@ -118,14 +123,15 @@ def test_mic_left_on_across_overs_keeps_the_delay(lan_server):
         time.sleep(0.5)
         stop.set()
 
-    delays, drops, pacer = _unkey_delays(proc)
+    delays, tails, drops, pacer = _unkey_delays(proc)
     assert len(delays) == OVERS, f"expected {OVERS} RADE unkeys, log has {delays}"
-    # Within an over the backlog moves by up to a modem frame (120 ms); the
-    # bug added a whole EOO frame per over, 4 x 144 ms across five overs.
+    assert tails == [EOO_MS] * OVERS, f"end-of-over signal of each over, ms: {tails}"
+    # Within an over the backlog moves by up to a modem frame (40 ms); the
+    # bug added a whole end-of-over frame per over, four of them by the fifth.
     assert max(delays) - min(delays) < 2 * EOO_MS, \
         f"the pacer's delay grows from over to over: unkey delays {delays} ms"
     assert drops == 0, f"the pacer dropped audio {drops} time(s); unkey delays {delays} ms"
     # Each over ends with the pacer's own timing (#167), what a report from
-    # a slow machine is read by, and so does the mic going off (one more).
-    # Values are the runner's, so not asserted.
-    assert len(pacer) == OVERS + 1, f"expected {OVERS + 1} pacer summaries with timing, got {pacer}"
+    # a slow machine is read by.  Values are the runner's, so not asserted.
+    # The mic going off adds none: nothing is encoded between overs.
+    assert len(pacer) == OVERS, f"expected {OVERS} pacer summaries with timing, got {pacer}"

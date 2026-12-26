@@ -1,0 +1,88 @@
+#ifndef DVENGINE_H
+#define DVENGINE_H
+
+#include <cstdint>
+#include <string>
+#include <vector>
+#include "dvcodec.h"
+
+typedef struct SpeexResamplerState_ SpeexResamplerState;
+
+// A digital voice modem at the rig's audio rate: one mode's codec (DvCodec)
+// plus what is the same for every mode -- resampling between the rig's rate
+// and the codec's two rates, the station ID, the over's begin and end.
+//
+// Standard C++ only.  It is the one implementation behind both builds: the
+// server wraps it in a QObject on its own thread (DvModem), the Standalone
+// build compiles it to WebAssembly behind a few C exports
+// (resources/dv-shim) and runs it in a worker.  What the two put on the air
+// is therefore the same code.
+//
+// Used from one thread.  Output is appended to the vector given.
+class DvEngine {
+public:
+    DvEngine();
+    ~DvEngine();
+    DvEngine(const DvEngine &) = delete;
+    DvEngine &operator=(const DvEngine &) = delete;
+
+    bool init(const std::string &mode, int radioRate, std::string *error);
+    void close();
+    bool isOpen() const { return codec_ != nullptr; }
+
+    int radioRate() const { return radioRate_; }
+    int speechRate() const;
+    int modemRate() const;
+    // The rig's audio rate is below the mode's speech rate: the microphone
+    // is narrower than the encoder was trained on.
+    bool narrowSpeech() const;
+
+    // The station ID sent with every over, kept across init().  Returns
+    // whether the mode can carry it; txIdSent() says the same later.
+    bool setTxId(const std::string &call, const std::string &grid);
+    bool txIdSent() const { return idSent_; }
+    const std::string &txCall() const { return txCall_; }
+
+    // Received audio at the rig's rate in, decoded speech at the rig's rate
+    // out.
+    void rx(const int16_t *in, int count, std::vector<int16_t> &speech);
+    // What the receiver heard is unrelated to what comes next.
+    void rxReset();
+    DvRxStatus rxStatus() const;
+    bool takeRxId(std::string *call, std::string *grid);
+
+    // An over.  The microphone is encoded only between txBegin (the key
+    // goes down) and txEnd (it is about to go up).  txEnd appends the
+    // mode's end-of-over signal and returns its length in ms at the rig:
+    // how long the key has to stay down for it.  0: there was no over.
+    bool overActive() const { return overActive_; }
+    void txBegin();
+    void tx(const int16_t *mic, int count, std::vector<int16_t> &modem);
+    int txEnd(std::vector<int16_t> &modem);
+    // The key went up without us: no end-of-over signal.
+    void txAbort();
+
+private:
+    void destroyResamplers();
+    void resample(SpeexResamplerState *st, const int16_t *in, int count,
+                  int inRate, int outRate, std::vector<int16_t> &out);
+
+    DvCodec *codec_ = nullptr;
+    int radioRate_ = 0;
+    bool overActive_ = false;
+    bool idSent_ = false;
+    std::string txCall_;
+    std::string txGrid_;
+
+    SpeexResamplerState *rxToModem_ = nullptr;      // rig rate -> modem rate
+    SpeexResamplerState *rxFromSpeech_ = nullptr;   // speech rate -> rig rate
+    SpeexResamplerState *txToSpeech_ = nullptr;     // rig rate -> speech rate
+    SpeexResamplerState *txFromModem_ = nullptr;    // modem rate -> rig rate
+
+    std::vector<int16_t> atCodecRate_;      // input resampled for the codec
+    std::vector<int16_t> fromCodec_;        // what the codec produced
+    std::vector<float> floatIn_;
+    std::vector<float> floatOut_;
+};
+
+#endif // DVENGINE_H

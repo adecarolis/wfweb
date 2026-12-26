@@ -40,6 +40,7 @@
 #include "logcategories.h"
 
 #include "direwolfprocessor.h"
+#include "dvfile.h"
 
 bool debugMode=false;
 
@@ -300,6 +301,14 @@ int main(int argc, char *argv[])
     for (int c = 1; c < argc; c++) {
         if (QString(argv[c]) == "--packet-self-test") {
             return DireWolfProcessor::runSelfTest();
+        }
+        // --dv-file <mode> tx|rx <in.wav> <out.wav> [...]: one of the
+        // digital voice modems run on files, with no rig.  Used by
+        // tests/test_dv_interop.py against each mode's reference tools.
+        if (QString(argv[c]) == "--dv-file") {
+            QStringList rest;
+            for (int i = c + 1; i < argc; i++) rest << QString::fromLocal8Bit(argv[i]);
+            return runDvFile(rest);
         }
     }
 

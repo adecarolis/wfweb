@@ -236,12 +236,12 @@
         termList: true, termRegister: true,
         termConnect: true, termDisconnect: true,
         termSend: true, termHistory: true,
-        // RADE V1 (LPCNet + FARGAN + RADE modem) — browser-only voice.
-        setRadeMode: true, setRadeCallsign: true,
+        // Digital voice (RADE V2): the modem runs in this page (WASM).
+        setFreeDV: true, setDvId: true, setFreeDVMonitor: true,
         // Memory channels (scan / write / clear / recall on the rig / rename)
         getMemories: true, writeMemory: true, clearMemory: true,
         recallMemory: true, renameMemory: true,
-        // Anything else (FreeDV, LAN ops, reporters …)
+        // Anything else (LAN ops, reporters …)
         // falls through to the WS path which is closed in Direct mode.
     };
 
@@ -447,18 +447,19 @@
                 enabled: false, mode: 300, modem: null,
                 modulePromise: null, txInFlight: false,
             };
-            // RADE V1 voice modem state. Lazy-loaded — the WASM payload is
-            // ~10 MB and we only pull it down when the user picks RADE mode.
-            // _rade.txActive flips on PTT-key, off on PTT-unkey; while it's
-            // on, mic 0x03 frames are diverted through rade.processTx instead
-            // of being shipped raw to the rig USB output.
-            this._rade = {
-                enabled: false, modem: null, modulePromise: null,
-                txActive:  false,           // mic → modem encode is live
-                eooSent:   false,           // EOO already shipped this over
-                rxSpeechSeq: 0,             // 0x02 sequence for synthesized speech
-                callsign:  null,            // station callsign (for EOO)
-            };
+            // Digital voice (dv-session.js): the modem, its state and the
+            // page's messages.  The WASM is megabytes and is fetched when a
+            // mode is first switched on.  While it is on, received audio is
+            // decoded before the page gets it and mic frames are encoded
+            // during an over, never sent raw.
+            var dvSelf = this;
+            this._dvRxSeq = 0;
+            this._dv = new global.WfDvSession({
+                rate: 48000,
+                message: function (obj) { dvSelf._emit('message', obj); },
+                playRx: function (samples) { dvSelf._dvPlayRx(samples); },
+                sendTx: function (samples) { dvSelf._dvSendTx(samples); },
+            });
             // Connected-mode AX.25 terminal sessions. sid (string) keys
             // an entry; client (small int) is the id we hand to ax25_link.
             // Sessions are reaped when linkTerminated fires, so the maps
@@ -551,6 +552,7 @@
                 } catch (e) { break; }   // best effort: the link is gone, and so is the rest
             }
             this._open = false;
+            this._dv.shutdown();
             await this._stopRxAudio();
             await this._stopTxAudio();
             try { if (this.writer) this.writer.releaseLock(); } catch (e) { /* ignore */ }
@@ -715,22 +717,20 @@
                     var ptt = !!obj.value;
                     // What wfweb modulates itself is a digital signal: the page
                     // flags FT8/FT4, JS8 and TUNE, packet flags its own keys,
-                    // and RADE voice is a modem too. COMP goes out first.
-                    if (ptt && (obj.digital || (this._rade.enabled && this._rade.modem)))
+                    // and digital voice is a modem too. COMP goes out first.
+                    if (ptt && (obj.digital || this._dv.active()))
                         this._holdCompressor();
-                    if (this._rade.enabled && this._rade.modem) {
-                        // RADE intercept: on PTT-off, ship the EOO frame
-                        // (carries the encoded callsign) before unkeying so
-                        // the receiving station can decode it. Mirrors
-                        // RadeProcessor::generateEooAudio + 300 ms unkey delay.
+                    if (this._dv.active()) {
+                        // The over begins and ends with the key, as on the
+                        // server: the modem encodes the mic in between, and
+                        // the unkey waits for the mode's end-of-over signal.
                         if (ptt) {
-                            this._rade.txActive = true;
-                            this._rade.eooSent  = false;
+                            this._dv.keyDown();
                             this.state.transmitting = true;
                             this._enqueue('setPTT', civ.cmdSetPTT(true));
                             this._emit('update', { transmitting: true });
                         } else {
-                            this._radePttOff();
+                            this._dvPttOff();
                         }
                         return;
                     }
@@ -1021,20 +1021,25 @@
                     if (!this._rigCanTransmit()) return;
                     this._termSend(obj);                             return;
                 case 'termHistory':    this._termHistory(obj);       return;
-                case 'setRadeMode':
-                    if (obj.value) {
-                        this._radeEnable().catch(function (err) {
-                            console.error('SerialRigTransport: rade enable failed:', err);
-                        });
+                case 'setFreeDV':
+                    if (obj.enabled) {
+                        // The rig's MOD input to USB, the recipe of enableMic
+                        // for SSB voice: the modem signal goes in where the
+                        // voice would.
+                        if (this._rigCanTransmit() && this._modIn) {
+                            this._setModInput('setDataOffMod', this._modIn.off, this._modIn.usbReg);
+                        }
+                        this._dv.enable(obj.mode);
                     } else {
-                        this._radeDisable();
+                        if (this.state.transmitting && this._dv.active()) this._dvPttOff();
+                        this._dv.disable();
                     }
                     return;
-                case 'setRadeCallsign':
-                    this._rade.callsign = String(obj.value || '').toUpperCase().trim();
-                    if (this._rade.modem && this._rade.callsign) {
-                        this._rade.modem.setTxCallsign(this._rade.callsign);
-                    }
+                case 'setDvId':
+                    this._dv.setId(obj.call, obj.grid);
+                    return;
+                case 'setFreeDVMonitor':
+                    this._dv.setMonitor(obj.value);
                     return;
                 case 'enableAudio':
                     if (obj.value) {
@@ -1093,18 +1098,12 @@
             }
             if (!this._txAudio.node) return;
 
-            // RADE intercept: while RADE TX is live, divert mic samples
-            // through rade.processTx — its 'txReady' listener writes the
-            // encoded modem audio into the same playback worklet, so the
-            // post-encode path is identical. Skip the raw-mic playback
-            // below otherwise the rig would see voice + modem on top of
-            // each other.
-            if (this._rade.enabled && this._rade.txActive && this._rade.modem) {
-                var int16Mic = new Int16Array(buffer, 6);
-                try { this._rade.modem.processTx(int16Mic); }
-                catch (err) { console.warn('rade processTx:', err); }
-                return;
-            }
+            // Digital voice: an untagged frame is the microphone, and the
+            // modem takes it (encoded during an over, dropped otherwise);
+            // its signal reaches the playback worklet through _dvSendTx.
+            // The raw voice never goes to the rig while the mode is on.
+            // Tagged frames (FT8, TUNE...) pass, as on the server.
+            if (!(view.getUint8(1) & 0x01) && this._dv.feedMic(new Int16Array(buffer, 6))) return;
 
             // Single-writer rule: modem-generated audio (FT8/JS8/tune
             // pacers, packet bursts) tags byte 1 with 0x01; mic frames are
@@ -2093,6 +2092,10 @@
         _emit(type, fields) {
             var msg = Object.assign({ type: type }, fields);
             this.dispatchEvent(new CustomEvent('message', { detail: msg }));
+            // Digital voice goes with the voice modes: every mode change
+            // the page is told of passes here.
+            if (fields && typeof fields.mode === 'string' && (type === 'update' || type === 'status'))
+                this._dv.onRigMode(fields.mode);
         }
 
         // ---------- Memory channels (CI-V cmd 0x1A 0x00) -----------------
@@ -2757,6 +2760,8 @@
                 manufacturer: 'Icom',
                 connected: true,
                 modes: DEFAULT_MODES,
+                // The digital voice modes this build has a modem for.
+                freedvModes: global.WfDvSession.MODES,
                 filters: DEFAULT_FILTERS,
                 spans: DEFAULT_SPANS,
                 scopeModes: (entry && entry.scopeModes) || [],
@@ -3022,11 +3027,10 @@
                     if (s > 1) s = 1; else if (s < -1) s = -1;
                     int16[i] = (s * 32767) | 0;
                 }
-                // When RADE is active the speakers receive synthesized speech
-                // — not the rig's modem squawk. Suppress the raw-rig 0x02 emit
-                // and rely on the rxSpeech listener to push synthesized audio
-                // back into the SPA's playback path.
-                if (!(self._rade.enabled && self._rade.modem)) {
+                // Digital voice: the modem decodes these samples and the page
+                // gets the speech (_dvPlayRx) in their place; with MON on it
+                // hears the modem signal as it is.
+                if (!self._dv.feedRx(int16)) {
                     // Binary 0x02 frame format: [0x02][0x00][seq u16LE][rsv u16LE][PCM Int16 LE]
                     var buf = new ArrayBuffer(6 + int16.byteLength);
                     var view = new DataView(buf);
@@ -3046,13 +3050,6 @@
                     catch (err) { console.warn('packet RX feed:', err); }
                 }
 
-                // Tee into RADE demod if it's running. RX speech samples
-                // come back via the rade 'rxSpeech' listener installed in
-                // _radeEnsureModem (re-emitted as 0x02 frames).
-                if (self._rade.enabled && self._rade.modem) {
-                    try { self._rade.modem.processRx(int16); }
-                    catch (err) { console.warn('rade RX feed:', err); }
-                }
             };
         }
 
@@ -3712,128 +3709,52 @@
         }
 
         // ----------------------------------------------------------------
-        // RADE V1 — browser-only voice via LPCNet/FARGAN/RADE WASM.
-        //
-        // The modem stays loaded across PTT cycles; only TX activity flips
-        // on/off via _rade.txActive, which sendAudioFrame and _radePttOff
-        // observe. RX speech is rendered as 0x02 frames so the SPA's
-        // existing audio playback path picks it up — same channel the rig
-        // audio uses, swapped in transparently while RADE mode is on.
+        // Digital voice: the three places the modem (dv-session.js) meets
+        // this transport's audio and key.
         // ----------------------------------------------------------------
 
-        async _radeEnsureModem() {
-            if (this._rade.modem) return this._rade.modem;
-            if (!this._rade.modulePromise) {
-                this._rade.modulePromise = import('/wasm/rade-modem.js');
-            }
-            var mod = await this._rade.modulePromise;
-            var modem = await mod.RadeModem.create();
-            // 48 kHz to match every other audio path on the page.
-            modem.init(48000);
-            if (this._rade.callsign) modem.setTxCallsign(this._rade.callsign);
-
-            var self = this;
-            // RX synthesized speech → re-emit as 0x02 frames. The SPA
-            // already knows how to play these.
-            modem.addEventListener('rxSpeech', function (ev) {
-                var samples = ev.detail.samples;
-                if (!samples || !samples.length) return;
-                var buf = new ArrayBuffer(6 + samples.byteLength);
-                var view = new DataView(buf);
-                view.setUint8(0, 0x02);
-                view.setUint8(1, 0x00);
-                view.setUint16(2, (self._rade.rxSpeechSeq++) & 0xFFFF, true);
-                view.setUint16(4, 0, true);
-                new Int16Array(buf, 6).set(samples);
-                self.dispatchEvent(new CustomEvent('binary', { detail: buf }));
-            });
-            // TX modem audio → pipe directly into the playback worklet.
-            // Bypass sendAudioFrame to avoid the RADE intercept above
-            // (would loop forever).
-            modem.addEventListener('txReady', function (ev) {
-                var samples = ev.detail.samples;
-                if (!samples || !samples.length) return;
-                if (!self._txAudio.ctx) {
-                    self._ensureTxAudioCtx().catch(function () {});
-                    return;
-                }
-                if (!self._txAudio.node) return;
-                var f32 = new Float32Array(samples.length);
-                for (var i = 0; i < samples.length; i++) f32[i] = samples[i] / 32768;
-                try { self._txAudio.node.port.postMessage(f32); } catch (e) { /* node closed */ }
-            });
-            // Stats + decoded callsign → forward as messages so the SPA UI
-            // can update without knowing about the RadeModem object.
-            modem.addEventListener('statsUpdate', function (ev) {
-                self._emit('message', {
-                    type: 'radeStats',
-                    snr:  ev.detail.snr,
-                    sync: ev.detail.sync,
-                    freqOffset: ev.detail.freqOffset,
-                });
-            });
-            modem.addEventListener('rxCallsign', function (ev) {
-                self._emit('message', { type: 'radeCallsign', callsign: ev.detail.callsign });
-            });
-
-            this._rade.modem = modem;
-            return modem;
+        // Decoded speech: a 0x02 frame, the page's own RX audio path.
+        _dvPlayRx(samples) {
+            if (!samples || !samples.length) return;
+            var buf = new ArrayBuffer(6 + samples.byteLength);
+            var view = new DataView(buf);
+            view.setUint8(0, 0x02);
+            view.setUint8(1, 0x00);
+            view.setUint16(2, (this._dvRxSeq++) & 0xFFFF, true);
+            view.setUint16(4, 0, true);
+            new Int16Array(buf, 6).set(samples);
+            this.dispatchEvent(new CustomEvent('binary', { detail: buf }));
         }
 
-        async _radeEnable() {
-            await this._radeEnsureModem();
-            // Flip the rig MOD INPUT to USB — same recipe as enableMic for
-            // SSB voice, since RADE rides on USB-DATA-OFF (no rig pre-emph).
-            if (this._rigCanTransmit() && this._modIn) {
-                this._setModInput('setDataOffMod', this._modIn.off, this._modIn.usbReg);
-            }
-            this._rade.enabled = true;
-            this._emit('message', { type: 'radeStatus', enabled: true });
-        }
-
-        _radeDisable() {
-            if (!this._rade.enabled) return;
-            this._rade.enabled = false;
-            this._rade.txActive = false;
-            this._rade.eooSent  = false;
-            this._emit('message', { type: 'radeStatus', enabled: false });
-        }
-
-        // PTT-off path while RADE is live: ship the EOO frame (carries the
-        // encoded callsign — receiver decodes after sync drops), wait long
-        // enough for the buffered audio to play out, then unkey.
-        _radePttOff() {
-            if (!this._rade.modem) {
-                this.state.transmitting = false;
-                this._enqueue('setPTT', civ.cmdSetPTT(false));
-                this._emit('update', { transmitting: false });
-                this._rade.txActive = false;
-                this._releaseCompressor();
+        // The modem signal: straight into the playback worklet, as modem
+        // audio (not capped like a voice backlog).
+        _dvSendTx(samples) {
+            if (!samples || !samples.length) return;
+            if (!this._txAudio.ctx) {
+                this._ensureTxAudioCtx().catch(function () {});
                 return;
             }
-            this._rade.txActive = false;
-            // EOO is generated synchronously and pushed into the playback
-            // worklet via the same path as txReady samples.
-            try {
-                if (!this._rade.eooSent) {
-                    var eoo = this._rade.modem.generateEooAudio();
-                    this._rade.eooSent = true;
-                    if (eoo && eoo.length && this._txAudio.node) {
-                        var f32 = new Float32Array(eoo.length);
-                        for (var i = 0; i < eoo.length; i++) f32[i] = eoo[i] / 32768;
-                        try { this._txAudio.node.port.postMessage(f32); } catch (e) { /* ignore */ }
-                    }
-                }
-            } catch (err) { console.warn('rade EOO:', err); }
-            // Delay unkey so the EOO + tail audio leaves the rig before
-            // PTT drops. ~300 ms matches RadeProcessor.
+            if (!this._txAudio.node) return;
+            var f32 = new Float32Array(samples.length);
+            for (var i = 0; i < samples.length; i++) f32[i] = samples[i] / 32768;
+            try { this._txAudio.node.port.postMessage({ pcm: f32, voice: false }); } catch (e) { /* node closed */ }
+        }
+
+        // PTT off during digital voice: the mode's end-of-over signal goes
+        // out first, and the key stays down until it has left the rig (the
+        // tail behind the playback buffer, 300 ms at least, as the server).
+        _dvPttOff() {
             var self = this;
-            setTimeout(function () {
+            var unkey = function () {
                 self.state.transmitting = false;
                 self._enqueue('setPTT', civ.cmdSetPTT(false));
                 self._emit('update', { transmitting: false });
                 self._releaseCompressor();
-            }, 300);
+            };
+            this._dv.keyUp(160).then(function (waitMs) {
+                if (waitMs > 0) setTimeout(unkey, waitMs);
+                else unkey();
+            }, unkey);
         }
 
         // wfweb's digital modes transmit in plain USB / LSB, where the rig

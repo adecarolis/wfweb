@@ -94,6 +94,26 @@ void FreeDVReporter::updateFrequency(quint64 hz)
         freqDebounceTimer_->start();
 }
 
+// The sideband travels with the frequency (reporter protocol of FreeDV 3.0):
+// a station is asked to QSY to a frequency and a sideband.  A change of
+// sideband alone sends the last frequency again.
+void FreeDVReporter::updateSideband(const QString &sideband)
+{
+    if (sideband == sideband_) return;
+    sideband_ = sideband;
+    if (fullyConnected_ && lastFreq_ > 0) emitFreq();
+}
+
+// Always with the sideband field, empty when it is not known, so that going
+// back to not knowing is passed on too.
+void FreeDVReporter::emitFreq()
+{
+    QJsonObject data;
+    data["freq"] = (qint64)lastFreq_;
+    data["sideband"] = sideband_;
+    sioEmit("freq_change", data);
+}
+
 void FreeDVReporter::updateTx(const QString &mode, bool transmitting)
 {
     lastMode_ = mode;
@@ -123,11 +143,11 @@ void FreeDVReporter::updateRxSpot(const QString &callsign, const QString &mode, 
             << "mode=" << reporterModeName(mode) << "snr=" << snr;
 }
 
+// The caller hands over the mode under the service's own name
+// (DvMode::reporterMode, "RADEV2"): nothing to translate here.
 QString FreeDVReporter::reporterModeName(const QString &mode)
 {
-    if (mode == "RADE")  return QStringLiteral("RADEV1");
-    // Standard FreeDV modes: "700D" -> "FreeDV 700D"
-    return QString("FreeDV %1").arg(mode);
+    return mode;
 }
 
 void FreeDVReporter::setMessage(const QString &message)
@@ -291,9 +311,7 @@ void FreeDVReporter::onFreqDebounce()
 
     if (!fullyConnected_) return;
 
-    QJsonObject data;
-    data["freq"] = (qint64)lastFreq_;
-    sioEmit("freq_change", data);
+    emitFreq();
 }
 
 void FreeDVReporter::setState(State s)
@@ -331,11 +349,7 @@ void FreeDVReporter::sioEmitNoPayload(const QString &event)
 void FreeDVReporter::resendState()
 {
     // After connection_successful, re-send cached state
-    if (lastFreq_ > 0) {
-        QJsonObject data;
-        data["freq"] = (qint64)lastFreq_;
-        sioEmit("freq_change", data);
-    }
+    if (lastFreq_ > 0) emitFreq();
 
     if (!lastMode_.isEmpty()) {
         QJsonObject data;

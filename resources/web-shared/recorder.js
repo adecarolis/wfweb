@@ -651,14 +651,16 @@ function packetView() {
     };
 }
 
-// FreeDV / RADE has no panel on the page, only an indicator chip over the scope.
+// Digital voice has no panel on the page, only an indicator chip over the scope.
 function freedvView() {
     if (!global.freedvEnabled) return null;
+    var dvMode = global.WfDvModes ? global.WfDvModes.find(global.freedvModeName) : null;
     return {
-        mode: global.freedvModeName || '',
+        mode: dvMode ? dvMode.label : (global.freedvModeName || ''),
+        hasFo: !!(dvMode && dvMode.hasFreqOffset),
         sync: !!global.freedvSync,
         snr: +global.freedvSNR || 0,
-        fo: +global.freedvFreqOffset || 0,               // RADE only
+        fo: +global.freedvFreqOffset || 0,               // where the mode reports one (hasFo)
         call: global.radeRxCallsign || ''                // latest received callsign, or ''
     };
 }
@@ -1261,12 +1263,12 @@ function drawPacketBody(r, v) {
     g.restore();
 }
 
-// --- FreeDV / RADE ----------------------------------------------------------
+// --- Digital voice ----------------------------------------------------------
 
-// The page keeps only the latest received callsign (and the server clears it
-// after a few seconds), so the recording keeps its own list: a callsign is
-// logged when it appears or changes. Never gated on sync — the callsign
-// arrives with the end-of-over frame, after sync is lost.
+// The page keeps only the station being heard (cleared a few seconds after
+// its signal has gone), so the recording keeps its own list: a callsign is
+// logged when it appears or changes.  Not gated on sync: it may still be
+// on the page when the signal has just ended.
 function freedvHeard(log, call, nowMs) {
     if (call && call !== log.lastCall) {
         log.heard.unshift({ t: hhmmss(nowMs), call: call });
@@ -1283,17 +1285,17 @@ function drawFreedvPanel(r, v, top, st) {
     if (!last || now - last.t >= 200) log.samples.push({ t: now, sync: v.sync, snr: v.snr, tx: st.tx });
     while (log.samples.length && now - log.samples[0].t > FDV_SPAN_MS) log.samples.shift();
 
-    // Title strip: mode, sync, SNR, frequency offset (RADE only).
+    // Title strip: mode, sync, SNR, frequency offset (where the mode reports one).
     g.fillStyle = T.bar; g.fillRect(0, y, W, 30);
     g.font = 'bold 15px ' + T.mono;
-    tile(g, 12, y + 4, 76, 22, '#08a', '#fff', 'FreeDV');
-    g.fillStyle = T.text; g.fillText(v.mode, 100, y + 16);
-    x = 100 + g.measureText(v.mode).width + 20;
+    tile(g, 12, y + 4, 40, 22, '#08a', '#fff', 'DV');
+    g.fillStyle = T.text; g.fillText(v.mode, 64, y + 16);
+    x = 64 + g.measureText(v.mode).width + 20;
     tile(g, x, y + 4, v.sync ? 56 : 84, 22, v.sync ? '#075' : '#611', '#fff', v.sync ? 'SYNC' : 'NO SYNC');
     x += (v.sync ? 56 : 84) + 20;
     // Out of sync the modem reports a placeholder SNR, not a measurement.
     g.fillStyle = T.text; g.fillText('SNR ' + (v.sync ? v.snr.toFixed(0) + ' dB' : '\u2014'), x, y + 16);
-    if (v.mode === 'RADE' && v.sync) { g.fillStyle = T.dim; g.fillText('FO ' + v.fo.toFixed(0) + ' Hz', x + 130, y + 16); }
+    if (v.hasFo && v.sync) { g.fillStyle = T.dim; g.fillText('FO ' + v.fo.toFixed(0) + ' Hz', x + 130, y + 16); }
     y += 34;
 
     // Last minute: SNR while in sync (green), my transmissions (red band).

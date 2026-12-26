@@ -1,0 +1,154 @@
+#include "dvmodem.h"
+#include "logcategories.h"
+
+#include <QTime>
+
+namespace {
+
+QByteArray toBytes(const std::vector<int16_t> &v)
+{
+    return QByteArray(reinterpret_cast<const char *>(v.data()), (int)(v.size() * sizeof(int16_t)));
+}
+
+}
+
+DvModem::DvModem(QObject *parent)
+    : QObject(parent)
+{
+}
+
+DvModem::~DvModem()
+{
+    cleanup();
+}
+
+bool DvModem::init(const QString &mode, quint32 radioSampleRate)
+{
+    cleanup();
+
+    std::string error;
+    if (!engine_.init(mode.toStdString(), (int)radioSampleRate, &error)) {
+        qWarning().noquote() << "DV:" << QString::fromStdString(error);
+        return false;
+    }
+    mode_ = mode;
+    lastSync_ = false;
+    tailMs_.store(0);
+    stopRequested.store(false);
+
+    emit txIdStatus(engine_.txIdSent() || engine_.txCall().empty());
+
+    qInfo().noquote() << "DV:" << mode << "ready, modem" << engine_.modemRate() << "Hz, speech"
+                      << engine_.speechRate() << "Hz, rig audio" << engine_.radioRate() << "Hz";
+    // The microphone arrives at the rig's audio rate.  Below the mode's
+    // speech rate it is narrower than the encoder was trained on: RADE V2 on
+    // speech limited to 4 kHz makes receivers report ends of over that are
+    // not there (the reference programs alone do the same, 2026-12-25).
+    if (engine_.narrowSpeech())
+        qWarning().noquote() << "DV: rig audio at" << engine_.radioRate() << "Hz limits the microphone to"
+                             << engine_.radioRate() / 2 << "Hz;" << mode << "encodes speech sampled at"
+                             << engine_.speechRate() << "Hz and receivers may drop out. Use an audio rate of"
+                             << engine_.speechRate() << "Hz or more.";
+    return true;
+}
+
+void DvModem::cleanup()
+{
+    engine_.close();
+    lastSync_ = false;
+}
+
+void DvModem::setTxId(const QString &call, const QString &grid)
+{
+    const bool sent = engine_.setTxId(call.toStdString(), grid.toStdString());
+    if (!engine_.isOpen()) return;
+    const bool none = engine_.txCall().empty();
+    if (!sent && !none)
+        qInfo().noquote() << "DV:" << mode_ << "cannot carry the callsign"
+                          << QString::fromStdString(engine_.txCall())
+                          << "- overs go out without a station ID";
+    emit txIdStatus(sent || none);
+}
+
+void DvModem::processRx(audioPacket audio)
+{
+    if (!engine_.isOpen() || stopRequested.load(std::memory_order_relaxed)) return;
+
+    scratch_.clear();
+    engine_.rx(reinterpret_cast<const int16_t *>(audio.data.constData()),
+               audio.data.size() / (int)sizeof(int16_t), scratch_);
+
+    if (!scratch_.empty()) {
+        audioPacket out;
+        out.data = toBytes(scratch_);
+        out.time = QTime::currentTime();
+        out.seq = audio.seq;
+        out.sent = 0;
+        out.volume = audio.volume;
+        emit rxReady(out);
+    }
+
+    // -5 dB when there is no signal to measure, as the meter always showed.
+    const DvRxStatus st = engine_.rxStatus();
+    emit statsUpdate(st.sync ? st.snrDb : -5.0f, st.sync, st.freqOffsetHz, st.mistune);
+    if (st.sync != lastSync_) {
+        lastSync_ = st.sync;
+        qInfo().noquote() << "DV:" << mode_ << (st.sync ? "locked," : "lost the signal")
+                          << (st.sync ? QStringLiteral("offset %1 Hz").arg(st.freqOffsetHz, 0, 'f', 1)
+                                      : QString());
+    }
+
+    std::string call, grid;
+    if (engine_.takeRxId(&call, &grid)) {
+        const QString c = QString::fromStdString(call), g = QString::fromStdString(grid);
+        qInfo().noquote() << "DV:" << mode_ << "station ID received:" << c << g;
+        emit rxCallsign(c, g);
+    }
+}
+
+void DvModem::resetRx()
+{
+    engine_.rxReset();
+}
+
+void DvModem::beginOver()
+{
+    engine_.txBegin();
+}
+
+void DvModem::abortOver()
+{
+    engine_.txAbort();
+    tailMs_.store(0);
+}
+
+void DvModem::emitTx(quint32 seq)
+{
+    if (scratch_.empty()) return;
+    audioPacket out;
+    out.data = toBytes(scratch_);
+    out.time = QTime::currentTime();
+    out.seq = seq;
+    out.sent = 0;
+    out.volume = 1.0;
+    emit txReady(out);
+}
+
+void DvModem::processTx(audioPacket audio)
+{
+    // The engine encodes only during an over: the microphone streams
+    // whenever it is enabled.
+    if (!engine_.overActive() || stopRequested.load(std::memory_order_relaxed)) return;
+
+    scratch_.clear();
+    engine_.tx(reinterpret_cast<const int16_t *>(audio.data.constData()),
+               audio.data.size() / (int)sizeof(int16_t), scratch_);
+    emitTx(audio.seq);
+}
+
+void DvModem::endOver()
+{
+    scratch_.clear();
+    tailMs_.store(engine_.txEnd(scratch_));
+    emitTx(0);
+}

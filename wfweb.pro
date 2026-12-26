@@ -12,8 +12,7 @@ TEMPLATE = app
 
 CONFIG += console
 macx:CONFIG -= app_bundle
-macx:CONFIG += c++17
-win32:CONFIG += c++17
+CONFIG += c++17
 
 # WFWEB_VERSION lives in include/wfweb_version.h so header-dep tracking
 # forces a rebuild of every consumer on bump. Do NOT add a -D for it here.
@@ -178,74 +177,92 @@ INSTALLS += systemduser
 linux:LIBS += -L./ -lopus
 macx:LIBS += -framework CoreAudio -framework CoreFoundation -lpthread -lopus -lssl -lcrypto
 
-# RADE V1 (radae_nopy) support.
-# Auto-detects the radae_nopy submodule; override with RADAE_DIR env var or qmake arg.
-# Build radae_nopy first:
-#   Linux/macOS: cd resources/radae_nopy/build && cmake -DCMAKE_BUILD_TYPE=Release .. && make
-#   Windows:     build custom Opus with cmake (see BUILDING-WINDOWS.md)
-isEmpty(RADAE_DIR): RADAE_DIR = $$(RADAE_DIR)
-isEmpty(RADAE_DIR): exists($$PWD/resources/radae_nopy/src/rade_api.h): RADAE_DIR = $$PWD/resources/radae_nopy
-isEmpty(RADAE_DIR): error("RADE submodule not found — clone radae_nopy into resources/radae_nopy")
-isEmpty(RADAE_BUILD): RADAE_BUILD = $$RADAE_DIR/build
-# Check for built artifacts (platform-specific paths)
-OPUS_AUTOTOOLS = $$RADAE_BUILD/build_opus-prefix/src/build_opus/.libs/libopus.a
-OPUS_MSVC_LIB = $$RADAE_BUILD/opus_msvc_build/Release/opus.lib
-!exists($$RADAE_BUILD/src/librade.so):!exists($$RADAE_BUILD/src/librade.dylib):!exists($$OPUS_AUTOTOOLS):!exists($$OPUS_MSVC_LIB) {
-    error("RADE submodule not built — run: cd $$RADAE_DIR/build && cmake -DCMAKE_BUILD_TYPE=Release .. && make")
-}
-INCLUDEPATH += $$RADAE_DIR/src
-# Custom Opus headers (LPCNet/FARGAN) from the CMake ExternalProject
-OPUS_SRC = $$RADAE_BUILD/build_opus-prefix/src/build_opus
-INCLUDEPATH += $$OPUS_SRC/dnn $$OPUS_SRC/celt $$OPUS_SRC/include $$OPUS_SRC
+# RADE V2 (freedv/rade_c), the digital voice mode of FreeDV 3.x.  Mandatory.
+# The submodule lives in resources/rade_c; override with RADE_DIR (env var or
+# qmake arg).  Build it first, which also builds the Opus it needs (LPCNet /
+# FARGAN, a patched 1.6.1) and the reference tools the tests use:
+#   Linux/macOS: cmake -S resources/rade_c -B resources/rade_c/build -DCMAKE_BUILD_TYPE=Release
+#                cmake --build resources/rade_c/build
+#   Windows:     build.bat builds the custom Opus with MSVC
+isEmpty(RADE_DIR): RADE_DIR = $$(RADE_DIR)
+isEmpty(RADE_DIR): exists($$PWD/resources/rade_c/src/rade_api.h): RADE_DIR = $$PWD/resources/rade_c
+isEmpty(RADE_DIR): error("RADE submodule not found - run: git submodule update --init resources/rade_c")
+!exists($$RADE_DIR/src/rade_speech.h): error("$$RADE_DIR is not rade_c 2.x (no rade_speech.h) - run: git submodule update --init resources/rade_c")
+isEmpty(RADE_BUILD): RADE_BUILD = $$RADE_DIR/build
+OPUS_SRC = $$RADE_BUILD/build_opus-prefix/src/build_opus
+OPUS_AUTOTOOLS = $$OPUS_SRC/.libs/libopus.a
+OPUS_MSVC_LIB = $$RADE_BUILD/opus_msvc_build/Release/opus.lib
 macx|win32 {
-    # macOS/Windows: compile rade sources directly into the binary (static link)
-    macx:  DEFINES += IS_BUILDING_RADE_API=1
-    win32: DEFINES += RADE_STATIC=1
-    DEFINES += RADE_PYTHON_FREE=1
-    SOURCES += \
-        $$RADAE_DIR/src/rade_api_nopy.c \
-        $$RADAE_DIR/src/rade_enc.c \
-        $$RADAE_DIR/src/rade_dec.c \
-        $$RADAE_DIR/src/rade_enc_data.c \
-        $$RADAE_DIR/src/rade_dec_data.c \
-        $$RADAE_DIR/src/rade_dsp.c \
-        $$RADAE_DIR/src/rade_ofdm.c \
-        $$RADAE_DIR/src/rade_bpf.c \
-        $$RADAE_DIR/src/rade_acq.c \
-        $$RADAE_DIR/src/rade_tx.c \
-        $$RADAE_DIR/src/rade_rx.c
-} else {
-    # Linux: link shared library
-    LIBS += -L$$RADAE_BUILD/src -lrade
-    QMAKE_RPATHDIR += $$RADAE_BUILD/src
-}
-# Custom Opus (with LPCNet/FARGAN) - replace standard opus with custom build
-win32 {
-    LIBS -= -lopus
-    exists($$OPUS_MSVC_LIB): LIBS += $$OPUS_MSVC_LIB
-    else: LIBS += $$OPUS_AUTOTOOLS
-} else {
-    LIBS += $$OPUS_AUTOTOOLS
-}
-SOURCES += src/radeprocessor.cpp src/rade_text.c
-HEADERS += include/radeprocessor.h include/rade_text.h
-message("RADE V1 support enabled ($$RADAE_DIR)")
-
-# FreeDV (codec2) support — mandatory
-linux|macx {
-    !system(pkg-config --exists codec2): error("codec2 library not found — install libcodec2-dev or build from source")
-    LIBS += -lcodec2
-}
-win32 {
-    isEmpty(VCPKG_DIR): VCPKG_DIR = $$(VCPKG_DIR)
-    !exists($$VCPKG_DIR/lib/codec2.lib):!exists($$VCPKG_DIR/lib/libcodec2.a) {
-        error("codec2 library not found — install via vcpkg (vcpkg install codec2)")
+    # macOS/Windows: the library's sources are compiled into the binary, the
+    # same list as upstream's rade_objects (src/CMakeLists.txt).  rade_api.c
+    # serves V1 and V2 from one context, so the V1 files are needed to link
+    # even though wfweb only opens V2.
+    !exists($$OPUS_AUTOTOOLS):!exists($$OPUS_MSVC_LIB) {
+        error("RADE's Opus is not built - run: cmake -S $$RADE_DIR -B $$RADE_BUILD -DCMAKE_BUILD_TYPE=Release && cmake --build $$RADE_BUILD")
     }
-    LIBS += -lcodec2
+    DEFINES += IS_BUILDING_RADE_API=1
+    # Windows: compiled in, not a DLL.  build.bat / CI patch rade_api.h so
+    # RADE_STATIC empties RADE_EXPORT (upstream's is dllexport __stdcall).
+    win32: DEFINES += RADE_STATIC=1
+    # Opus internals (nnet, LPCNet, FARGAN, OSCE) for those sources, ahead
+    # of the library's own directory as in upstream's build: both have a
+    # kiss_fft.h and Opus's headers need Opus's.
+    INCLUDEPATH += $$OPUS_SRC/dnn $$OPUS_SRC/celt $$OPUS_SRC/include $$OPUS_SRC $$OPUS_SRC/silk
+    INCLUDEPATH += $$RADE_DIR/src
+    SOURCES += \
+        $$RADE_DIR/src/rade_api.c \
+        $$RADE_DIR/src/rade_speech.c \
+        $$RADE_DIR/src/rade_enc.c \
+        $$RADE_DIR/src/rade_dec.c \
+        $$RADE_DIR/src/rade_enc_data.c \
+        $$RADE_DIR/src/rade_dec_data.c \
+        $$RADE_DIR/src/rade_dsp.c \
+        $$RADE_DIR/src/rade_ofdm.c \
+        $$RADE_DIR/src/rade_bpf.c \
+        $$RADE_DIR/src/rade_acq.c \
+        $$RADE_DIR/src/rade_tx.c \
+        $$RADE_DIR/src/rade_rx.c \
+        $$RADE_DIR/src/rade_enc_v2.c \
+        $$RADE_DIR/src/rade_dec_v2.c \
+        $$RADE_DIR/src/rade_sync.c \
+        $$RADE_DIR/src/rade_enc_v2_data.c \
+        $$RADE_DIR/src/rade_dec_v2_data.c \
+        $$RADE_DIR/src/rade_sync_data.c \
+        $$RADE_DIR/src/rade_v2_ofdm.c \
+        $$RADE_DIR/src/rade_tx_v2.c \
+        $$RADE_DIR/src/rade_rx_v2.c
+    win32 {
+        LIBS -= -lopus
+        exists($$OPUS_MSVC_LIB): LIBS += $$OPUS_MSVC_LIB
+        else: LIBS += $$OPUS_AUTOTOOLS
+    } else {
+        LIBS += $$OPUS_AUTOTOOLS
+    }
+} else {
+    # Linux: the shared library, which carries its own Opus and exports only
+    # rade_*; nothing of Opus's internals is used from here.
+    !exists($$RADE_BUILD/src/librade.so) {
+        error("RADE is not built - run: cmake -S $$RADE_DIR -B $$RADE_BUILD -DCMAKE_BUILD_TYPE=Release && cmake --build $$RADE_BUILD")
+    }
+    INCLUDEPATH += $$RADE_DIR/src
+    LIBS += -L$$RADE_BUILD/src -lrade
+    QMAKE_RPATHDIR += $$RADE_BUILD/src
 }
-SOURCES += src/freedvprocessor.cpp src/freedvreporter.cpp src/pskreporter.cpp
-HEADERS += include/freedvprocessor.h include/freedvreporter.h include/pskreporter.h include/spotreporter.h
-message("FreeDV codec2 support enabled")
+# The callsign channel of RADE V2: FreeDV's own text layer, vendored
+# (resources/rade-text/README-vendoring.md).
+INCLUDEPATH += $$PWD/resources/rade-text
+SOURCES += resources/rade-text/pipeline/rade_text.cpp
+HEADERS += resources/rade-text/pipeline/rade_text.h
+
+# Digital voice: the mode table, the modem that hosts a mode's codec, and the
+# codecs.
+SOURCES += src/dvmodes.cpp src/dvmodem.cpp src/dvengine.cpp src/radev2codec.cpp src/dvfile.cpp
+HEADERS += include/dvmodes.h include/dvmodem.h include/dvengine.h include/dvcodec.h include/dvfile.h
+message("RADE V2 enabled ($$RADE_DIR)")
+
+# Spot reporters (FreeDV Reporter, PSK Reporter)
+SOURCES += src/freedvreporter.cpp src/pskreporter.cpp
+HEADERS += include/freedvreporter.h include/pskreporter.h include/spotreporter.h
 
 # Dire Wolf packet modem (AX.25 / APRS) — always built.
 # Dire Wolf expects these version macros from the build system.

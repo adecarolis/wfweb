@@ -75,10 +75,10 @@ async function crop(p, name, sels, pad = 0) {
 const open_ = [];
 const close = async (...ps) => { for (const p of ps) { open_.splice(open_.indexOf(p), 1); await p.context().close(); } };
 
-// The RADE test recording (resources/radae_nopy/wav/peter.wav) at 48 kHz,
+// The RADE test recording (resources/rade_c/wav/peter.wav) at 48 kHz,
 // as base64 Int16 for the page.
 function speech() {
-    const wav = fs.readFileSync(path.join(REPO, 'resources/radae_nopy/wav/peter.wav'));
+    const wav = fs.readFileSync(path.join(REPO, 'resources/rade_c/wav/peter.wav'));
     const rate = wav.readUInt32LE(24), dataAt = wav.indexOf('data') + 8;
     const src = new Int16Array(wav.buffer.slice(wav.byteOffset + dataAt, wav.byteOffset + wav.length - ((wav.length - dataAt) % 2)));
     let peak = 1; for (const v of src) peak = Math.max(peak, Math.abs(v));

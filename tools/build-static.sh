@@ -49,7 +49,7 @@ for f in cw-decoder.js cw-decoder-stft.js cw-decoder-utils.js cw-decoder-worker.
          ctcss.js dxcc.js recorder.js needle-meter.js rx-jitter.js cw-keyer.js macro-lines.js \
          cw-paddle.js midi.js paddle-panel.js \
          theme.css js8-panel.css js8-panel.mjs js8.mjs \
-         digi-msg.js rtty.js rtty-panel.js rtty-panel.css rtty-decoder-worker.js \
+         digi-msg.js dv-modes.js rtty.js rtty-panel.js rtty-panel.css rtty-decoder-worker.js \
          sstv-panel.js sstv-panel.css sstv-worker.js \
          jtty.mjs jtty-worker.js jtty-panel.mjs jtty-panel.css \
          contest-keyer.mjs contest-clips.mjs clip-bench.mjs contest-catalog.mjs contest-export.mjs contest-store.mjs \
@@ -93,11 +93,13 @@ fi
 if ls "$SRC"/wasm/*.html >/dev/null 2>&1; then
     cp "$SRC"/wasm/*.html  "$DIST/wasm/"
 fi
-if ls "$SRC"/wasm/*-modem.js >/dev/null 2>&1; then
-    cp "$SRC"/wasm/*-modem.js "$DIST/wasm/"
+# The modems' JS hosts and workers (direwolf-modem.js, dv-modem.js,
+# dv-modem-worker.js).
+if ls "$SRC"/wasm/*.js >/dev/null 2>&1; then
+    cp "$SRC"/wasm/*.js "$DIST/wasm/"
 fi
 # RADE emits a separate .wasm payload (not SINGLE_FILE) so the browser can
-# cache the 10 MB modem binary independently from the loader.
+# cache the modem binary independently from the loader.
 if ls "$SRC"/wasm/*.wasm >/dev/null 2>&1; then
     cp "$SRC"/wasm/*.wasm "$DIST/wasm/"
 fi
@@ -164,12 +166,11 @@ Opera, Brave, Arc). Firefox / Safari users can't use this build.
 - RTTY decode (DeepRTTY neural decoder, same runtime, classic FSK fallback) and AFSK keying
 - AX.25 packet — 300 / 1200 / 9600 baud — including APRS heard-stations,
   beacon scheduler, connected-mode terminal, and YAPP file transfer
-- RADE V1 digital voice (browser-side WebAssembly modem)
+- FreeDV RADE V2 digital voice (browser-side WebAssembly modem)
 
 ## Use the Server build for
 
 - LAN-attached rigs (IC-7300 Mk2, IC-9700, IC-7610 LAN, …)
-- Classic FreeDV — 700D, 700E, 1600
 - PSK Reporter / FreeDV Reporter spotting
 - Multi-user, headless, or unattended deployments
 - Non-Chromium browsers (Firefox, Safari, …)

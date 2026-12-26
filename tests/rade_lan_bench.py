@@ -7,8 +7,9 @@ over from rig A with real speech as the mic and checks, at rig B:
 
   1. B on plain SSB: the modem signal arrives whole, no quiet 20 ms window
      in the voice part of the over, and as long as the over was;
-  2. B in RADE: the callsign of the end-of-over frame is decoded, so the
-     frame went out complete before the key dropped.
+  2. B in RADE V2: A's callsign is decoded.  It is streamed all over long
+     (a block takes about 4.5 s), so it shows the over's frames arrived in
+     order with none missing.
 
 The virtual rig takes TX audio in any shape, so this cannot show what a
 real IC-705 does with a burst; it shows the paced audio is intact and in
@@ -20,7 +21,7 @@ time(s)").
     uv run --with websockets --with numpy tests/rade_lan_bench.py
     scripts/testrig.sh down
 
-Speech and not a tone: RADE's modem syncs poorly on synthetic audio.
+Speech and not a tone: the encoder is a speech model.
 """
 import argparse, json, math, os, ssl, struct, sys, threading, time
 import numpy as np
@@ -34,7 +35,7 @@ ap.add_argument('--a', type=int, default=9080, help='web port of the transmittin
 ap.add_argument('--b', type=int, default=9090, help='web port of the receiving rig')
 ap.add_argument('--seconds', type=float, default=12.0)
 ap.add_argument('--call', default='W1AAA')
-ap.add_argument('--wav', default=os.path.join(HERE, '..', 'resources', 'radae_nopy', 'wav', 'peter.wav'))
+ap.add_argument('--wav', default=os.path.join(HERE, '..', 'resources', 'rade_c', 'wav', 'peter.wav'))
 args = ap.parse_args()
 
 
@@ -70,7 +71,7 @@ class Rig:
     def __init__(self, port):
         self.ws = connect(f"wss://127.0.0.1:{port}", ssl=tls(), open_timeout=10, max_size=None)
         self.audio = []          # (monotonic time, int16 array) of 0x02 frames
-        self.calls = []          # RADE callsigns decoded
+        self.calls = []          # station IDs decoded
         self.stop = threading.Event()
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -136,7 +137,7 @@ def check(ok, msg):
 
 a, b = Rig(args.a), Rig(args.b)
 a.send(cmd='setStationCallsign', callsign=args.call, grid='FN42')
-a.send(cmd='setFreeDV', enabled=True, mode='RADE')
+a.send(cmd='setFreeDV', enabled=True, mode='RADEV2')
 b.send(cmd='setFreeDV', enabled=False)
 b.send(cmd='enableAudio', value=True)
 time.sleep(2.0)
@@ -165,8 +166,7 @@ check(len(loud) > 0, "B hears A's over")
 if len(loud):
     first = k0 + int(loud[0])
     last = k0 + int(loud[-1])
-    # The voice part only: the end-of-over frame after the release has a
-    # quiet stretch of its own (pilots, data slots, pilots).
+    # The voice part only, not the end-of-over frame after the release.
     voice = rms[first:k1 + 1]
     quiet = int(np.sum(voice <= thr))
     check(quiet == 0, f"no quiet 20 ms window in {len(voice) * 0.02:.1f} s of modem signal "
@@ -175,8 +175,8 @@ if len(loud):
     check(abs(heard - (t_unkey - t_key)) < 1.0,
           f"over heard for {heard:.2f} s, keyed for {t_unkey - t_key:.2f} s")
 
-# ---- 2. the end-of-over callsign, B in RADE
-b.send(cmd='setFreeDV', enabled=True, mode='RADE')
+# ---- 2. the callsign streamed with the over, B in RADE V2
+b.send(cmd='setFreeDV', enabled=True, mode='RADEV2')
 time.sleep(2.0)
 got = False
 for attempt in range(3):
@@ -186,7 +186,7 @@ for attempt in range(3):
     if args.call in b.calls:
         got = True
         break
-check(got, f"B decoded the end-of-over callsign {args.call} (attempt {attempt + 1} of 3)")
+check(got, f"B decoded the callsign {args.call} (attempt {attempt + 1} of 3)")
 
 a.send(cmd='setFreeDV', enabled=False)
 b.send(cmd='setFreeDV', enabled=False)
