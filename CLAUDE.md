@@ -1670,6 +1670,17 @@ changed.
   (`feedRx`, `feedMic`, `keyDown`, `keyUp`). **Do not put digital voice
   logic back into `serial-transport.js` / `virtual-transport.js`**: the V1
   code lived there twice and had drifted (no MON, no TX gain).
+- **The modem signal is played to the rig 200 ms behind the modem**
+  (`DV_TX_RESERVE_MS` in `serial-transport.js`: `_dvSendTx` posts
+  `{reserve}` and the `TxPlayback` worklet holds a chunk that finds its
+  ring empty that long; the unkey waits as much longer). The signal comes
+  a codec frame at a time through the worker and the main thread, 30 to
+  125 ms a chunk and never evenly; played from an empty ring every late
+  chunk was a hole. NORA V2 from the IC-7300 had 8 holes (118 ms) in an
+  11 s over, the IC-705 read 4.3 dB SNR instead of 18.3 and the voice was
+  unintelligible; the other modes had 1-5 holes of 2-10 ms an over (on the
+  air, 2026-12-26). With the reserve: no hole in eight overs, NORA V2 at
+  18.3 dB.
 - `tests/dv_modem_sim.mjs` (via `tests/test_dv_modem_sim.py`): the worker,
   the host and the session under node around a stand-in codec
   (`tests/dv_fake_module.mjs`), and with `--real` the real module back to

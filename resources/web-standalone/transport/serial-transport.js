@@ -75,6 +75,10 @@
     // (PulseAudio/Pipewire labels them with the chip name on Linux, e.g.
     // "USB Audio CODEC" or "PCM2901"). Same pattern for input + output —
     // a USB audio gadget typically shows under both kinds.
+    // How far the TX playback stays behind the digital voice modem (see the
+    // playback worklet); the unkey waits this much longer.
+    var DV_TX_RESERVE_MS = 200;
+
     var RIG_AUDIO_PATTERN = /(USB Audio CODEC|USB-PCM Audio|IC-7300|IC-705|IC-9700|IC-7610|IC-7100|IC-9100|CP210|Burr-Brown|PCM29|PCM30)/i;
 
     // The SPA's populateModes() expects a flat array of mode-name strings —
@@ -1197,18 +1201,27 @@
                 // the ring; {pcm, voice} queues audio (voice dropped when
                 // more than 250 ms is already buffered); a bare Float32Array
                 // is treated as modem audio for backward compatibility.
+                // {reserve: n} with the audio (digital voice): a chunk that
+                // finds the ring empty is held back until n samples' time
+                // has passed, so the chunks behind it are in before it has
+                // played out.  The voice modems hand their signal over a
+                // codec frame at a time through a worker and the main
+                // thread, 30 to 125 ms a chunk and never evenly; played from
+                // an empty ring every late chunk was a hole in the signal
+                // (NORA V2 on the air: 8 holes in an 11 s over, 2026-12-26).
                 var workletCode =
                     'class TxPlayback extends AudioWorkletProcessor {' +
                     '  constructor() {' +
                     '    super();' +
                     '    this.buffer = new Float32Array(sampleRate * 10);' +
                     '    this.voiceCap = sampleRate * 0.25;' +
-                    '    this.writePos = 0; this.readPos = 0; this.buffered = 0;' +
+                    '    this.writePos = 0; this.readPos = 0; this.buffered = 0; this.hold = 0;' +
                     '    this.port.onmessage = (e) => {' +
                     '      var d = e.data;' +
-                    '      if (d && d.cmd === "flush") { this.readPos = this.writePos; this.buffered = 0; return; }' +
+                    '      if (d && d.cmd === "flush") { this.readPos = this.writePos; this.buffered = 0; this.hold = 0; return; }' +
                     '      var s = (d && d.pcm) ? d.pcm : d;' +
                     '      if (d && d.voice && this.buffered > this.voiceCap) return;' +
+                    '      if (d && d.reserve > 0 && this.buffered === 0) this.hold = d.reserve;' +
                     '      var len = s.length; var bufLen = this.buffer.length;' +
                     '      for (var i = 0; i < len; i++) { this.buffer[this.writePos] = s[i]; this.writePos = (this.writePos + 1) % bufLen; }' +
                     '      this.buffered += len; if (this.buffered > bufLen) this.buffered = bufLen;' +
@@ -1217,6 +1230,7 @@
                     '  process(inputs, outputs) {' +
                     '    var output = outputs[0][0]; if (!output) return true;' +
                     '    var bufLen = this.buffer.length;' +
+                    '    if (this.hold > 0) { this.hold -= output.length; for (var j = 0; j < output.length; j++) output[j] = 0; return true; }' +
                     '    for (var i = 0; i < output.length; i++) {' +
                     '      if (this.buffered > 0) { output[i] = this.buffer[this.readPos]; this.readPos = (this.readPos + 1) % bufLen; this.buffered--; }' +
                     '      else { output[i] = 0; }' +
@@ -3737,7 +3751,7 @@
             if (!this._txAudio.node) return;
             var f32 = new Float32Array(samples.length);
             for (var i = 0; i < samples.length; i++) f32[i] = samples[i] / 32768;
-            try { this._txAudio.node.port.postMessage({ pcm: f32, voice: false }); } catch (e) { /* node closed */ }
+            try { this._txAudio.node.port.postMessage({ pcm: f32, voice: false, reserve: DV_TX_RESERVE_MS * 48 }); } catch (e) { /* node closed */ }
         }
 
         // PTT off during digital voice: the mode's end-of-over signal goes
@@ -3751,7 +3765,7 @@
                 self._emit('update', { transmitting: false });
                 self._releaseCompressor();
             };
-            this._dv.keyUp(160).then(function (waitMs) {
+            this._dv.keyUp(160 + DV_TX_RESERVE_MS).then(function (waitMs) {
                 if (waitMs > 0) setTimeout(unkey, waitMs);
                 else unkey();
             }, unkey);
