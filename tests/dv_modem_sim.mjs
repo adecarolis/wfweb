@@ -10,7 +10,10 @@
 // the TX gain, MON, the station ID in both directions, the status messages
 // the page reads.
 //
-// Part 2, with --real <dir> [--mode <id>]: the real WebAssembly module of a
+// Also the receiver of RADE V2 (original / RADE2-RX): the download that must
+// not hold up the audio, damaged and missing weights, what is remembered.
+//
+// Part 2, with --real <dir> [--mode <id>] [--receiver <name>]: the real WebAssembly module of a
 // mode (RADEV2 by default: rade.mjs / rade.wasm as tools/build-rade-wasm.sh
 // makes them; MONDRIAN, MONDRIANLITE, NORAV1, NORAV2: vocoder.mjs /
 // vocoder.wasm of tools/build-vocoder-wasm.sh, with the mode's weights file
@@ -22,6 +25,10 @@
 //                   reference receiver (tests/test_dv_modem_sim.py)
 //   wasm_tx_8k.wav  the same at 8 kHz
 // and one JSON line with what happened is printed last.
+//
+// With --decode <mode> <receiver> <in.wav> <out.wav> nothing is checked: the
+// real module receives the file and writes its speech, for a comparison with
+// `wfweb --dv-file`.
 //
 // Exit status 0 when everything passes.
 import fs from 'node:fs';
@@ -79,15 +86,18 @@ const WEIGHT_FILES = {
     'mondrian_lite.bin': path.join(root, 'resources', 'mondrian-vocoder', 'weights', 'mondrian_lite.bin'),
     'nora.bin': path.join(root, 'resources', 'nora-vocoder', 'weights', 'nora.bin'),
     'nora2.bin': path.join(root, 'resources', 'nora-vocoder', 'v2', 'weights', 'nora2.bin'),
+    'rade2rx.bin': path.join(root, 'resources', 'rade2-rx', 'voice.bin'),
 };
 let weightsFrom = (name) => WEIGHT_FILES[name];
 let weightFetches = 0;
+let weightDelay = 0;            // ms a download takes
 globalThis.DV_WEIGHTS_BASE = 'file:///dv-weights/';
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (u, opts) => {
     const s = String(u);
     if (!s.startsWith(globalThis.DV_WEIGHTS_BASE)) return realFetch(u, opts);
     weightFetches++;
+    if (weightDelay) await sleep(weightDelay);
     const file = weightsFrom(s.slice(globalThis.DV_WEIGHTS_BASE.length));
     if (!file || !fs.existsSync(file)) return new Response('', { status: 404 });
     return new Response(fs.readFileSync(file));
@@ -100,7 +110,7 @@ await import(url(path.join(root, 'resources', 'web-shared', 'dv-modes.js')));
 await import(url(path.join(root, 'resources', 'web-standalone', 'transport', 'dv-session.js')));
 const { WfDvSession, WfDvModes } = globalThis;
 
-const createModem = (mode, rate) => DvModem.create(mode, rate, { worker: new FakeWorker() });
+const createModem = (mode, rate, opts) => DvModem.create(mode, rate, { ...opts, worker: new FakeWorker() });
 
 function ramp(n, first) {
     const a = new Int16Array(n);
@@ -250,6 +260,120 @@ async function hostChecks() {
         delete globalThis.DV_MODULE_URLS.NORAV1;
         fs.rmSync(tmp, { recursive: true, force: true });
     }
+}
+
+// ---- Part 1: the receiver of RADE V2 ----------------------------------------
+async function receiverChecks() {
+    console.log('the receiver of RADE V2 (stand-in codec)');
+    if (!fs.existsSync(WEIGHT_FILES['rade2rx.bin'])) {
+        console.log('  skip (resources/rade2-rx not checked out)');
+        return;
+    }
+    const refusal = (p) => p.then(() => null, (e) => e.message);
+    const fake = () => globalThis.__dvFakeModule.fake;
+    const mark = weightFetches;
+
+    let dv = await createModem('RADEV2', 48000, { receiver: 'original' });
+    check(fake().receiver === 'original' && weightFetches === mark, 'the original receiver opens without a download');
+    dv.close();
+    dv = await createModem('RADEV2', 48000, { receiver: 'rade2rx' });
+    check(fake().receiver === 'rade2rx' && weightFetches === mark + 1, 'RADE2-RX opens with its weights fetched');
+    check(fake().files.join() === '/dv/rade2rx.bin', 'its file stays in the module, for a receiver reset', fake().files);
+    check((await dv.setReceiver('original')) === 'original' && fake().receiver === 'original', 'a change to the original');
+    check(fake().files.length === 0, '... takes the file out');
+
+    // The download takes its time: both directions go on meanwhile.
+    const ev = { speech: [], tx: [] };
+    dv.addEventListener('rxSpeech', (e) => ev.speech.push(e.detail.samples));
+    dv.addEventListener('txReady', (e) => ev.tx.push(e.detail.samples));
+    weightDelay = 300;
+    let done = false;
+    dv.beginOver();
+    const change = dv.setReceiver('rade2rx').then((r) => { done = true; return r; });
+    dv.processRx(ramp(480, 10));
+    dv.processTx(ramp(480, 100));
+    await until(() => ev.speech.length === 1 && ev.tx.length === 1, 250, 'audio during the download');
+    check(!done && ev.speech[0][0] === 11, 'while the weights are fetched the receiver there is goes on, and so does the over');
+    await sleep(400);
+    dv.processTx(ramp(480, 100));
+    await until(() => ev.tx.length === 2);
+    check(!done && fake().receiver === 'original', 'the change waits for the end of the over: starting a receiver would be a hole in it');
+    check((await dv.endOver()) === 130, 'the over ends as it would have');
+    check((await change) === 'rade2rx', '... and then the new one is in use');
+    dv.processRx(ramp(480, 10));
+    await until(() => ev.speech.length === 2);
+    check(ev.speech[1][0] === 12, 'received audio goes to the new receiver');
+
+    // Several asked for in a row: the last counts.
+    await dv.setReceiver('original');
+    const first = dv.setReceiver('rade2rx'), second = dv.setReceiver('original');
+    await Promise.all([first, second]);
+    check(fake().receiver === 'original', 'of two changes in a row the last counts, though the first took longer', fake().receiver);
+    weightDelay = 0;
+
+    check(/no such receiver/.test(await refusal(dv.setReceiver('nope'))), 'an unknown receiver is refused');
+
+    // Weights that are damaged, cut short or not there.
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wfweb-dv-sim-'));
+    try {
+        const real = fs.readFileSync(WEIGHT_FILES['rade2rx.bin']);
+        real[real.length >> 1] ^= 0xff;
+        fs.writeFileSync(path.join(tmp, 'flipped'), real);
+        fs.writeFileSync(path.join(tmp, 'short'), real.subarray(0, 5000));
+        for (const [file, words] of [['flipped', /rade2rx\.bin is not the file/], ['short', /\(5000 bytes\)/], ['none', /could not download rade2rx\.bin \(HTTP 404\)/]]) {
+            weightsFrom = () => path.join(tmp, file);
+            const why = await refusal(dv.setReceiver('rade2rx'));
+            dv.processRx(ramp(480, 10));
+            const n = ev.speech.length;
+            await until(() => ev.speech.length > n);
+            check(words.test(why) && fake().receiver === 'original' && ev.speech[n][0] === 11, `weights ${file}: the change is refused in words and the original goes on`, why);
+        }
+        const w = dv._w;
+        const why = await refusal(createModem('RADEV2', 48000, { receiver: 'rade2rx' }));
+        check(/could not download/.test(why), 'RADE V2 does not start with a receiver whose weights cannot be had', why);
+        currentWorker = w;
+    } finally {
+        weightsFrom = (name) => WEIGHT_FILES[name];
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    dv.close();
+    check(/closed/.test(await refusal(dv.setReceiver('original'))), 'a closed modem takes no change');
+
+    // The session: what the page sees, and what is remembered.
+    const store = new Map();
+    globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) };
+    const msgs = [];
+    const session = () => new WfDvSession({ rate: 48000, message: (m) => msgs.push(m), playRx() {}, sendTx() {},
+        loadModem: async () => ({ DvModem: { create: createModem } }) });
+    const last = (type) => msgs.filter((m) => m.type === type).pop();
+    let s = session();
+    check(s.receiver === 'rade2rx', 'nothing chosen: RADE2-RX');
+    await s.setReceiver('original');
+    check(s.receiver === 'original' && store.get('wfDvReceiver') === 'original', 'the original chosen and remembered');
+    await s.setReceiver('rade2rx');
+    check(last('dvReceiver').dvReceiver === 'rade2rx' && !('pending' in last('dvReceiver')) && store.get('wfDvReceiver') === 'rade2rx', 'chosen with digital voice off: told and remembered', last('dvReceiver'));
+    s = session();
+    check(s.receiver === 'rade2rx' && (await s.enable('RADEV2')) && fake().receiver === 'rade2rx', 'the next page starts RADE V2 with it');
+    const n = msgs.length;
+    await s.setReceiver('original');
+    const said = msgs.slice(n).filter((m) => m.type === 'dvReceiver');
+    check(said.length === 2 && said[0].pending === 'original' && said[0].dvReceiver === 'rade2rx' && said[1].dvReceiver === 'original' && !said[1].pending,
+        'a change while it runs is told as asked for, then as done', said);
+    check(store.get('wfDvReceiver') === 'original' && fake().receiver === 'original' && s.active(), '... without a restart of the mode');
+    weightsFrom = () => null;
+    await s.setReceiver('rade2rx');
+    const no = last('dvReceiver');
+    check(no.dvReceiver === 'original' && /could not download/.test(no.error) && store.get('wfDvReceiver') === 'original', 'one that cannot start is an error; the original stays, on the page and in the memory', no);
+    s.disable();
+    await s.setReceiver('rade2rx');
+    check((await s.enable('RADEV2')) === false && !last('freedvStatus').enabled && /could not download/.test(last('freedvStatus').error) && s.receiver === 'rade2rx',
+        'a start without the weights leaves the mode off with the reason: no other receiver in its place', last('freedvStatus'));
+    weightsFrom = (name) => WEIGHT_FILES[name];
+    check((await s.enable('RADEV2')) && fake().receiver === 'rade2rx', '... and works once they are there');
+    s.disable();
+    await s.setReceiver('nope');
+    check(s.receiver === 'rade2rx' && last('dvReceiver').dvReceiver === 'rade2rx', 'an unknown name changes nothing');
+    delete globalThis.localStorage;
 }
 
 // ---- Part 1: the session ---------------------------------------------------
@@ -460,7 +584,7 @@ const REAL = {
     NORAV2:       { label: 'NORA V2', wasm: 'vocoder.wasm', tail: 503, call: 'K1FM', grid: 'FN30', bad: 'K1FM/P', lockBy: 3 },
 };
 
-async function realChecks(dir, mode) {
+async function realChecks(dir, mode, receiver) {
     const spec = REAL[mode];
     if (!spec) throw new Error('no such mode: ' + mode);
     console.log('real module (' + path.join(WASM, spec.wasm.replace('.wasm', '.mjs')) + ', ' + mode + ')');
@@ -469,9 +593,9 @@ async function realChecks(dir, mode) {
     const speech = readWav(path.join(dir, 'speech.wav'));
     if (speech.rate !== 16000) throw new Error('speech.wav must be 16 kHz');
     const mic = upsample(speech.samples, 3);
-    const report = { mode, rate: RATE, speechSeconds: speech.samples.length / 16000 };
+    const report = { mode, receiver, rate: RATE, speechSeconds: speech.samples.length / 16000 };
 
-    const dv = await createModem(mode, RATE);
+    const dv = await createModem(mode, RATE, receiver ? { receiver } : undefined);
     check(dv.speechRate === 16000 && dv.modemRate === 8000, spec.label + ' opens: 16 kHz speech, 8 kHz modem', [dv.speechRate, dv.modemRate]);
     const ev = { speech: [], tx: [], locks: [], ids: [], idStatus: [] };
     let fedRx = 0, sync = false, snrSum = 0, snrN = 0, offMax = 0;
@@ -588,12 +712,49 @@ async function realChecks(dir, mode) {
     console.log('REPORT ' + JSON.stringify(report));
 }
 
+// ---- a file through the real module -----------------------------------------
+async function decodeFile(mode, receiver, inFile, outFile) {
+    delete globalThis.DV_MODULE_URLS;
+    const wav = readWav(inFile);
+    const chunk = wav.rate / 50;
+    const dv = await createModem(mode, wav.rate, { receiver });
+    const speech = [], ids = [];
+    let locks = 0, sync = false, marks = 0;
+    dv.addEventListener('rxSpeech', (e) => speech.push(e.detail.samples));
+    dv.addEventListener('rxCallsign', (e) => ids.push(e.detail.callsign));
+    dv.addEventListener('statsUpdate', (e) => { if (e.detail.sync && !sync) locks++; sync = e.detail.sync; });
+    dv.addEventListener('txIdStatus', () => marks++);
+    const drain = async () => { const n = marks; dv.setTxId('K1FM', ''); await until(() => marks > n, 600000, 'the worker'); };
+    await drain();
+    const cpu0 = process.cpuUsage();
+    for (let at = 0; at < wav.samples.length; at += chunk) {
+        dv.processRx(wav.samples.subarray(at, Math.min(wav.samples.length, at + chunk)));
+        if ((at / chunk) % 50 === 49) await drain();
+    }
+    // The second of silence `wfweb --dv-file` adds.
+    for (let i = 0; i < 50; i++) dv.processRx(new Int16Array(chunk));
+    await drain();
+    const cpu = process.cpuUsage(cpu0);
+    dv.close();
+    writeWav(outFile, wav.rate, concat(speech));
+    console.log('REPORT ' + JSON.stringify({ mode, receiver, locks, ids, inSeconds: wav.samples.length / wav.rate,
+        cpuPerSecond: (cpu.user + cpu.system) / 1e6 / (wav.samples.length / wav.rate + 1) }));
+}
+
+const decodeAt = process.argv.indexOf('--decode');
+if (decodeAt > 0) {
+    await decodeFile(...process.argv.slice(decodeAt + 1, decodeAt + 5));
+    process.exit(0);
+}
+
 try {
     await hostChecks();
+    await receiverChecks();
     await sessionChecks();
     const at = process.argv.indexOf('--real');
     const m = process.argv.indexOf('--mode');
-    if (at > 0) await realChecks(process.argv[at + 1], m > 0 ? process.argv[m + 1] : 'RADEV2');
+    if (at > 0) await realChecks(process.argv[at + 1], m > 0 ? process.argv[m + 1] : 'RADEV2',
+        process.argv.includes('--receiver') ? process.argv[process.argv.indexOf('--receiver') + 1] : '');
 } catch (e) {
     failed++;
     console.log('  FAIL ' + (e && e.stack || e));

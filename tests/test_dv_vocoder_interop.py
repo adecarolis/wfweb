@@ -330,7 +330,8 @@ def test_weights_hashes_in_the_source_are_the_submodules(tmp_path):
     js = (PROJECT_ROOT / "resources" / "web-standalone" / "wasm" / "dv-modem-worker.js").read_text()
     worker = {name: (int(size), sha) for name, size, sha in re.findall(
         r"'([\w.]+\.bin)':\s*\{[^}]*?bytes:\s*(\d+),\s*sha256:\s*'([0-9a-f]{64})'", js, re.S)}
-    names = {m["weights"].name for m in MODES.values()}
+    # rade2rx.bin is the second receiver of RADE V2: test_rade2rx.py.
+    names = {m["weights"].name for m in MODES.values()} | {"rade2rx.bin"}
     assert set(server) == names, server
     assert set(worker) == names, worker
     for m in MODES.values():

@@ -1505,6 +1505,7 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `src/dvcodecs.cpp` / `src/mondriancodec.cpp` | `Dv::createCodec` (which codec for a mode id); Mondrian, Mondrian Lite, NORA V1 and NORA V2 on N4IP's C libraries (`VocoderCodec<Api>`) |
 | `src/dvweights.cpp` / `resources/dv-weights.qrc` | Server: the vocoder weights files, embedded as Qt resources, written to the cache directory and checked by SHA-256 |
 | `resources/mondrian-vocoder/`, `resources/nora-vocoder/` | Submodules `ibelinp/mondrian-vocoder` and `ibelinp/nora-vocoder` (MIT): the C libraries, their weights and their reference programs |
+| `resources/rade2-rx/`, `resources/rade2-rx-shim/` | Submodule `ibelinp/RADE2-RX` (BSD-2-Clause, unmodified): RADE V2's second receiver, code and weights; the shim is our `rename.h` (its functions get an `r2x_` prefix) and the header the codec includes |
 | `tools/build-vocoder-wasm.sh` | Emscripten build of `wasm/vocoder.{mjs,wasm}` (Mondrian and NORA for Standalone) |
 | `include/dvmodem.h` / `src/dvmodem.cpp` | `DvModem`: hosts a codec, resamples, runs in its own thread |
 | `src/dvfile.cpp` | `wfweb --dv-file`: the modem on WAV files, for `tests/test_dv_interop.py` |
@@ -1601,7 +1602,10 @@ changed.
   alias of `RADEV2` for old links and settings.
 - The MODE grid's button reads **DIGI VOICE**, not DV: `DV` is the D-STAR
   rig mode on the IC-705 / 9700 / 905. With one mode it toggles; with
-  several it opens a picker (`renderDvPicker`, `localStorage wfDvMode`).
+  several it opens a picker (`renderDvPicker`, `localStorage wfDvMode`): RADE V2 and
+  one button for Mondrian / NORA, which opens its four variants (`group` in
+  `dv-modes.js`, `WfDvModes.groups`, `dvPickerGroup`). The mode's name in
+  the indicator opens the list that mode is in.
 
 ### Server
 - `DvCodec` (`dvcodec.h`) is one mode at its own rates, no Qt threads:
@@ -1827,6 +1831,70 @@ builds. Escher, his third family, is left out (the owner's decision).
 - **Phones**: the tile reads `USB | MOND` / `MONL` / `NOR1` / `NOR2`. The
   Server page's top bar fits 390 px and is 3-4 px over at 360 px with any
   digital voice mode on, RADE V2 included (not fixed).
+
+### RADE2-RX, the second receiver of RADE V2 (2026-12-26)
+N4IP's receiver, next to rade_c's inside the mode RADE V2 in both builds. A
+**choice of the listener, not a mode**: one signal, one mode id, one reporter
+name and log mode; the transmitter is always rade_c's. **`rade2rx` is the
+default** (the owner's decision, 2026-12-26, after listening to both),
+`original` the other: `Dv::kReceiverDefault` in `dvcodec.h`, the first of
+`WfDvModes.receivers` in `dv-modes.js`, `hasReceivers` in both mode tables.
+The codec itself, and so `--dv-file` without `--receiver`, starts with
+`original`.
+- **Codec**: `RadeV2Codec` keeps the transmitter in a rade context of its own
+  and opens only the receiver chosen (`openReceiver`: the new one first, then
+  the old one goes, so a failure changes nothing). `rx2_process` takes 8 kHz
+  floats (int16 / 32768) and gives 16 kHz; a call that returns 640 samples or
+  more has a text symbol for the same `rade_text` decoder. It has no reset:
+  `rxReset` opens it again (about 0.15 s; `rade2rx_test.cpp` checks that what
+  follows is sample for sample a new receiver's).
+- **No tuning hint**: `rx2_tuning()` is exactly 0 until it has locked, so
+  `mistune` is always 0 with it. It locks 60 Hz off (tested), where the
+  original does not.
+- **Same names as librade**: its files and functions are named like rade_c's.
+  A `QMAKE_EXTRA_COMPILERS` rule of its own compiles it (only its own `-I`,
+  objects `r2x_*`, `-include resources/rade2-rx-shim/rename.h`). **After
+  moving the pin run `tests/test_rade2rx.py`**: on Linux a function missing
+  from rename.h links without a word and takes the place of librade.so's.
+  Never put `resources/rade2-rx/c` or `rx/src` on wfweb's INCLUDEPATH.
+- **`-O3`, never `-ffast-math`** (the sources refuse it). GCC's `-O2` uses the
+  very cheap vector cost model and leaves the matrix product scalar: 1.29 s
+  against 0.88 s for the 9 s sample. That was why the prototype was slower
+  native (18 %) than in WebAssembly (14 %). Now, over 19 recordings on an
+  i5-10310U, CPU per second of audio: native 0.125 (original 0.025),
+  WebAssembly 0.13 (0.045).
+- **Weights** `rade2rx.bin` (the submodule's `voice.bin`, 12.6 MB): handled as
+  Mondrian's, `dvweights.cpp` / `dv-weights.qrc` on the server, `models/` and
+  the worker's `WEIGHTS` table in Standalone, fetched as RADE V2 starts with
+  this receiver. The
+  worker leaves the file in the module's file system while the receiver is in
+  use, for `rxReset`.
+- **Changing it**: `setDvReceiver {value}` (Control level, needs the seat) ->
+  `dvReceiver {dvReceiver, pending?, error?}` to every page; also in rigInfo
+  and the status. Server: station-wide, `DigitalVoice/RadeReceiver` in the
+  settings file, `DvModem::setReceiver` -> `receiverStatus`. Standalone:
+  `WfDvSession.setReceiver`, `localStorage wfDvReceiver`; the download runs
+  outside the worker's message chain, so audio goes on meanwhile. **During an
+  over the change waits for its end** (`heldReceivers_`, `held` in the
+  worker): opening a receiver takes 0.1 s of the thread that makes our signal.
+- **Never fall back silently**: a change that fails leaves the receiver that
+  was in use and says so in the indicator (`#freedvNotice`); a start that
+  fails (`DvModem::initFailed`, new for every mode) switches digital voice
+  off with the reason, and the choice stays what the operator made it.
+- Page: `#freedvRxEl`, a plain word after the mode's name in the indicator;
+  a press goes to the other receiver. **Not a button of the MODE grid** (it
+  was, for an afternoon: too invasive, the owner's word). A start that failed
+  shows it next to the reason for 20 s, else there would be no way to the
+  original: the indicator exists only while the mode is on.
+- Tests: `tests/test_rade2rx.py` (against the project's own `rade2_rx`, bit
+  for bit at the codec; `--dv-file ... --receiver original|rade2rx[,...]
+  [--switch-every S] [--reset-at S]`), `tests/test_dv_receiver_server.py`
+  (two pages, restart, no place for the weights), `receiverChecks` and
+  `--decode` in `dv_modem_sim.mjs`, the receiver part of `dv_browser.mjs`,
+  `rade_lan_bench.py --receiver`. Native and WebAssembly speech from
+  the 19 recordings is the same to -47 dB or better. **Not proven**: MSVC and
+  macOS builds (never compiled), a Raspberry Pi, a live radio through this
+  build.
 
 ### Pages (both forks identical)
 - `dvStart(id)` / `dvStop()` / `toggleFreeDV()`; `dvPrepareRig()` is the

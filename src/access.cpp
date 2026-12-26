@@ -62,7 +62,7 @@ const char *const kControlCommands[] = {
     "setPBTInner", "setPBTOuter", "setFilterShape", "setFilter", "setSplit", "setDuplex", "setToneMode",
     "setToneFreq", "setTsqlFreq", "setDtcsCode", "setDuplexOffset", "setSpan", "setScopeRef", "setScopeSpeed",
     "setScopeMode", "setScopeEdges", "setCWSpeed", "recallMemory", "setFreeDV",
-    "setFreeDVMonitor", "packetEnable", "packetSetMode", "setDigiActive", "reportDigiSpot",
+    "setDvReceiver", "setFreeDVMonitor", "packetEnable", "packetSetMode", "setDigiActive", "reportDigiSpot",
     "aprsClearStations",
     // Breadcrumbs the contest keyer's TX path writes into the server log.
     "clientLog",

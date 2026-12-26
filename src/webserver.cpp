@@ -4127,6 +4127,9 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
         }
         sendJsonToAll(dvStatusJson());
     }
+    else if (type == "setDvReceiver") {
+        setDvReceiver(cmd["value"].toString());
+    }
     else if (type == "setFreeDVMonitor") {
         freedvMonitor = cmd["value"].toBool();
     }
@@ -4753,6 +4756,7 @@ QJsonObject webServer::buildInfoJson() const
     // The digital voice modes do not depend on the rig, so the list is
     // sent whether or not rigCaps is populated yet.
     info["freedvModes"] = QJsonArray::fromStringList(Dv::ids());
+    info["dvReceiver"] = dvReceiver_;
 
     info["isLan"] = lanMode;
     info["lanConnected"] = lanConnected;
@@ -5112,6 +5116,7 @@ QJsonObject webServer::buildStatusJson()
 
     // Digital voice
     status["freedv"] = freedvEnabled;
+    status["dvReceiver"] = dvReceiver_;
     if (freedvEnabled) {
         status["freedvMode"] = freedvModeName;
         addDvStatus(status);
@@ -6964,7 +6969,10 @@ void webServer::createDvModem()
     connect(dvModem, &DvModem::statsUpdate, this, &webServer::onDvStats);
     connect(dvModem, &DvModem::rxCallsign, this, &webServer::onDvRxCallsign);
     connect(dvModem, &DvModem::txIdStatus, this, &webServer::onDvTxIdStatus);
+    connect(dvModem, &DvModem::receiverStatus, this, &webServer::onDvReceiverStatus);
+    connect(dvModem, &DvModem::initFailed, this, &webServer::onDvInitFailed);
     connect(dvThread, &QThread::finished, dvModem, &QObject::deleteLater);
+    dvModem->setReceiver(dvReceiver_);      // its thread has not started yet
 
     dvThread->start();
 }
@@ -6991,6 +6999,80 @@ QJsonObject webServer::dvStatusJson() const
     o["freedvIdSent"] = freedvIdSent;
     addDvStatus(o);
     return o;
+}
+
+static const char kDvReceiverKey[] = "DigitalVoice/RadeReceiver";
+
+void webServer::loadDvReceiver()
+{
+    const QString r = openSettings()->value(kDvReceiverKey).toString();
+    if (Dv::isReceiver(r.toStdString())) dvReceiver_ = r;
+}
+
+QJsonObject webServer::dvReceiverJson(const QString &error) const
+{
+    QJsonObject o{{"type", "dvReceiver"}, {"dvReceiver", dvReceiver_}};
+    if (!dvReceiverPending_.isEmpty()) o["pending"] = dvReceiverPending_;
+    if (!error.isEmpty()) o["error"] = error;
+    return o;
+}
+
+void webServer::adoptDvReceiver(const QString &receiver)
+{
+    if (receiver == dvReceiver_) return;
+    dvReceiver_ = receiver;
+    openSettings()->setValue(kDvReceiverKey, receiver);
+    qInfo().noquote() << "Web: RADE V2 receiver:" << receiver;
+}
+
+// With RADE V2 on, the modem changes over while it runs and what the pages
+// show follows its answer (onDvReceiverStatus); otherwise the choice waits
+// in the modem for the next start.
+void webServer::setDvReceiver(const QString &receiver)
+{
+    if (!Dv::isReceiver(receiver.toStdString())) {
+        qInfo().noquote() << "Web: setDvReceiver for a receiver this build does not have:" << receiver;
+        sendJsonToAll(dvReceiverJson());
+        return;
+    }
+    const DvMode *m = dvMode();
+    if (freedvEnabled && m && m->hasReceivers) dvReceiverPending_ = receiver;
+    else adoptDvReceiver(receiver);
+    if (dvModem) {
+        dvReceiverAsked_++;
+        QMetaObject::invokeMethod(dvModem, "setReceiver", Qt::QueuedConnection, Q_ARG(QString, receiver));
+    } else {
+        adoptDvReceiver(receiver);
+        dvReceiverPending_.clear();
+    }
+    sendJsonToAll(dvReceiverJson());
+}
+
+// The modem's word on which receiver it runs.
+void webServer::onDvReceiverStatus(const QString &receiver, const QString &error)
+{
+    if (dvReceiverAsked_ > 0) dvReceiverAsked_--;
+    if (dvReceiverAsked_ == 0) {                // the answer to the last one asked for
+        const bool news = !dvReceiverPending_.isEmpty() || receiver != dvReceiver_;
+        dvReceiverPending_.clear();
+        adoptDvReceiver(receiver);
+        if (!news && error.isEmpty()) return;
+    } else if (error.isEmpty()) {
+        return;
+    }
+    sendJsonToAll(dvReceiverJson(error));
+}
+
+// The mode that was switched on did not start (a weights file that cannot be
+// had).  It goes off again, on every page, with the reason: nothing else is
+// tried in its place.
+void webServer::onDvInitFailed(const QString &mode, const QString &error)
+{
+    if (!freedvEnabled || mode != freedvModeName) return;   // another start has followed
+    disableFreeDV();
+    QJsonObject o = dvStatusJson();
+    o["error"] = error;
+    sendJsonToAll(o);
 }
 
 // The name the mode goes by at its spotting service.
@@ -9368,6 +9450,7 @@ void webServer::configureLogbook(const QString &logbookOverride,
     applyStationCallsign(settings->value("Station/Callsign").toString(),
                          settings->value("Station/Grid").toString(), false);
     loadCwMacros();
+    loadDvReceiver();
     loadContestKeyer();
     loadContestClips();
 

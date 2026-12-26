@@ -24,7 +24,8 @@ submodule, which downloads and builds the Opus it needs.
 
 The repository uses git submodules for the FT8/FT4 decoder (`resources/ft8ts`,
 required) and the digital voice modems: RADE V2 (`resources/rade_c`), Mondrian
-(`resources/mondrian-vocoder`) and NORA (`resources/nora-vocoder`), all
+(`resources/mondrian-vocoder`), NORA (`resources/nora-vocoder`) and the
+second RADE V2 receiver, RADE2-RX (`resources/rade2-rx`), all
 required. Make sure to initialise them when cloning:
 
 ```bash
@@ -66,6 +67,15 @@ mode in use are written once to the cache directory
 (`~/.cache/wfweb/wfweb/dv` on Linux), checked by SHA-256, and read from
 there. `tests/test_dv_vocoder_interop.py` builds the reference programs
 (`mondrian`, `nora`, `nora2`) from the same submodules with `cc`.
+
+RADE2-RX needs no step of its own either: `wfweb.pro` compiles its seven C
+files (C11, no dependency) and embeds its weights (12.6 MB), which are
+written to the same directory when RADE V2 first starts with it. Its sources have
+the file and function names of `rade_c`'s, so they are compiled by a rule of
+their own, with `resources/rade2-rx-shim/rename.h` giving the functions a
+prefix, and at `-O3`: at GCC's `-O2` the receiver takes half as much
+processor again. They refuse `-ffast-math`. `tests/test_rade2rx.py` builds
+the project's own program (`rade2_rx`) with `cc` and compares.
 
 A build from a checkout that is not the commit tagged for a release says so:
 `./wfweb --version`, the terminal status page and the page footer read
@@ -274,7 +284,7 @@ binary and links that Opus statically. qmake stops with the command to run if
 this step was skipped.
 
 ```bash
-git submodule update --init resources/rade_c
+git submodule update --init
 cmake -S resources/rade_c -B resources/rade_c/build -DCMAKE_BUILD_TYPE=Release
 cmake --build resources/rade_c/build -j$(sysctl -n hw.ncpu)
 ```
@@ -340,7 +350,9 @@ a separate one-off step: `tools/build-direwolf-wasm.sh`,
 `tools/build-js8-wasm.sh`, `tools/build-jtty-wasm.sh`. The RADE one
 compiles the same digital voice sources as the server (`src/dvengine.cpp`,
 `src/radev2codec.cpp`) and needs the `resources/rade_c` submodule built
-natively first, as for the server: that build fetches and patches Opus.
+natively first, as for the server: that build fetches and patches Opus. It
+also compiles RADE2-RX from `resources/rade2-rx`, without its weights:
+`build-static.sh` copies them to `dist/models/rade2rx.bin`.
 The vocoder one (`wasm/vocoder.wasm`, Mondrian, Mondrian Lite, NORA V1 and
 NORA V2 in one module of about 0.3 MB) compiles `src/dvengine.cpp`,
 `src/mondriancodec.cpp` and the C files of the two vocoder submodules; the

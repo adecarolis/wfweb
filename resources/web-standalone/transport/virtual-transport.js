@@ -413,6 +413,9 @@
                 case 'setDvId':
                     this._dv.setId(obj.call, obj.grid);
                     return;
+                case 'setDvReceiver':
+                    this._dv.setReceiver(obj.value);
+                    return;
                 case 'setFreeDVMonitor':
                     this._dv.setMonitor(obj.value);
                     return;
@@ -610,6 +613,7 @@
                 modes: DEFAULT_MODES,
                 // The digital voice modes this build has a modem for.
                 freedvModes: global.WfDvSession.MODES,
+                dvReceiver: this._dv.receiver,
                 filters: DEFAULT_FILTERS,
                 spans: DEFAULT_SPANS,
                 preamps: DEFAULT_PREAMPS,

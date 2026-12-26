@@ -1,7 +1,8 @@
 // Where a codec finds its weights file in the server build.
 //
-// The neural modes of resources/mondrian-vocoder and resources/nora-vocoder
-// load their networks from a file by path.  The server carries the files as
+// The neural modes of resources/mondrian-vocoder and resources/nora-vocoder,
+// and the RADE V2 receiver of resources/rade2-rx, load their networks from a
+// file by path.  The server carries the files as
 // Qt resources (resources/dv-weights.qrc, straight from the submodules) and
 // writes each to the cache directory the first time its mode is switched on.
 // A file is used only when its SHA-256 is the one below: a cache file cut
@@ -10,8 +11,8 @@
 //
 // The hashes are the submodules' files at their pins; the Standalone
 // build's worker (dv-modem-worker.js) checks the same values on the files
-// it downloads, and tests/test_dv_weights.py holds the three against each
-// other.  A new pin of a submodule that changes a weights file needs its
+// it downloads, and tests/test_dv_vocoder_interop.py holds the three
+// against each other.  A new pin of a submodule that changes a weights file needs its
 // hash here and there.
 
 #include "dvcodec.h"
@@ -34,6 +35,8 @@ const Weights kWeights[] = {
     { "mondrian_lite.bin", "95e4e54751f27fcf18aa503e65290fa2214d3f05c44efb21058c925de6a4fefc" },
     { "nora.bin",          "bb8011b88d141eff438d658d1449bb492ee36a0eb068b167cccff1e56512c124" },
     { "nora2.bin",         "f0582a627f22b99bd21629b6e9443be68f3c33dcb920acb25cd5d50af082ffe6" },
+    // RADE2-RX's voice.bin
+    { "rade2rx.bin",       "3761c31ed1c8784015ca182a5e397b110c6caa10f4760faf7e8df596ce4e0825" },
 };
 
 QByteArray sha256Hex(const QByteArray &data)

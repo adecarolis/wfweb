@@ -30,6 +30,7 @@ struct DvMode {
     bool hasFreqOffset;     // the receiver reports a frequency offset
     bool hasMistune;        // ... and which way to tune when it cannot lock
     bool sendsGrid;         // the station ID carries the grid as well
+    bool hasReceivers;      // it can be heard with either receiver of Dv::isReceiver
 };
 
 namespace Dv {

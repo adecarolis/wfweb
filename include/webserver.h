@@ -212,6 +212,8 @@ private slots:
     void onDvStats(float snr, bool sync, float freqOffset, int mistune);
     void onDvRxCallsign(const QString &callsign, const QString &grid);
     void onDvTxIdStatus(bool sent);
+    void onDvReceiverStatus(const QString &receiver, const QString &error);
+    void onDvInitFailed(const QString &mode, const QString &error);
     void onReporterStateChanged(int state);
     void onPskReporterStateChanged(int state);
     void onHamdvReporterStateChanged(int state);
@@ -944,6 +946,16 @@ private:
     void createDvModem();           // once, when the audio path is up
     void addDvStatus(QJsonObject &o) const;     // the receiver's state, for status messages
     QJsonObject dvStatusJson() const;           // a whole freedvStatus message
+    // The receiver RADE V2 is heard with (Dv::isReceiver).  The modem is one
+    // for all browsers, so the choice is the station's: kept in the settings
+    // file, told to every page (dvReceiver).
+    QString dvReceiver_ = QString::fromLatin1(Dv::kReceiverDefault);
+    QString dvReceiverPending_;                 // asked for with RADE V2 on, the modem has not answered yet
+    int dvReceiverAsked_ = 0;                   // setReceiver calls the modem has not answered
+    void loadDvReceiver();
+    void setDvReceiver(const QString &receiver);
+    void adoptDvReceiver(const QString &receiver);
+    QJsonObject dvReceiverJson(const QString &error = QString()) const;
     const DvMode *dvMode() const { return Dv::find(freedvModeName); }
     QString dvReporterMode() const;             // the mode's name at its spotting service
     // Digital voice is on in a mode the FreeDV Reporter knows.  A mode is

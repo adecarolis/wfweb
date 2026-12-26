@@ -391,7 +391,7 @@ TAKE IT / CLEAR in the **NOW** tab act on a seat someone else holds.
 | Level | May |
 |-------|-----|
 | `listen` | hear the receiver, see the scope and meters, decode locally (CW, FT8, RTTY, SSTV): the FT8 panel opens to decode and leaves the radio alone |
-| `control` | take the seat; tune, change mode, filters, gains (RF power, the mic level and COMP among them), scope, recall memories, switch FreeDV and the packet modem on and set their mode |
+| `control` | take the seat; tune, change mode, filters, gains (RF power, the mic level and COMP among them), scope, recall memories, switch FreeDV and the packet modem on and set their mode, choose the receiver of RADE V2 |
 | `operate` | key the rig: PTT, mic, CW, FT8/JS8/RTTY/SSTV/packet transmit, the tuner; log QSOs, change the ones they logged |
 | `admin` | everything, plus accounts, the policy, the connection list, the station callsign, CW macros, memories, rig power, LAN connect, the FreeDV / hamdv / PSK reporters, the unattended APRS beacon; any QSO in the log, clearing it, importing into it |
 

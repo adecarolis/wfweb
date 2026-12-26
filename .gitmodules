@@ -10,3 +10,6 @@
 [submodule "resources/nora-vocoder"]
 	path = resources/nora-vocoder
 	url = https://github.com/ibelinp/nora-vocoder.git
+[submodule "resources/rade2-rx"]
+	path = resources/rade2-rx
+	url = https://github.com/ibelinp/RADE2-RX.git

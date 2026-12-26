@@ -82,7 +82,8 @@ def test_committed_module_is_the_rade_v2_build():
     assert _module_is_v2(), "resources/web-standalone/wasm/rade.wasm is not the RADE V2 build: run tools/build-rade-wasm.sh"
 
 
-def test_real_module_against_server_and_reference(tmp_path):
+@pytest.mark.parametrize("receiver", ["original", "rade2rx"])
+def test_real_module_against_server_and_reference(tmp_path, receiver):
     if not _module_is_v2():
         pytest.skip("rade.wasm is not the RADE V2 build (tools/build-rade-wasm.sh)")
     if not SPEECH.exists():
@@ -90,7 +91,9 @@ def test_real_module_against_server_and_reference(tmp_path):
     shutil.copy(SPEECH, tmp_path / "speech.wav")
     reference_tx(tmp_path)                      # tmp_path / ref_tx.wav, 8 kHz
 
-    r = _node("--real", tmp_path)
+    if receiver == "rade2rx" and not (PROJECT_ROOT / "resources/rade2-rx/voice.bin").exists():
+        pytest.skip("resources/rade2-rx not checked out")
+    r = _node("--real", tmp_path, "--receiver", receiver)
     assert r.returncode == 0, r.stdout[-6000:] + r.stderr[-2000:]
     lines = [l for l in r.stdout.splitlines() if l.startswith("REPORT ")]
     assert lines, r.stdout[-2000:]
@@ -138,6 +141,24 @@ def test_committed_vocoder_module_is_the_engine_build():
         "resources/web-standalone/wasm/vocoder.wasm is missing or not the engine's build: run tools/build-vocoder-wasm.sh"
     # Code only: the networks are fetched as files.
     assert (WASM_DIR / "vocoder.wasm").stat().st_size < 2_000_000
+
+
+def test_rade2rx_decodes_the_same_in_the_browser_module_and_the_server(tmp_path):
+    """The project's own weak recording (three stretches of signal) at the
+    rig's rate, through rade.wasm and through the server's build."""
+    received = PROJECT_ROOT / "resources" / "rade2-rx" / "test" / "received.wav"
+    if not received.exists():
+        pytest.skip("resources/rade2-rx not checked out")
+    r = _node("--decode", "RADEV2", "rade2rx", received, tmp_path / "wasm.wav")
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    report = json.loads([l for l in r.stdout.splitlines() if l.startswith("REPORT ")][-1][len("REPORT "):])
+    server = dv_file("RADEV2", "rx", received, tmp_path / "server.wav", "--rate", 8000, "--receiver", "rade2rx")
+    assert report["locks"] == len(events(server, "lock")) == 3
+    a, b = wav_info(tmp_path / "wasm.wav"), wav_info(tmp_path / "server.wav")
+    assert abs(a["seconds"] - server["outSeconds"]) < 0.02 and a["seconds"] > 6
+    # 8 kHz against 16 kHz files: the levels differ by what lies above 4 kHz.
+    assert -2.0 < db(a["rms"], b["rms"]) < 0.5
+    assert report["cpuPerSecond"] < 0.6
 
 
 @pytest.mark.parametrize("mode", vocoder.ALL)
@@ -196,7 +217,8 @@ def test_dv_browser():
     browser air bus: STARTING then the indicator, an over each way with real
     speech and the callsign shown, the key held for the end of over, MON
     giving the page the channel untouched, ID NOT SENT for a callsign the ID
-    cannot carry, off when the rig goes to CW; then the other modes: the
+    cannot carry; the receiver of RADE V2 (damaged weights told, RADE2-RX
+    chosen, changed twice during an over, remembered); off when the rig goes to CW; then the other modes: the
     MODE grid's list, overs in Mondrian / Mondrian Lite, NORA V1 and NORA V2
     with callsign and grid, nothing left of the mode before after a switch,
     the short name on a phone's mode tile, ?m=NORAV1, the weights files

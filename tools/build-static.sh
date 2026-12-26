@@ -124,6 +124,18 @@ else
     echo "  git submodule update --init resources/mondrian-vocoder resources/nora-vocoder" >&2
 fi
 
+# The weights of RADE2-RX (N4IP, BSD-2-Clause), the second receiver of RADE
+# V2, in the same way: its code is in wasm/rade.wasm, the file is fetched by
+# those who choose it.
+RADE2RX_DIR="$REPO_ROOT/resources/rade2-rx"
+if [ -f "$RADE2RX_DIR/voice.bin" ]; then
+    cp "$RADE2RX_DIR/voice.bin" "$DIST/models/rade2rx.bin"
+    cp "$RADE2RX_DIR/LICENSE"   "$DIST/models/rade2rx-LICENSE"
+else
+    echo "WARNING: resources/rade2-rx is not checked out: the bundle has no weights for" >&2
+    echo "  the RADE2-RX receiver.  Run: git submodule update --init resources/rade2-rx" >&2
+fi
+
 # FT8/FT4 module + sourcemap (the index.html imports it from /ft8ts.mjs)
 cp "$FT8/ft8ts.mjs"     "$DIST/"
 cp "$FT8/ft8ts.mjs.map" "$DIST/"

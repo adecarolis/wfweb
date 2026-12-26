@@ -43,6 +43,13 @@ public:
     bool txIdSent() const { return idSent_; }
     const std::string &txCall() const { return txCall_; }
 
+    // The receiver RADE V2 is heard with (Dv::isReceiver), kept across
+    // init() and ignored by the modes that have one.  With RADE V2 open it
+    // changes at once; false, with `error` set, when the new one cannot be
+    // started, and receiver() is then still the one that runs.
+    bool setReceiver(const std::string &name, std::string *error);
+    const std::string &receiver() const { return receiver_; }
+
     // Received audio at the rig's rate in, decoded speech at the rig's rate
     // out.
     void rx(const int16_t *in, int count, std::vector<int16_t> &speech);
@@ -73,6 +80,7 @@ private:
     bool idSent_ = false;
     std::string txCall_;
     std::string txGrid_;
+    std::string receiver_ = Dv::kReceiverOriginal;
 
     SpeexResamplerState *rxToModem_ = nullptr;      // rig rate -> modem rate
     SpeexResamplerState *rxFromSpeech_ = nullptr;   // speech rate -> rig rate

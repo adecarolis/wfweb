@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build the Standalone build's RADE V2 modem: the digital voice engine
 # (src/dvengine.cpp + src/dvcodecs.cpp + src/radev2codec.cpp, the same
-# sources the server compiles), freedv/rade_c 2.x, FreeDV's rade_text, the speex resampler and
+# sources the server compiles), freedv/rade_c 2.x, N4IP's RADE2-RX (the
+# second receiver, resources/rade2-rx), FreeDV's rade_text, the speex resampler and
 # RADE's patched Opus (LPCNet, FARGAN, OSCE), as one WebAssembly ES module.
 #
 # Output: resources/web-standalone/wasm/rade.mjs + rade.wasm (committed).
@@ -9,7 +10,8 @@
 #
 # NOT SINGLE_FILE: the .wasm carries the model weights; as a file of its own
 # the browser caches it and it is fetched only when digital voice is first
-# switched on.
+# switched on.  The weights of RADE2-RX are not in it: the worker fetches
+# models/rade2rx.bin when that receiver is chosen.
 #
 # Requires: emcc on PATH (Emscripten 3.1.25 or later), and the native build
 # of the submodule, which fetches and patches Opus:
@@ -24,6 +26,8 @@ set -e
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RADE_DIR="${RADE_DIR:-$REPO_ROOT/resources/rade_c}"
 SRC="$RADE_DIR/src"
+RADE2RX_DIR="$REPO_ROOT/resources/rade2-rx"
+RADE2RX_SHIM="$REPO_ROOT/resources/rade2-rx-shim"
 SHIM="$REPO_ROOT/resources/dv-shim/wfweb_dv_wasm.cpp"
 # The WASM build tree stays outside the submodule, or the parent repository
 # would report it as untracked content there.
@@ -50,6 +54,10 @@ if ! command -v emcc >/dev/null 2>&1; then
 fi
 if [ ! -f "$SRC/rade_speech.h" ]; then
     echo "ERROR: $RADE_DIR is not rade_c 2.x - run: git submodule update --init resources/rade_c" >&2
+    exit 1
+fi
+if [ ! -f "$RADE2RX_DIR/c/rx2.c" ]; then
+    echo "ERROR: $RADE2RX_DIR is empty - run: git submodule update --init resources/rade2-rx" >&2
     exit 1
 fi
 if [ ! -d "$OPUS_NATIVE_SRC" ]; then
@@ -142,13 +150,25 @@ for f in $RADE_C; do
     OBJS="$OBJS $o"
 done
 
+# RADE2-RX has files and functions of the same names as rade_c's: objects of
+# their own names, only its own include directories, and rename.h over its
+# functions (as in wfweb.pro).  No -ffast-math: the sources refuse it.
+echo "==> Compiling RADE2-RX"
+for f in c/rx2.c c/voice.c c/text.c \
+         rx/src/rade_rx_v2.c rx/src/rade_v2_ofdm.c rx/src/rade_dsp.c rx/src/rade_bpf.c; do
+    o="$OBJ_DIR/r2x_$(basename "${f%.c}").o"
+    emcc $WASM_CFLAGS -std=c11 -DRADE_NO_OPUS -include "$RADE2RX_SHIM/rename.h" \
+        -I"$RADE2RX_DIR/rx/src" -I"$RADE2RX_DIR/c" -c "$RADE2RX_DIR/$f" -o "$o"
+    OBJS="$OBJS $o"
+done
+
 echo "==> Compiling the resampler, rade_text, the engine and the shim"
 emcc $WASM_CFLAGS -I"$REPO_ROOT/src/audio/resampler" \
     -DOUTSIDE_SPEEX=1 -DRANDOM_PREFIX=wf -DFLOATING_POINT=1 -DEXPORT= \
     -c "$REPO_ROOT/src/audio/resampler/resample.c" -o "$OBJ_DIR/resample.o"
 OBJS="$OBJS $OBJ_DIR/resample.o"
 
-CXX_INC="-I$REPO_ROOT/include -I$REPO_ROOT/src -I$REPO_ROOT/src/audio/resampler -I$REPO_ROOT/resources/rade-text -I$SRC"
+CXX_INC="-I$REPO_ROOT/include -I$REPO_ROOT/src -I$REPO_ROOT/src/audio/resampler -I$REPO_ROOT/resources/rade-text -I$RADE2RX_SHIM -I$SRC"
 # The other digital voice modes are a module of their own
 # (tools/build-vocoder-wasm.sh).
 CXX_DEFS="-DOUTSIDE_SPEEX=1 -DRANDOM_PREFIX=wf -DWFWEB_DV_WITHOUT_VOCODERS"
@@ -165,7 +185,8 @@ done
 
 # -----------------------------------------------------------------------------
 # Step 3: link.  node is in ENVIRONMENT for tests/dv_modem_sim.mjs, which
-# runs the real worker and this module under node.
+# runs the real worker and this module under node.  FS is how the worker
+# hands the module the weights of RADE2-RX.
 # -----------------------------------------------------------------------------
 echo "==> Linking $OUT_MJS"
 # Linked at -O2 (the objects stay at WASM_CFLAGS): from -O3 up the link
@@ -179,8 +200,9 @@ em++ $WASM_CFLAGS -O2 \
     -s ALLOW_MEMORY_GROWTH=1 \
     -s INITIAL_MEMORY=67108864 \
     -s STACK_SIZE=4194304 \
+    -s FORCE_FILESYSTEM=1 \
     -s EXPORTED_FUNCTIONS='["_malloc","_free"]' \
-    -s EXPORTED_RUNTIME_METHODS='["cwrap","HEAP16"]' \
+    -s EXPORTED_RUNTIME_METHODS='["cwrap","HEAP16","FS"]' \
     -o "$OUT_MJS" \
     $OBJS \
     "$OPUS_WASM_LIB"

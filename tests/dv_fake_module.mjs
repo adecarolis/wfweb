@@ -15,6 +15,8 @@
 //   open "NORAV1" stands for the modes that load their network from a file:
 //        it opens only when the worker has put /dv/nora.bin into the
 //        module's file system (FS below), and remembers how long it was
+//   receiver  "original" and "rade2rx"; the second needs /dv/rade2rx.bin and
+//        adds 2 to every sample in place of 1
 export default async function factory() {
     let mem = new ArrayBuffer(1 << 20);
     let top = 16;
@@ -44,7 +46,7 @@ export default async function factory() {
     let open = false, over = false, rate = 0, tail = 0;
     let rxOut = [], txOut = [], last = rxOut;
     let sync = false, mistune = 0, idPending = false, error = '';
-    let call = '';
+    let call = '', receiver = 'original';
 
     function deliver(pending, out, cap) {
         last = pending;
@@ -59,6 +61,8 @@ export default async function factory() {
                 const w = files['/dv/nora.bin'];
                 if (!w) { error = 'the weights file nora.bin has not been loaded'; return 0; }
                 weightsBytes = w.length;
+            } else if (mode === 'RADEV2' && receiver === 'rade2rx' && !files['/dv/rade2rx.bin']) {
+                error = 'RADE2-RX: the weights file rade2rx.bin has not been loaded'; return 0;
             } else if (mode !== 'RADEV2') { error = 'no such mode: ' + mode; return 0; }
             open = true; over = false; rate = r; rxOut.length = 0; txOut.length = 0;
             sync = false; mistune = 0; idPending = false;
@@ -68,6 +72,12 @@ export default async function factory() {
         wfweb_dv_last_error() { return error; },
         wfweb_dv_speech_rate() { return 16000; },
         wfweb_dv_modem_rate() { return 8000; },
+        wfweb_dv_set_receiver(name) {
+            if (name !== 'original' && name !== 'rade2rx') { error = 'no such receiver: ' + name; return 0; }
+            if (open && name === 'rade2rx' && !files['/dv/rade2rx.bin']) { error = 'RADE2-RX: the weights file rade2rx.bin has not been loaded'; return 0; }
+            receiver = name; sync = false;
+            return 1;
+        },
         wfweb_dv_set_tx_id(c) { call = c; return c.indexOf('-') < 0 && c.length ? 1 : 0; },
         wfweb_dv_rx(inp, n, out, cap) {
             if (n > 0) {
@@ -76,7 +86,7 @@ export default async function factory() {
                 sync = first >= 1000;
                 mistune = first === 500 ? 1 : 0;
                 if (first === 2000 || first === 300) idPending = true;
-                for (let i = 0; i < n; i++) { const v = h[(inp >> 1) + i] + 1; rxOut.push(v, v); }
+                for (let i = 0; i < n; i++) { const v = h[(inp >> 1) + i] + (receiver === 'rade2rx' ? 2 : 1); rxOut.push(v, v); }
             }
             return deliver(rxOut, out, cap);
         },
@@ -114,7 +124,7 @@ export default async function factory() {
         return fns[name];
     };
     M.fake = {
-        get call() { return call; }, get open() { return open; },
+        get call() { return call; }, get receiver() { return receiver; }, get open() { return open; },
         get weightsBytes() { return weightsBytes; },
         get files() { return Object.keys(files); },
     };

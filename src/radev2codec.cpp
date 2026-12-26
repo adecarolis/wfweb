@@ -13,6 +13,14 @@
 // The callsign travels on that text channel for the whole over (25 bit/s, a
 // block every ~4.5 s).  The end-of-over frame still ends the over for the
 // receiver but carries no data in V2.
+//
+// RADE V2 can also be heard with RADE2-RX (resources/rade2-rx, N4IP): its
+// own version of the receiver and a network of its own from the received
+// carriers straight to speech.
+//   RX  8 kHz real samples / 32768 -> rx2_process() -> 16 kHz speech; its
+//       text symbol goes to the same text decoder.
+// Only the receiver chosen is open; the transmitter is rade_c's always, in
+// a context of its own, so a change of receiver never touches an over.
 
 #include "dvcodec.h"
 
@@ -21,6 +29,7 @@ extern "C" {
 #include <rade_speech.h>
 }
 #include "pipeline/rade_text.h"
+#include "rade2rx.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +41,7 @@ class RadeV2Codec : public DvCodec {
 public:
     ~RadeV2Codec() override { close(); }
 
+    bool setReceiver(const std::string &name, std::string *error) override;
     bool open(std::string *error) override;
     int speechRate() const override { return RADE_SPEECH_SAMPLE_RATE; }
     int modemRate() const override { return RADE_MODEM_SAMPLE_RATE; }
@@ -48,12 +58,18 @@ public:
 
 private:
     void close();
+    bool openReceiver(bool rade2rx, std::string *error);
+    void rxOriginal(std::vector<int16_t> &speech);
+    void rxRade2(std::vector<int16_t> &speech);
     void appendModem(const RADE_COMP *iq, int count, std::vector<int16_t> &modem);
     static void onText(rade_text_t, const char *txt, int length, void *state);
 
-    struct rade *r_ = nullptr;
+    struct rade *r_ = nullptr;          // the transmitter
     rade_speech_enc *enc_ = nullptr;
+    bool rade2rx_ = false;              // which receiver
+    struct rade *rr_ = nullptr;         // the original one, when it is in use
     rade_speech_dec *dec_ = nullptr;
+    rx2 *rx2_ = nullptr;                // RADE2-RX, when it is
     rade_text_t text_ = nullptr;
 
     int nFeatures_ = 0;         // floats per rade_tx / rade_rx call
@@ -75,18 +91,77 @@ private:
     bool rxCallNew_ = false;
 };
 
+struct rade *openRade()
+{
+    // Weights are compiled into the library; the name is only printed.
+    char model[] = "built-in";
+    return rade_open(model, RADE_USE_C_ENCODER | RADE_USE_C_DECODER | RADE_MODE_V2 | RADE_VERBOSE_0);
+}
+
+// Start a receiver in place of the one there is, if any.  The new one is
+// open before the old one goes: when it cannot be, nothing has changed.
+bool RadeV2Codec::openReceiver(bool rade2rx, std::string *error)
+{
+    struct rade *rr = nullptr;
+    rade_speech_dec *dec = nullptr;
+    rx2 *r2 = nullptr;
+    if (rade2rx) {
+        std::string why;
+        const std::string path = Dv::weightsFile("rade2rx.bin", &why);
+        if (!path.empty()) {
+            r2 = rx2_open(path.c_str());
+            if (!r2) why = "could not read " + path;
+        }
+        if (!r2) {
+            if (error) *error = "RADE2-RX: " + why;
+            return false;
+        }
+    } else {
+        rr = openRade();
+        dec = rade_speech_dec_open();
+        if (!rr || !dec) {
+            if (dec) rade_speech_dec_close(dec);
+            if (rr) rade_close(rr);
+            if (error) *error = "RADE V2: the receiver did not open";
+            return false;
+        }
+        rxIq_.resize(rade_nin_max(rr));
+        rxFeatures_.resize(rade_n_features_in_out(rr));
+    }
+
+    if (dec_) rade_speech_dec_close(dec_);
+    if (rr_) rade_close(rr_);
+    rx2_close(rx2_);
+    rr_ = rr;
+    dec_ = dec;
+    rx2_ = r2;
+    rade2rx_ = rade2rx;
+    rxModem_.clear();
+    status_ = DvRxStatus();
+    // Our place in the sender's text cycle goes with the samples.
+    if (text_) rade_text_rx_reset(text_);
+    return true;
+}
+
+bool RadeV2Codec::setReceiver(const std::string &name, std::string *error)
+{
+    const bool rade2rx = name == Dv::kReceiverRade2Rx;
+    if (!r_) {              // not open yet: what open() starts
+        rade2rx_ = rade2rx;
+        return true;
+    }
+    return rade2rx == rade2rx_ || openReceiver(rade2rx, error);
+}
+
 bool RadeV2Codec::open(std::string *error)
 {
     close();
     rade_initialize();
 
-    // Weights are compiled into the library; the name is only printed.
-    char model[] = "built-in";
-    r_ = rade_open(model, RADE_USE_C_ENCODER | RADE_USE_C_DECODER | RADE_MODE_V2 | RADE_VERBOSE_0);
+    r_ = openRade();
     enc_ = rade_speech_enc_open();
-    dec_ = rade_speech_dec_open();
     text_ = rade_text_create();
-    if (!r_ || !enc_ || !dec_ || !text_) {
+    if (!r_ || !enc_ || !text_) {
         if (error) *error = "RADE V2: the modem library did not open";
         close();
         return false;
@@ -106,13 +181,13 @@ bool RadeV2Codec::open(std::string *error)
     txFeatures_.assign(nFeatures_, 0.0f);
     txFeatureCount_ = 0;
     txIq_.resize(std::max(nTxOut_, nEooOut_));
-    rxIq_.resize(rade_nin_max(r_));
-    rxFeatures_.resize(nFeatures_);
     txSpeech_.clear();
-    rxModem_.clear();
-    status_ = DvRxStatus();
     rxCall_.clear();
     rxCallNew_ = false;
+    if (!openReceiver(rade2rx_, error)) {
+        close();
+        return false;
+    }
     return true;
 }
 
@@ -120,6 +195,8 @@ void RadeV2Codec::close()
 {
     if (text_) { rade_text_destroy(text_); text_ = nullptr; }
     if (dec_)  { rade_speech_dec_close(dec_); dec_ = nullptr; }
+    if (rr_)   { rade_close(rr_); rr_ = nullptr; }
+    if (rx2_)  { rx2_close(rx2_); rx2_ = nullptr; }
     if (enc_)  { rade_speech_enc_close(enc_); enc_ = nullptr; }
     if (r_)    { rade_close(r_); r_ = nullptr; }
 }
@@ -195,6 +272,14 @@ void RadeV2Codec::txEnd(std::vector<int16_t> &modem)
 
 void RadeV2Codec::rxReset()
 {
+    if (rx2_) {
+        // It has no reset, and holds a lock, its filters, a notch and the
+        // station's level from before: a new one takes its place (about
+        // 0.15 s, most of it reading the weights).  Should that fail, the
+        // one there is goes on.
+        openReceiver(true, nullptr);
+        return;
+    }
     rxModem_.clear();
     if (dec_) rade_speech_dec_reset(dec_);
     // Our place in the sender's text cycle goes with the samples.
@@ -203,11 +288,16 @@ void RadeV2Codec::rxReset()
 
 void RadeV2Codec::rx(const int16_t *modemIn, int count, std::vector<int16_t> &speech)
 {
-    if (!r_ || !dec_ || count <= 0) return;
+    if (count <= 0) return;
     rxModem_.insert(rxModem_.end(), modemIn, modemIn + count);
+    if (rx2_) rxRade2(speech);
+    else if (rr_) rxOriginal(speech);
+}
 
+void RadeV2Codec::rxOriginal(std::vector<int16_t> &speech)
+{
     int used = 0;
-    int nin = rade_nin(r_);
+    int nin = rade_nin(rr_);
     while ((int)rxModem_.size() - used >= nin) {
         const int16_t *in = rxModem_.data() + used;
         for (int i = 0; i < nin; i++) {
@@ -217,9 +307,9 @@ void RadeV2Codec::rx(const int16_t *modemIn, int count, std::vector<int16_t> &sp
         used += nin;
 
         int hasEoo = 0;
-        const int nout = rade_rx(r_, rxFeatures_.data(), &hasEoo, nullptr, rxIq_.data());
+        const int nout = rade_rx(rr_, rxFeatures_.data(), &hasEoo, nullptr, rxIq_.data());
         if (nout > 0)
-            rade_text_rx_symbol(text_, rade_rx_get_data_symbol(r_));
+            rade_text_rx_symbol(text_, rade_rx_get_data_symbol(rr_));
 
         // The end-of-over frame is no speech.
         if (nout > 0 && !hasEoo) {
@@ -235,7 +325,7 @@ void RadeV2Codec::rx(const int16_t *modemIn, int count, std::vector<int16_t> &sp
             }
         }
 
-        const bool sync = rade_sync(r_) != 0;
+        const bool sync = rade_sync(rr_) != 0;
         if (status_.sync && !sync) {
             // The next signal starts from silence and at an unknown place in
             // its text cycle.
@@ -243,11 +333,41 @@ void RadeV2Codec::rx(const int16_t *modemIn, int count, std::vector<int16_t> &sp
             rade_speech_dec_reset(dec_);
         }
         status_.sync = sync;
-        status_.snrDb = sync ? rade_snrdB_3k_est(r_) : 0.0f;
-        status_.freqOffsetHz = sync ? rade_freq_offset(r_) : 0.0f;
-        status_.mistune = rade_mistune(r_);
+        status_.snrDb = sync ? rade_snrdB_3k_est(rr_) : 0.0f;
+        status_.freqOffsetHz = sync ? rade_freq_offset(rr_) : 0.0f;
+        status_.mistune = rade_mistune(rr_);
 
-        nin = rade_nin(r_);
+        nin = rade_nin(rr_);
+    }
+    if (used) rxModem_.erase(rxModem_.begin(), rxModem_.begin() + used);
+}
+
+void RadeV2Codec::rxRade2(std::vector<int16_t> &speech)
+{
+    float in[RX2_IN_MAX], out[RX2_OUT_MAX];
+    int used = 0;
+    int nin = rx2_nin(rx2_);
+    while ((int)rxModem_.size() - used >= nin) {
+        for (int i = 0; i < nin; i++) in[i] = rxModem_[used + i] / 32768.0f;
+        used += nin;
+
+        const int n = rx2_process(rx2_, in, out);
+        if (n >= 640) rade_text_rx_symbol(text_, rx2_text(rx2_));
+        for (int i = 0; i < n; i++)
+            speech.push_back((int16_t)std::lrintf(std::min(32767.0f, std::max(-32767.0f, out[i] * 32767.0f))));
+
+        const bool sync = rx2_sync(rx2_) != 0;
+        // The next signal starts at an unknown place in its text cycle.
+        if (status_.sync && !sync) rade_text_rx_reset(text_);
+        status_.sync = sync;
+        status_.snrDb = sync ? rx2_snr(rx2_) : 0.0f;
+        status_.freqOffsetHz = sync ? rx2_tuning(rx2_) : 0.0f;
+        // No tuning hint: rx2_tuning() is 0 until the receiver has locked
+        // (and from then on it is the offset), and it locks by itself up to
+        // about 150 Hz off, where the original one needs the hint past 31.
+        status_.mistune = 0;
+
+        nin = rx2_nin(rx2_);
     }
     if (used) rxModem_.erase(rxModem_.begin(), rxModem_.begin() + used);
 }

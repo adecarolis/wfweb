@@ -135,6 +135,10 @@ int usage()
     fprintf(stderr,
             "usage: wfweb --dv-file <mode> tx|rx <in.wav> <out.wav>\n"
             "                [--call CALLSIGN] [--grid GRID] [--rate HZ] [--overs N]\n"
+            "                [--receiver original|rade2rx[,...]] [--switch-every SECONDS]\n"
+            "                [--reset-at SECONDS]\n"
+            "--receiver is for RADEV2 rx; with several names the receiver changes from\n"
+            "one to the next while the file plays, every --switch-every seconds (5).\n"
             "modes: %s\n", qPrintable(Dv::ids().join(' ')));
     return 2;
 }
@@ -151,13 +155,23 @@ int runDvFile(const QStringList &args)
     QString call, grid;
     int rate = 48000;
     int overs = 1;
+    QStringList receivers;
+    double switchEvery = 5.0;
+    double resetAt = -1.0;
     for (int i = 4; i + 1 < args.size(); i += 2) {
         if (args[i] == "--call") call = args[i + 1];
         else if (args[i] == "--grid") grid = args[i + 1];
         else if (args[i] == "--rate") rate = args[i + 1].toInt();
         else if (args[i] == "--overs") overs = qMax(1, args[i + 1].toInt());
+        else if (args[i] == "--receiver") receivers = args[i + 1].split(',');
+        else if (args[i] == "--switch-every") switchEvery = args[i + 1].toDouble();
+        else if (args[i] == "--reset-at") resetAt = args[i + 1].toDouble();
         else return usage();
     }
+    for (const QString &r : receivers)
+        if (!Dv::isReceiver(r.toStdString())) return usage();
+    if (!receivers.isEmpty() && (dir != "rx" || !Dv::find(mode) || !Dv::find(mode)->hasReceivers)) return usage();
+    if (switchEvery <= 0.0) return usage();
     if (!Dv::find(mode) || (dir != "tx" && dir != "rx") || rate < 8000) return usage();
 
     // The rates of the two files come from the codec.
@@ -211,7 +225,18 @@ int runDvFile(const QStringList &args)
         events.append(QJsonObject{{"t", now()}, {"event", "id"}, {"call", c}, {"grid", g}});
     });
 
+    QObject::connect(&modem, &DvModem::receiverStatus, [&](const QString &name, const QString &why) {
+        QJsonObject e{{"t", now()}, {"event", "receiver"}, {"receiver", name}};
+        if (!why.isEmpty()) e["error"] = why;
+        events.append(e);
+    });
+
+    QObject::connect(&modem, &DvModem::initFailed, [](const QString &, const QString &why) {
+        fprintf(stderr, "%s\n", qPrintable(why));
+    });
+
     modem.setTxId(call, grid);
+    if (!receivers.isEmpty()) modem.setReceiver(receivers.first());
     if (!modem.init(mode, rate)) {
         fprintf(stderr, "the %s modem did not start\n", qPrintable(mode));
         return 1;
@@ -219,6 +244,7 @@ int runDvFile(const QStringList &args)
 
     // 20 ms at a time, as the rig's audio and the browser's microphone come.
     const int chunk = rate / 50;
+    int onReceiver = 0;
     const auto feedAll = [&](bool tx) {
         for (int at = 0; at < feed.size(); at += chunk) {
             const int n = qMin(chunk, feed.size() - at);
@@ -227,6 +253,12 @@ int runDvFile(const QStringList &args)
             pkt.time = QTime::currentTime();
             pkt.seq = 0;
             pkt.sent = 0;
+            if (!tx && onReceiver + 1 < receivers.size() && now() >= (onReceiver + 1) * switchEvery)
+                modem.setReceiver(receivers[++onReceiver]);
+            if (!tx && resetAt >= 0.0 && now() >= resetAt) {
+                modem.resetRx();
+                resetAt = -1.0;
+            }
             fed += n;
             if (tx) modem.processTx(pkt);
             else modem.processRx(pkt);

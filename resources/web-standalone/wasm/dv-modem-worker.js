@@ -10,7 +10,10 @@
 // in and out of its heap.
 //
 // Messages in (host -> worker):
-//   {type: 'init', mode, rate}          load the mode's module, open the codec
+//   {type: 'init', mode, rate, receiver?}  load the mode's module, open the codec
+//                                       (receiver: RADE V2's, 'original' if left out)
+//   {type: 'setReceiver', receiver, seq}  RADE V2: the receiver to hear it with,
+//                                       while it runs
 //   {type: 'setId', call, grid}         the station ID sent with every over
 //   {type: 'rx', pcm: Int16Array}       received audio at the rig's rate
 //   {type: 'rxReset'}                   what was heard is unrelated to what follows
@@ -22,6 +25,7 @@
 // Messages out:
 //   {type: 'ready', mode, speechRate, modemRate}
 //   {type: 'error', error}
+//   {type: 'receiver', receiver, seq, error?}  the one in use after a setReceiver
 //   {type: 'idStatus', sent}            false: the mode cannot carry this callsign
 //   {type: 'rxSpeech', pcm}             decoded speech at the rig's rate
 //   {type: 'stats', sync, snr, freqOffset, mistune}
@@ -34,13 +38,15 @@
 // tools/fingerprint-static.py can version it.  DV_MODULE_URLS lets a test
 // point elsewhere.
 //
-// RADE V2's module carries its network.  The modes of N4IP share one small
+// RADE V2's module carries its network; its second receiver (RADE2-RX) loads
+// one of its own from a weights file, fetched when that receiver is chosen.
+// The modes of N4IP share one small
 // module of code (tools/build-vocoder-wasm.sh) and each loads its network
 // from a weights file, fetched when the mode is first switched on.
 const RADE_MODULE = new URL('./rade.mjs', import.meta.url).href;
 const VOCODER_MODULE = new URL('./vocoder.mjs', import.meta.url).href;
 const MODULES = {
-    RADEV2:       { module: RADE_MODULE },
+    RADEV2:       { module: RADE_MODULE, receivers: { original: null, rade2rx: 'rade2rx.bin' } },
     MONDRIAN:     { module: VOCODER_MODULE, weights: 'mondrian.bin' },
     MONDRIANLITE: { module: VOCODER_MODULE, weights: 'mondrian_lite.bin' },
     NORAV1:       { module: VOCODER_MODULE, weights: 'nora.bin' },
@@ -66,6 +72,9 @@ const WEIGHTS = {
     'nora2.bin': {
         url: new URL('../models/nora2.bin', import.meta.url).href, bytes: 6948912,
         sha256: 'f0582a627f22b99bd21629b6e9443be68f3c33dcb920acb25cd5d50af082ffe6' },
+    'rade2rx.bin': {
+        url: new URL('../models/rade2rx.bin', import.meta.url).href, bytes: 12599188,
+        sha256: '3761c31ed1c8784015ca182a5e397b110c6caa10f4760faf7e8df596ce4e0825' },
 };
 // Cache Storage, for the reasons the CW model is kept there
 // (cw-decoder-worker.js): Chrome keeps nothing in its HTTP cache for an
@@ -76,6 +85,8 @@ const WEIGHTS_DIR = '/dv';
 let M = null;           // the Emscripten module
 let api = null;
 let opened = false;
+let openMode = '';              // the mode that is open
+let receiver = 'original';      // for the modes that have a choice
 let inPtr = 0, inCap = 0;       // int16 scratch in the module's heap
 let outPtr = 0, outCap = 0;
 let last = { sync: null, snr: 0, freqOffset: 0, mistune: 0, at: 0 };
@@ -167,9 +178,35 @@ async function withWeights(mode, fn) {
     }
 }
 
+// The weights file of a receiver, or null for one that has none.
+function receiverWeights(mode, name) {
+    const r = MODULES[mode] && MODULES[mode].receivers;
+    return (r && r[name]) || null;
+}
+
+// The files of the receivers that are not in use leave the module's file
+// system.  The one in use keeps its file there (it lives in this worker's
+// memory, not in the module's heap): RADE2-RX has no reset, and a receiver
+// reset reads it again.
+function dropReceiverFiles(mode) {
+    const r = (MODULES[mode] && MODULES[mode].receivers) || {};
+    const keep = r[receiver];
+    for (const name of Object.values(r)) {
+        if (!name || name === keep) continue;
+        try { M.FS.unlink(WEIGHTS_DIR + '/' + name); } catch (e) { /* not there */ }
+    }
+}
+
+function putReceiverFile(name, bytes) {
+    M.FS.mkdirTree(WEIGHTS_DIR);
+    M.FS.writeFile(WEIGHTS_DIR + '/' + name, bytes);
+}
+
 function bind(m) {
     const w = (name, ret, args) => m.cwrap(name, ret, args);
     return {
+        // Only the RADE V2 module has more than one receiver.
+        setReceiver: typeof m._wfweb_dv_set_receiver === 'function' ? w('wfweb_dv_set_receiver', 'number', ['string']) : null,
         open:       w('wfweb_dv_open', 'number', ['string', 'number']),
         close:      w('wfweb_dv_close', null, []),
         lastError:  w('wfweb_dv_last_error', 'string', []),
@@ -248,7 +285,10 @@ function reportStats() {
     post({ type: 'stats', sync, snr: sync ? api.snr() : -5, freqOffset: sync ? api.offset() : 0, mistune });
 }
 
-async function init(mode, rate) {
+async function init(mode, rate, wanted) {
+    receiver = wanted || 'original';
+    over = false;
+    held = [];
     const url = moduleUrl(mode);
     if (!url) throw new Error('no such digital voice mode: ' + mode);
     if (opened) { api.close(); opened = false; }
@@ -264,9 +304,18 @@ async function init(mode, rate) {
         api = bind(M);
         inPtr = outPtr = 0; inCap = outCap = 0;
     }
+    const choice = MODULES[mode] && MODULES[mode].receivers;
+    if (choice) {
+        const file = receiverWeights(mode, receiver);
+        if (receiver !== 'original' && !api.setReceiver)
+            throw new Error('this build of the modem has no receiver ' + receiver);
+        if (file) putReceiverFile(file, await weightsBytes(file));
+        if (api.setReceiver && !api.setReceiver(receiver)) throw new Error(api.lastError());
+    }
     const ok = await withWeights(mode, () => api.open(mode, rate));
     if (!ok) throw new Error(api.lastError() || ('could not open ' + mode));
     opened = true;
+    openMode = mode;
     last = { sync: null, snr: 0, freqOffset: 0, mistune: 0, at: 0 };
     post({ type: 'ready', mode, speechRate: api.speechRate(), modemRate: api.modemRate() });
 }
@@ -276,13 +325,60 @@ async function init(mode, rate) {
 let chain = Promise.resolve();
 self.onmessage = (ev) => {
     const msg = ev.data || {};
+    if (msg.type === 'setReceiver') { setReceiver(msg); return; }
     chain = chain.then(() => handle(msg)).catch((err) => {
         post({ type: 'error', error: String((err && err.message) || err), during: msg.type });
     });
 };
 
+// The receiver changes while the modem runs.  Its weights are fetched
+// outside the chain: until they are here, audio in both directions goes on
+// through the modem as it is.  Of several asked for in a row the last counts,
+// whichever file is here first.  The change itself takes a tenth of a second,
+// which would be a hole in the signal we are sending: during an over it waits
+// for the end of it.
+let receiverAsked = 0;
+let over = false;
+let held = [];              // changes that wait for the over to end
+function releaseHeld() {
+    over = false;
+    const now = held;
+    held = [];
+    for (const f of now) f();
+}
+function setReceiver(msg) {
+    const name = String(msg.receiver || '');
+    const asked = ++receiverAsked;
+    const answer = (error) => post(Object.assign({ type: 'receiver', receiver, seq: msg.seq }, error ? { error } : null));
+    const fail = (e) => answer(String((e && e.message) || e));
+    const change = (mode, file, bytes) => {
+        if (asked === receiverAsked && opened && openMode === mode) {
+            if (!api.setReceiver) throw new Error('this build of the modem has one receiver');
+            if (file) putReceiverFile(file, bytes);
+            const ok = api.setReceiver(name);
+            const why = ok ? '' : api.lastError();
+            if (ok) receiver = name;
+            dropReceiverFiles(mode);
+            last.at = 0;                // the new one has no lock yet: tell it at once
+            if (!ok) throw new Error(why);
+        }
+        answer();
+    };
+    // Behind what is in the chain already: an 'init' decides openMode.
+    chain = chain.then(() => {
+        if (!opened) { answer('the modem is not open'); return; }
+        const mode = openMode;
+        const file = receiverWeights(mode, name);
+        const bytes = file ? weightsBytes(file) : Promise.resolve(null);
+        bytes.then((b) => {
+            const go = () => { chain = chain.then(() => (over ? held.push(go) : change(mode, file, b))).catch(fail); };
+            go();
+        }, fail);
+    });
+}
+
 async function handle(msg) {
-    if (msg.type === 'init') return init(String(msg.mode || ''), msg.rate | 0);
+    if (msg.type === 'init') return init(String(msg.mode || ''), msg.rate | 0, msg.receiver);
     if (!opened) return;
     switch (msg.type) {
     case 'setId':
@@ -300,6 +396,7 @@ async function handle(msg) {
         break;
     case 'txBegin':
         api.txBegin();
+        over = true;
         break;
     case 'tx': {
         const modem = run(api.tx, msg.pcm);
@@ -310,10 +407,12 @@ async function handle(msg) {
         const tail = run((i, n, o, cap) => api.txEnd(o, cap), null);
         if (tail) post({ type: 'txReady', pcm: tail }, [tail.buffer]);
         post({ type: 'txEnded', tailMs: api.tailMs() });
+        releaseHeld();
         break;
     }
     case 'txAbort':
         api.txAbort();
+        releaseHeld();
         break;
     case 'close':
         api.close();

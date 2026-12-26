@@ -241,7 +241,7 @@
         termConnect: true, termDisconnect: true,
         termSend: true, termHistory: true,
         // Digital voice (RADE V2): the modem runs in this page (WASM).
-        setFreeDV: true, setDvId: true, setFreeDVMonitor: true,
+        setFreeDV: true, setDvId: true, setDvReceiver: true, setFreeDVMonitor: true,
         // Memory channels (scan / write / clear / recall on the rig / rename)
         getMemories: true, writeMemory: true, clearMemory: true,
         recallMemory: true, renameMemory: true,
@@ -1041,6 +1041,9 @@
                     return;
                 case 'setDvId':
                     this._dv.setId(obj.call, obj.grid);
+                    return;
+                case 'setDvReceiver':
+                    this._dv.setReceiver(obj.value);
                     return;
                 case 'setFreeDVMonitor':
                     this._dv.setMonitor(obj.value);
@@ -2776,6 +2779,7 @@
                 modes: DEFAULT_MODES,
                 // The digital voice modes this build has a modem for.
                 freedvModes: global.WfDvSession.MODES,
+                dvReceiver: this._dv.receiver,
                 filters: DEFAULT_FILTERS,
                 spans: DEFAULT_SPANS,
                 scopeModes: (entry && entry.scopeModes) || [],

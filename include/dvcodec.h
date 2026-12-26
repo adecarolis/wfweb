@@ -29,6 +29,14 @@ class DvCodec {
 public:
     virtual ~DvCodec() = default;
 
+    // Which of the mode's receivers to run, for a mode that has more than
+    // one (RADE V2: "original", "rade2rx").  Before open() it says which one
+    // open() starts; on an open codec it changes it there and then, without
+    // touching an over that is going out.  False, with `error` set, when
+    // that receiver cannot be started: the one that was running goes on.
+    // A mode with one receiver takes any name and ignores it.
+    virtual bool setReceiver(const std::string &, std::string *) { return true; }
+
     virtual bool open(std::string *error) = 0;
     virtual int speechRate() const = 0;
     virtual int modemRate() const = 0;
@@ -66,6 +74,20 @@ DvCodec *createRadeV2Codec();
 // Mondrian, Mondrian Lite, NORA V1, NORA V2 (src/mondriancodec.cpp);
 // nullptr for any other id.
 DvCodec *createVocoderCodec(const std::string &id);
+
+// The receivers RADE V2 can be heard with: rade_c's own, which FreeDV uses,
+// and N4IP's RADE2-RX (resources/rade2-rx).  One
+// signal on the air, one mode; the transmitter is rade_c's with either.
+// The names are what travels between the page and the modem.
+constexpr const char *kReceiverOriginal = "original";      // what a codec starts with when not told
+constexpr const char *kReceiverRade2Rx = "rade2rx";
+// What the station uses until somebody chooses (the first of RECEIVERS in
+// dv-modes.js).
+constexpr const char *kReceiverDefault = kReceiverRade2Rx;
+inline bool isReceiver(const std::string &name)
+{
+    return name == kReceiverOriginal || name == kReceiverRade2Rx;
+}
 
 // The path of a weights file a codec loads by name ("mondrian.bin"), for
 // the modes whose networks are not compiled in.  Supplied by the host: the

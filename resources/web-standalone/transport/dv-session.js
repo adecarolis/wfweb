@@ -5,11 +5,13 @@
 // page, decoded speech and the modem signal for the rig.
 //
 // The page speaks the server's protocol:
-//   in   setFreeDV {enabled, mode}, setDvId {call, grid}, setFreeDVMonitor {value}
+//   in   setFreeDV {enabled, mode}, setDvId {call, grid}, setFreeDVMonitor {value},
+//        setDvReceiver {value}
 //   out  freedvStatus {enabled, freedvMode, freedvIdSent, freedvSync, freedvSNR,
 //                      freedvFreqOffset, freedvMistune, error?}
 //        dvStats {sync, snr, freqOffset, mistune}        (the live fields)
 //        radeCallsign {callsign, grid}
+//        dvReceiver {dvReceiver, pending?, error?}       the receiver of RADE V2
 //
 // The host (a transport) supplies:
 //   rate              the rig audio rate of both directions (48000)
@@ -21,6 +23,16 @@
 
     // A station heard stays readable this long after its signal went.
     var CALLSIGN_KEEP_MS = 10000;
+
+    // The receiver RADE V2 is heard with, remembered in this browser (the
+    // server keeps it in its settings file).
+    var RECEIVER_KEY = 'wfDvReceiver';
+
+    function storedReceiver() {
+        var id = '';
+        try { id = global.localStorage.getItem(RECEIVER_KEY) || ''; } catch (e) { /* no storage */ }
+        return global.WfDvModes && global.WfDvModes.receiver(id) ? id : global.WfDvModes.receivers[0].id;
+    }
 
     function modeEntry(id) {
         return (global.WfDvModes && global.WfDvModes.find(id)) || null;
@@ -44,6 +56,8 @@
         this._gen = 0;              // a newer start or stop cancels a load in flight
         this._clearTimer = null;
         this._modulePromise = null;
+        this.receiver = storedReceiver();
+        this._receiverAsked = 0;
     }
 
     // The modes this build has a WebAssembly module for.
@@ -111,8 +125,11 @@
         // (host.loadModem is the tests' way in: node has no such path.)
         if (!this._modulePromise)
             this._modulePromise = this._h.loadModem ? this._h.loadModem() : import('/wasm/dv-modem.js');
+        var choice = modeEntry(id) && modeEntry(id).hasReceivers;
+        var receiver;
         return this._modulePromise.then(function (mod) {
-            return mod.DvModem.create(id, self._h.rate);
+            receiver = self.receiver;
+            return mod.DvModem.create(id, self._h.rate, choice ? { receiver: receiver } : undefined);
         }).then(function (modem) {
             if (gen !== self._gen) { modem.close(); return false; }
             self._wire(modem);
@@ -122,6 +139,12 @@
             self.idSent = true;
             modem.setTxId(self._call, self._grid);
             self._h.message(self.status());
+            // Chosen while the modem was loading.
+            if (choice && receiver !== self.receiver) {
+                var want = self.receiver;
+                self.receiver = receiver;
+                self.setReceiver(want);
+            }
             return true;
         }).catch(function (err) {
             // A failed import is not kept: the next press tries again.
@@ -220,6 +243,49 @@
         this._call = String(call || '').toUpperCase().trim();
         this._grid = String(grid || '').toUpperCase().trim();
         if (this.modem) this.modem.setTxId(this._call, this._grid);
+    };
+
+    WfDvSession.prototype.receiverMessage = function (extra) {
+        var o = { type: 'dvReceiver', dvReceiver: this.receiver };
+        if (extra) for (var k in extra) o[k] = extra[k];
+        return o;
+    };
+
+    WfDvSession.prototype._adoptReceiver = function (id) {
+        this.receiver = id;
+        try { global.localStorage.setItem(RECEIVER_KEY, id); } catch (e) { /* not remembered */ }
+        this._h.message(this.receiverMessage());
+    };
+
+    // setDvReceiver {value}: the receiver RADE V2 is heard with.  While it
+    // is on the modem changes over as it runs, and the page is told when it
+    // has: the first time the weights are 12.6 MB to fetch.  One that cannot
+    // start leaves the one before in use, and the page says why.
+    WfDvSession.prototype.setReceiver = function (id) {
+        var self = this;
+        if (!global.WfDvModes.receiver(id)) {
+            this._h.message(this.receiverMessage());
+            return Promise.resolve(false);
+        }
+        var asked = ++this._receiverAsked;
+        var modem = this.modem;
+        var m = modeEntry(this.mode);
+        if (!this.active() || !m || !m.hasReceivers) {
+            this._adoptReceiver(id);
+            return Promise.resolve(true);
+        }
+        this._h.message(this.receiverMessage({ pending: id }));
+        return modem.setReceiver(id).then(function () {
+            if (asked === self._receiverAsked) self._adoptReceiver(id);
+            return true;
+        }, function (err) {
+            if (asked !== self._receiverAsked) return false;
+            // Switched off meanwhile: the choice stands for the next start.
+            if (self.modem !== modem) { self._adoptReceiver(id); return true; }
+            console.error('[dv] receiver ' + id + ':', err);
+            self._h.message(self.receiverMessage({ error: String((err && err.message) || err) }));
+            return false;
+        });
     };
 
     WfDvSession.prototype.setMonitor = function (on) {

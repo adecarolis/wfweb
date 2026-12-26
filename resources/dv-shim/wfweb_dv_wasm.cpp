@@ -19,10 +19,10 @@
 #include <cstdio>
 #include <cstring>
 
-#ifndef WFWEB_DV_WITHOUT_VOCODERS
-// The modes that load their network from a file (Mondrian, NORA): the worker
-// downloads the file, checks it against its SHA-256 and writes it into the
-// module's in-memory file system under /dv before it opens the mode.
+// The networks that are loaded from a file (Mondrian, NORA, the RADE2-RX
+// receiver of RADE V2): the worker downloads the file, checks it against its
+// SHA-256 and writes it into the module's in-memory file system under /dv
+// before it opens the mode or the receiver.
 std::string Dv::weightsFile(const std::string &name, std::string *error)
 {
     const std::string path = "/dv/" + name;
@@ -33,7 +33,6 @@ std::string Dv::weightsFile(const std::string &name, std::string *error)
     if (error) *error = "the weights file " + name + " has not been loaded";
     return std::string();
 }
-#endif
 
 namespace {
 
@@ -81,6 +80,15 @@ EMSCRIPTEN_KEEPALIVE void wfweb_dv_close(void)
 EMSCRIPTEN_KEEPALIVE const char *wfweb_dv_last_error(void) { return g_error.c_str(); }
 EMSCRIPTEN_KEEPALIVE int wfweb_dv_speech_rate(void) { return g_engine.speechRate(); }
 EMSCRIPTEN_KEEPALIVE int wfweb_dv_modem_rate(void) { return g_engine.modemRate(); }
+
+// The receiver RADE V2 is heard with: before wfweb_dv_open() the one it
+// starts, after it a change there and then.  0: it cannot be started (see
+// wfweb_dv_last_error) and the one before goes on.
+EMSCRIPTEN_KEEPALIVE int wfweb_dv_set_receiver(const char *name)
+{
+    g_error.clear();
+    return g_engine.setReceiver(name ? name : "", &g_error) ? 1 : 0;
+}
 
 // 1: the mode carries this station ID; 0: overs go out without one.
 EMSCRIPTEN_KEEPALIVE int wfweb_dv_set_tx_id(const char *call, const char *grid)

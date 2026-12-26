@@ -278,6 +278,44 @@ SOURCES += src/dvmodes.cpp src/dvmodem.cpp src/dvengine.cpp src/dvcodecs.cpp src
 HEADERS += include/dvmodes.h include/dvmodem.h include/dvengine.h include/dvcodec.h include/dvfile.h
 message("RADE V2 enabled ($$RADE_DIR)")
 
+# RADE2-RX (N4IP; BSD-2-Clause, code and weights): the second receiver for
+# RADE V2, chosen on the page.  Mandatory, like RADE:
+#   git submodule update --init resources/rade2-rx
+# Plain C with files and functions of the same names as rade_c's (it is a
+# version of its receiver): compiled by a rule of its own, with only its own
+# include directories, object files named r2x_*, and rename.h giving its
+# functions a prefix.
+RADE2RX_DIR = $$PWD/resources/rade2-rx
+!exists($$RADE2RX_DIR/c/rx2.c): error("RADE2-RX submodule not found - run: git submodule update --init resources/rade2-rx")
+INCLUDEPATH += $$PWD/resources/rade2-rx-shim
+HEADERS += resources/rade2-rx-shim/rade2rx.h
+RADE2RX_SOURCES = \
+    $$RADE2RX_DIR/c/rx2.c \
+    $$RADE2RX_DIR/c/voice.c \
+    $$RADE2RX_DIR/c/text.c \
+    $$RADE2RX_DIR/rx/src/rade_rx_v2.c \
+    $$RADE2RX_DIR/rx/src/rade_v2_ofdm.c \
+    $$RADE2RX_DIR/rx/src/rade_dsp.c \
+    $$RADE2RX_DIR/rx/src/rade_bpf.c
+RADE2RX_RENAME = $$PWD/resources/rade2-rx-shim/rename.h
+rade2rx.name = rade2rx
+rade2rx.input = RADE2RX_SOURCES
+rade2rx.dependency_type = TYPE_C
+rade2rx.depends = $$RADE2RX_RENAME
+rade2rx.variable_out = OBJECTS
+rade2rx.output = ${QMAKE_VAR_OBJECTS_DIR}r2x_${QMAKE_FILE_BASE}$${first(QMAKE_EXT_OBJ)}
+# -O3 in every configuration: at -O2 GCC leaves the matrix product (mul.h)
+# scalar and the receiver costs half as much again.  Never -ffast-math (the
+# sources refuse it: they test for NaN).
+rade2rx.commands = $$QMAKE_CC -c $(CFLAGS) -O3 -std=c11 -DRADE_NO_OPUS -include $$shell_quote($$RADE2RX_RENAME) \
+    -I$$shell_quote($$RADE2RX_DIR/rx/src) -I$$shell_quote($$RADE2RX_DIR/c) ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+# MSVC: C11 for its _Static_assert; the default /fp:precise.  Compiled by CI
+# only.
+win32-msvc*: rade2rx.commands = $$QMAKE_CC -c $(CFLAGS) /O2 /std:c11 /DRADE_NO_OPUS /FI$$shell_quote($$RADE2RX_RENAME) \
+    /I$$shell_quote($$RADE2RX_DIR/rx/src) /I$$shell_quote($$RADE2RX_DIR/c) /Fo${QMAKE_FILE_OUT} ${QMAKE_FILE_IN}
+QMAKE_EXTRA_COMPILERS += rade2rx
+message("RADE2-RX enabled ($$RADE2RX_DIR)")
+
 # Mondrian, Mondrian Lite, NORA V1 and NORA V2 (N4IP; MIT, code and weights).
 # Two submodules, three C99 libraries of one file each with no dependency
 # but libm.  Mandatory, like RADE:

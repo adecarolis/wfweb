@@ -15,7 +15,8 @@ over from rig A with real speech as the mic and checks, at rig B:
 MONDRIANLITE, NORAV1, NORAV2).  The modes of N4IP carry a grid with the
 callsign, and B must show both; NORA V2 sends them in pauses of the voice
 and as the over ends.  --rx-mode puts B in another mode than A (MONDRIAN
-and MONDRIANLITE are one signal).
+and MONDRIANLITE are one signal).  --receiver original has B hear RADE V2
+with the receiver of rade_c instead of RADE2-RX, the default.
 
 The virtual rig takes TX audio in any shape, so this cannot show what a
 real IC-705 does with a burst; it shows the paced audio is intact and in
@@ -54,6 +55,8 @@ ap.add_argument('--call', default='W1AAA')
 ap.add_argument('--grid', default='FN42')
 ap.add_argument('--mode', default='RADEV2', help='digital voice mode of the transmitting rig')
 ap.add_argument('--rx-mode', default='', help='mode of the receiving rig (default: the same)')
+ap.add_argument('--receiver', default='rade2rx', choices=['original', 'rade2rx'],
+                help='what the receiving rig hears RADE V2 with')
 ap.add_argument('--reporter', type=int, default=0,
                 help='serve a stand-in spotting service on this port and check the reports')
 ap.add_argument('--wav', default=os.path.join(HERE, '..', 'resources', 'rade_c', 'wav', 'peter.wav'))
@@ -220,6 +223,7 @@ if len(loud):
           f"over heard for {heard:.2f} s, keyed for {t_unkey - t_key:.2f} s")
 
 # ---- 2. the station ID sent with the over, B in the mode
+b.send(cmd='setDvReceiver', value=args.receiver)
 b.send(cmd='setFreeDV', enabled=True, mode=RX_MODE)
 time.sleep(2.0)
 check(b.status.get('enabled') is True and b.status.get('freedvMode') == RX_MODE, f"B is in {RX_MODE}")

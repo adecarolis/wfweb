@@ -56,6 +56,12 @@ public slots:
     // The station ID sent with every over, kept across init().
     void setTxId(const QString &call, const QString &grid);
 
+    // The receiver RADE V2 is heard with ("original", "rade2rx"), kept
+    // across init().  Answered by receiverStatus.  Asked for during an over
+    // it waits for the end of it: a receiver takes a tenth of a second to
+    // start, in the thread that makes the signal we are sending.
+    void setReceiver(const QString &name);
+
 signals:
     void rxReady(audioPacket audio);
     void txReady(audioPacket audio);
@@ -64,12 +70,19 @@ signals:
     // Whether this mode can carry the station ID it was given.  false: the
     // overs go out without one.
     void txIdStatus(bool sent);
+    // The receiver in use after a setReceiver, and why it is not the one
+    // asked for (empty: it is).
+    void receiverStatus(const QString &receiver, const QString &error);
+    // init() failed: nothing is open and nothing will be decoded.
+    void initFailed(const QString &mode, const QString &error);
 
 private:
     void emitTx(quint32 seq);
+    Q_INVOKABLE void applyHeldReceiver();
 
     DvEngine engine_;
     QString mode_;
+    QStringList heldReceivers_;     // asked for during the over, the last one counts
     std::atomic<int> tailMs_{0};
     std::vector<int16_t> scratch_;
     bool lastSync_ = false;

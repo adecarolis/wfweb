@@ -165,6 +165,8 @@ def test_access_message_describes_the_role(srv):
     ("lis", {"cmd": "clientLog", "text": "x"}, "control"),
     ("con", {"cmd": "clientLog", "text": "contest: gate test"}, None),
     ("op", {"cmd": "setFrequency", "value": 7074000}, None),
+    ("lis", {"cmd": "setDvReceiver", "value": "rade2rx"}, "control"),
+    ("con", {"cmd": "setDvReceiver", "value": "original"}, None),
     ("op", {"cmd": "setPower", "value": True}, "admin"),
     ("op", {"cmd": "writeMemory", "channel": 1}, "admin"),
     ("op", {"cmd": "noSuchCommandEver"}, "admin"),

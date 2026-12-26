@@ -256,7 +256,8 @@ RX:  Radio (modem signal) → RADE V2 decode → speech audio → browser
 TX:  Browser (speech) → RADE V2 encode → modem signal → radio (SSB)
 ```
 
-- **Tuning.** RADE V2 follows a signal that is within about 30 Hz of your dial. While it cannot lock the indicator says which way to tune (`TUNE UP ▲` / `TUNE DOWN ▼`), and with digital voice on a click or drag on the scope moves in 10 Hz steps.
+- **Tuning.** RADE V2 follows a signal that is within about 30 Hz of your dial, further with the RADE2-RX receiver. With the original receiver, while it cannot lock, the indicator says which way to tune (`TUNE UP ▲` / `TUNE DOWN ▼`), and with digital voice on a click or drag on the scope moves in 10 Hz steps.
+- **Receiver.** RADE V2 can be heard with two receivers: **RADE2-RX**, by Pieter Ibelings N4IP ([RADE2-RX](https://github.com/ibelinp/RADE2-RX)), which is the default, locks further off frequency and on weaker signals; **ORIGINAL**, FreeDV's own, takes a third to a fifth of the processor. The indicator shows the one in use after the mode's name, and a press on it goes to the other. It changes while you listen, so you can compare them on the same station (pressed while you transmit, it changes when you let go of the key). It is only a matter of how you hear: what you transmit is the same, and the other station need not know. On the Server build the modem is one for everybody, so the choice is the station's and every browser shows it; Standalone remembers it in the browser and downloads RADE2-RX's 12.6 MB of weights once. If RADE2-RX cannot start, wfweb says why and never changes to the other receiver on its own. With RADE2-RX there is no `TUNE UP` / `TUNE DOWN` hint: it knows the offset only once it has locked.
 - **Callsign.** Your callsign is sent all through the over; the other station's appears a few seconds after the signal locks and stays while it lasts. A callsign may hold letters, digits and `/`; anything else (`K1FM-7`) cannot be carried, the indicator says `ID NOT SENT`, and the over still goes out.
 - **Level.** Entering the mode puts the MIC slider at the level the modem is sent at, and leaving it puts your voice level back.
 - **Keying.** The modem signal is made while wfweb keys the rig (the PTT button, the space bar, rigctld). The rig's own PTT key sends no modem signal.
@@ -266,7 +267,7 @@ RADE V1 and the classic FreeDV modes (700D, 700E, 1600) are gone, as they are in
 
 ### Mondrian and NORA
 
-Four more neural voice modes, all by Pieter Ibelings (N4IP), sit next to RADE V2 in the same place: **DIGI VOICE** in the MODE grid opens the list, and the mode you used last is the one a press starts next time.
+Four more neural voice modes, all by Pieter Ibelings (N4IP), sit next to RADE V2 in the same place: **DIGI VOICE** in the MODE grid, then **Mondrian / NORA**, opens the four. While one is on, its name in the indicator opens them again.
 
 | Mode | What it is |
 |---|---|
@@ -288,7 +289,7 @@ On the Server build the weights files (3 to 15 MB a mode) are inside the binary 
 
 ### Performance
 
-RADE V2 runs neural networks in real time. On the server, one receiver or transmitter takes about 2 % of one core of an Apple M4 (9 s of audio in under 0.2 s); expect more on a small machine.
+RADE V2 runs neural networks in real time. On the server, one receiver or transmitter takes about 2 % of one core of an Apple M4 (9 s of audio in under 0.2 s); expect more on a small machine. That is the original receiver; RADE2-RX, the default, takes more: 13 % of one core of a 2020 laptop (Intel i5-10310U), on the server and in the browser alike, where the original takes 3 % and 5 %. It has not been tried on a Raspberry Pi: if speech breaks up there, switch to ORIGINAL.
 
 The other modes, as a share of one core of a 2020 laptop (Intel i5-10310U), server / Standalone in the browser: Mondrian receive 21 % / 23 %, transmit 7 % / 9 %; Mondrian Lite and NORA V1 receive 4-5 % / 5-6 %, transmit 2 %; NORA V2 receive 9 % / 13 %, transmit 8 % / 9 %. On a small machine (a Raspberry Pi) prefer Mondrian Lite to Mondrian.
 
@@ -669,7 +670,7 @@ tools/serve-static.py
 
 `serve-static.py` takes no arguments — it always serves the repo's `dist/` directory on port 8000 with `Cache-Control: no-store`. Localhost is treated as a secure context, so Web Serial works without HTTPS during local testing. Public hosting requires HTTPS — Web Serial refuses to operate on plain HTTP.
 
-The pre-built RADE, Mondrian / NORA, Direwolf, JS8, JTTY and SSTV WebAssembly modules are committed under `resources/web-standalone/wasm/`, so `build-static.sh` produces a working bundle out of the box (the Mondrian and NORA weights files are copied from their submodules, so check those out). Rebuilding the modules from source (only needed when that source changes) is a separate step: Emscripten for the C/C++ modems (`tools/build-direwolf-wasm.sh`, `tools/build-rade-wasm.sh`, `tools/build-vocoder-wasm.sh`, `tools/build-js8-wasm.sh`, `tools/build-jtty-wasm.sh`), Rust and `wasm-opt` for SSTV (`tools/build-sstv-wasm.sh`).
+The pre-built RADE, Mondrian / NORA, Direwolf, JS8, JTTY and SSTV WebAssembly modules are committed under `resources/web-standalone/wasm/`, so `build-static.sh` produces a working bundle out of the box (the weights files of Mondrian, NORA and the RADE2-RX receiver are copied from their submodules, so check those out). Rebuilding the modules from source (only needed when that source changes) is a separate step: Emscripten for the C/C++ modems (`tools/build-direwolf-wasm.sh`, `tools/build-rade-wasm.sh`, `tools/build-vocoder-wasm.sh`, `tools/build-js8-wasm.sh`, `tools/build-jtty-wasm.sh`), Rust and `wasm-opt` for SSTV (`tools/build-sstv-wasm.sh`).
 
 ---
 
@@ -787,7 +788,7 @@ The CW decoder runs the [DeepCW](https://github.com/e04/deepcw-engine) neural mo
 The RTTY decoder runs the [DeepRTTY](https://github.com/e04/DeepRTTY) neural model by e04 (MIT) on the same runtime, with a classic FSK demodulator as the fallback.
 JTTY uses the modem of the [OpenX6100](https://github.com/OpenX6100/x6100_gui) firmware by Kris SP2KMO (GPL-3.0-or-later), compiled to WebAssembly with one small patch; JTTY itself is the keyboard mode of [WSJT-X](https://wsjt.sourceforge.io/) 3.2 and later.
 SSTV encoding and decoding use the [sstv](https://github.com/unexcellent/sstv) Rust crate (MIT), the engine behind [slowscan.space](https://slowscan.space), compiled to WebAssembly (vendored with two small patches: one re-locks on the sync pulses after a timing jump in the audio, the other makes a mode's line layout public).
-FreeDV digital voice is [RADE](https://github.com/drowe67/radae), the Radio Autoencoder by David Rowe VK5DGR, in the FreeDV project's C implementation [rade_c](https://github.com/freedv/rade_c) (begun as radae_nopy by Peter Marks VK5APM), with the callsign code of the [FreeDV backend](https://github.com/freedv/freedv-backend) by Mooneer Salem and the neural speech coding of [Opus](https://opus-codec.org). Mondrian and NORA by Pieter Ibelings (N4IP): [mondrian-vocoder](https://github.com/ibelinp/mondrian-vocoder), [nora-vocoder](https://github.com/ibelinp/nora-vocoder).
+FreeDV digital voice is [RADE](https://github.com/drowe67/radae), the Radio Autoencoder by David Rowe VK5DGR, in the FreeDV project's C implementation [rade_c](https://github.com/freedv/rade_c) (begun as radae_nopy by Peter Marks VK5APM), with the callsign code of the [FreeDV backend](https://github.com/freedv/freedv-backend) by Mooneer Salem and the neural speech coding of [Opus](https://opus-codec.org). The second RADE V2 receiver is [RADE2-RX](https://github.com/ibelinp/RADE2-RX) by Pieter Ibelings (N4IP), after rade_c's (BSD-2-Clause). Mondrian and NORA, also by Pieter Ibelings: [mondrian-vocoder](https://github.com/ibelinp/mondrian-vocoder), [nora-vocoder](https://github.com/ibelinp/nora-vocoder).
 AX.25 packet — modems, framing, link control, APRS, and YAPP — is powered by [Direwolf](https://github.com/wb2osz/direwolf) by John Langner WB2OSZ.
 The contest keyer's text-to-speech is [Piper](https://github.com/rhasspy/piper) by Michael Hansen (MIT), with [piper-phonemize](https://github.com/rhasspy/piper-phonemize) and [espeak-ng](https://github.com/espeak-ng/espeak-ng) (GPLv3) compiled to WebAssembly, on ONNX Runtime Web; its shipped voice clips were made with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0). Its keys and messages follow [N1MM Logger+](https://n1mmwp.hamdocs.com), with which wfweb is not affiliated.
 MP3 recording uses [lamejs](https://github.com/zhuker/lamejs), a JavaScript port of the [LAME](https://lame.sourceforge.io) encoder (LGPL).

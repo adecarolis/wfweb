@@ -88,6 +88,7 @@ async function shot(page, name) { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: 
 const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'wfweb-dv-'));
 execFileSync('bash', [path.join(ROOT, 'tools', 'build-static.sh'), dist], { stdio: 'ignore' });
 let weightRequests = [];
+let damaged = '';           // this weights file is served with a byte changed
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.onnx': 'application/octet-stream' };
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -95,6 +96,13 @@ const server = http.createServer((req, res) => {
   const f = path.join(dist, path.normalize(p));
   if (!f.startsWith(dist) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
   if (p.endsWith('.bin')) weightRequests.push(path.basename(p));
+  if (damaged && path.basename(p) === damaged) {
+    const b = fs.readFileSync(f);
+    b[b.length >> 1] ^= 0xff;
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+    res.end(b);
+    return;
+  }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
   fs.createReadStream(f).pipe(res);
 });
@@ -283,6 +291,71 @@ try {
   await A.evaluate(() => window.App.callsign.set('K1FM'));
   await A.waitForFunction(() => !document.getElementById('freedvNoIdWarn'), null, { timeout: 5000 }).catch(() => {});
 
+  // ---- the receiver of RADE V2 ---------------------------------------------------------------
+  const rxShown = (page) => page.evaluate(() => (document.getElementById('freedvRxEl') || {}).textContent || '');
+  // The word next to the mode's name: a press goes to the other receiver.
+  const pickRx = (page, id) => page.evaluate((id) => {
+    const el = document.getElementById('freedvRxEl');
+    if (el && window.dvReceiver !== id) el.click();
+    return !!el;
+  }, id);
+  const LABEL = { original: 'ORIGINAL', rade2rx: 'RADE2-RX' };
+  const rxIs = (page, id, ms = 30000) => page.waitForFunction(([id, label]) => window.dvReceiver === id && !window.dvReceiverPending
+    && (document.getElementById('freedvRxEl') || {}).textContent === label, [id, LABEL[id]], { timeout: ms }).then(() => true, () => false);
+  check(await rxShown(B) === 'RADE2-RX' && await rxShown(A) === 'RADE2-RX', 'nothing chosen: the pages receive with RADE2-RX: ' + await rxShown(B));
+  check(weightRequests.filter(n => n === 'rade2rx.bin').length >= 1, 'its weights were downloaded as RADE V2 started');
+  // With the original remembered, a new page downloads nothing for it.
+  check(await pickRx(B, 'original') && await rxIs(B, 'original'), 'B: the original chosen');
+  await B.evaluate(() => caches.delete('wfweb-dv-weights'));
+
+  // Weights damaged on the way: said in words, and the receiver there was goes on.
+  damaged = 'rade2rx.bin';
+  await pickRx(B, 'rade2rx');
+  const refused = await B.waitForFunction(() => { const n = document.getElementById('freedvNotice'); return n && !window.dvReceiverPending ? n.textContent : null; }, null, { timeout: 30000 }).then(h => h.jsonValue(), () => '');
+  check(/rade2rx\.bin is not the file/.test(refused) && /still on ORIGINAL/.test(refused), 'B: damaged weights are told on the page: ' + refused);
+  check(await rxShown(B) === 'ORIGINAL' && await B.evaluate(() => window.freedvEnabled && localStorage.getItem('wfDvReceiver') !== 'rade2rx'), 'B: RADE V2 stays on with the original receiver');
+  await shot(B, 'dv-B-rx-damaged');
+  damaged = '';
+
+  check(await pickRx(B, 'rade2rx') && await rxIs(B, 'rade2rx'), 'B: RADE2-RX chosen again, no reload');
+  await shot(B, 'dv-B-rx-switch');
+  await over(A, B, 'A', 'B (RADE2-RX)', 'K1FM', { during: () => shot(B, 'dv-B-rade2rx-hears-A') });
+  // Both ways while A transmits: each locks on the signal that is there.
+  await over(A, B, 'A', 'B (receiver changed twice in the over)', 'K1FM', {
+    during: async () => {
+      for (const id of ['original', 'rade2rx']) {
+        await pickRx(B, id);
+        check(await rxIs(B, id), `B: ${id} in use while A transmits`);
+        const locked = await B.waitForFunction(() => window.freedvSync === true && window.freedvSNR > 5, null, { timeout: 8000 }).then(() => true, () => false);
+        check(locked, `B: ${id} locks on the over in progress`);
+      }
+      await B.evaluate(() => { setPanel('default'); window.__rxReset(); });
+      await B.waitForFunction(() => window.radeRxCallsign === 'K1FM', null, { timeout: 15000 }).catch(() => {});
+    },
+  });
+  // B transmits with RADE2-RX chosen: the transmitter is the same.
+  await over(B, A, 'B (RADE2-RX chosen)', 'A', 'W1AW');
+  // A phone.
+  for (const w of [390, 360]) {
+    await B.setViewportSize({ width: w, height: 780 });
+    await B.waitForTimeout(400);
+    const box = await B.evaluate(() => { const r = document.getElementById('freedvIndicator').getBoundingClientRect(); return { left: r.left, right: r.right, bottom: r.bottom, area: document.getElementById('scopeArea').getBoundingClientRect().right }; });
+    check(box.left >= 0 && box.right <= box.area, `${w} px: the indicator with the receiver stays in the scope area: ` + JSON.stringify(box));
+    await shot(B, `dv-B-phone-${w}-rade2rx`);
+  }
+  await B.setViewportSize({ width: 1400, height: 900 });
+
+  // Remembered: a page of its own starts with it, from the stored file.
+  const asked = weightRequests.filter(n => n === 'rade2rx.bin').length;
+  const D = await ctx.newPage();
+  D.on('pageerror', (e) => { console.log('pageerror (rig 4): ' + e.message); fails++; });
+  await D.goto(rigUrl(4) + '&f=14236&m=RADEV2');
+  await D.click('#startBtn');
+  const again = await D.waitForFunction(() => window.freedvEnabled === true && (document.getElementById('freedvRxEl') || {}).textContent === 'RADE2-RX' && window.transport._dv.active(), null, { timeout: 60000 }).then(() => true, () => false);
+  check(again, 'a new page starts RADE V2 with the receiver chosen before');
+  check(weightRequests.filter(n => n === 'rade2rx.bin').length === asked && asked >= 2, `the weights were not fetched again (${asked} requests before)`);
+  await D.close();
+
   // ---- leaving the voice modes switches it off ----------------------------------------------
   await A.evaluate(() => setMode('CW'));
   const off = await A.waitForFunction(() => window.freedvEnabled === false && getComputedStyle(document.getElementById('freedvIndicator')).display === 'none', null, { timeout: 8000 }).then(() => true, () => false);
@@ -297,14 +370,23 @@ try {
     await page.evaluate((g) => { const el = document.getElementById('digiGrid'); el.value = g; el.dispatchEvent(new Event('input', { bubbles: true })); }, grid);
   }
 
-  // The MODE grid: DIGI VOICE opens the list of modes.
+  // The MODE grid: DIGI VOICE opens the list; Mondrian and NORA are one
+  // button in it, which opens theirs.
   await A.evaluate(() => setPanel('mode'));
   await A.evaluate(() => { for (const b of document.querySelectorAll('#modeGrid .ov-btn')) if (/DIGI VOICE/.test(b.textContent)) b.click(); });
-  const listed = await A.evaluate(() => Array.from(document.querySelectorAll('#modeGrid .ov-btn')).map(b => b.textContent.trim()));
-  check(['RADE V2', 'Mondrian', 'Mondrian Lite', 'NORA V1', 'NORA V2'].every(l => listed.includes(l)),
-    'the MODE grid lists the five digital voice modes: ' + JSON.stringify(listed));
+  const buttons = () => A.evaluate(() => Array.from(document.querySelectorAll('#modeGrid .ov-btn:not(.back-btn)')).map(b => (b.querySelector('.btn-label') || b).textContent.trim()));
+  const press = (label) => A.evaluate((l) => { for (const b of document.querySelectorAll('#modeGrid .ov-btn')) if ((b.querySelector('.btn-label') || b).textContent.trim() === l) { b.click(); return; } }, label);
+  const top = await buttons();
+  check(JSON.stringify(top) === '["RADE V2","Mondrian / NORA"]', 'DIGI VOICE lists RADE V2 and one button for Mondrian / NORA: ' + JSON.stringify(top));
   await shot(A, 'dv-A-picker');
-  await A.evaluate(() => { for (const b of document.querySelectorAll('#modeGrid .ov-btn')) if (b.textContent.trim() === 'Mondrian') b.click(); });
+  await press('Mondrian / NORA');
+  const four = await buttons();
+  check(JSON.stringify(four) === '["Mondrian","Mondrian Lite","NORA V1","NORA V2"]', 'that button opens the four variants: ' + JSON.stringify(four));
+  await shot(A, 'dv-A-picker-variants');
+  await A.evaluate(() => document.querySelector('#modeGrid .back-btn').click());
+  check((await buttons()).length === 2, 'the back key goes up one level');
+  await press('Mondrian / NORA');
+  await press('Mondrian');
 
   // `page` in `id`, started the way the picker starts it.
   const inMode = async (page, who, id, label, { press = true } = {}) => {
@@ -392,7 +474,7 @@ try {
   check(['mondrian.bin', 'mondrian_lite.bin', 'nora.bin', 'nora2.bin'].every(n => counts[n] >= 1 && counts[n] <= 2),
     'the weights files were downloaded, and not again for a later start: ' + JSON.stringify(counts));
   const stored = await A.evaluate(async () => (await (await caches.open('wfweb-dv-weights')).keys()).map(r => r.url.split('/').pop().split('?')[0]).sort());
-  check(JSON.stringify(stored) === JSON.stringify(['mondrian.bin', 'mondrian_lite.bin', 'nora.bin', 'nora2.bin']), 'and are kept in Cache Storage: ' + JSON.stringify(stored));
+  check(JSON.stringify(stored) === JSON.stringify(['mondrian.bin', 'mondrian_lite.bin', 'nora.bin', 'nora2.bin', 'rade2rx.bin']), 'and are kept in Cache Storage: ' + JSON.stringify(stored));
 
   // ?m=<id> starts a mode by its id.
   const C = await ctx.newPage();

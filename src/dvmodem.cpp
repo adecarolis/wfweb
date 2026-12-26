@@ -29,6 +29,7 @@ bool DvModem::init(const QString &mode, quint32 radioSampleRate)
     std::string error;
     if (!engine_.init(mode.toStdString(), (int)radioSampleRate, &error)) {
         qWarning().noquote() << "DV:" << QString::fromStdString(error);
+        emit initFailed(mode, QString::fromStdString(error));
         return false;
     }
     mode_ = mode;
@@ -56,6 +57,7 @@ void DvModem::cleanup()
 {
     engine_.close();
     lastSync_ = false;
+    applyHeldReceiver();
 }
 
 void DvModem::setTxId(const QString &call, const QString &grid)
@@ -68,6 +70,32 @@ void DvModem::setTxId(const QString &call, const QString &grid)
                           << QString::fromStdString(engine_.txCall())
                           << "- overs go out without a station ID";
     emit txIdStatus(sent || none);
+}
+
+void DvModem::setReceiver(const QString &name)
+{
+    if (engine_.overActive()) {
+        heldReceivers_ << name;
+        return;
+    }
+    std::string error;
+    if (!engine_.setReceiver(name.toStdString(), &error))
+        qWarning().noquote() << "DV:" << QString::fromStdString(error) << "- still receiving with"
+                             << QString::fromStdString(engine_.receiver());
+    else if (engine_.isOpen())
+        qInfo().noquote() << "DV:" << mode_ << "receiver:" << name;
+    emit receiverStatus(QString::fromStdString(engine_.receiver()), QString::fromStdString(error));
+}
+
+void DvModem::applyHeldReceiver()
+{
+    if (heldReceivers_.isEmpty() || engine_.overActive()) return;
+    const QStringList held = heldReceivers_;
+    heldReceivers_.clear();
+    // Each is answered; only the last is started.
+    for (int i = 0; i + 1 < held.size(); i++)
+        emit receiverStatus(QString::fromStdString(engine_.receiver()), QString());
+    setReceiver(held.last());
 }
 
 void DvModem::processRx(audioPacket audio)
@@ -120,6 +148,7 @@ void DvModem::abortOver()
 {
     engine_.txAbort();
     tailMs_.store(0);
+    applyHeldReceiver();
 }
 
 void DvModem::emitTx(quint32 seq)
@@ -151,4 +180,6 @@ void DvModem::endOver()
     scratch_.clear();
     tailMs_.store(engine_.txEnd(scratch_));
     emitTx(0);
+    // Not now: the unkey is waiting for this call to return.
+    if (!heldReceivers_.isEmpty()) QMetaObject::invokeMethod(this, "applyHeldReceiver", Qt::QueuedConnection);
 }

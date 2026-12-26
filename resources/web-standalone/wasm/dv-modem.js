@@ -14,6 +14,8 @@
 //   dv.processRx(int16);                 // received audio
 //   dv.beginOver();                      // key down
 //   dv.processTx(int16Mic);              // encoded only during an over
+//   (RADE V2: DvModem.create('RADEV2', 48000, { receiver: 'rade2rx' }), and
+//    await dv.setReceiver('original') while it runs)
 //   const tailMs = await dv.endOver();   // the end-of-over signal has gone to txReady
 //   dv.close();
 //
@@ -32,6 +34,8 @@ export class DvModem extends EventTarget {
         this._over = false;
         this._ending = null;        // {resolve} of the endOver() in flight
         this._closed = false;
+        this._receiverSeq = 0;
+        this._receiverWaits = new Map();    // seq -> {resolve, reject}
         worker.onmessage = (ev) => this._onMessage(ev.data || {});
         worker.onerror = (ev) => {
             console.error('[dv] worker error:', ev && ev.message);
@@ -51,7 +55,7 @@ export class DvModem extends EventTarget {
                 else if (m.type === 'error') fail(m.error || 'digital voice modem failed to start');
             };
             worker.onerror = (ev) => fail((ev && ev.message) || 'digital voice worker failed to load');
-            worker.postMessage({ type: 'init', mode: String(mode || ''), rate: radioRate | 0 });
+            worker.postMessage({ type: 'init', mode: String(mode || ''), rate: radioRate | 0, receiver: (opts && opts.receiver) || '' });
         });
     }
 
@@ -73,6 +77,13 @@ export class DvModem extends EventTarget {
         case 'idStatus':
             this.dispatchEvent(new CustomEvent('txIdStatus', { detail: { sent: !!m.sent } }));
             break;
+        case 'receiver': {
+            const w = this._receiverWaits.get(m.seq);
+            this._receiverWaits.delete(m.seq);
+            if (w && m.error) w.reject(new Error(m.error));
+            else if (w) w.resolve(m.receiver);
+            break;
+        }
         case 'txEnded':
             this._finishEnd(m.tailMs | 0);
             break;
@@ -97,6 +108,18 @@ export class DvModem extends EventTarget {
     // mode can carry it.
     setTxId(call, grid) {
         this._post({ type: 'setId', call: String(call || '').toUpperCase().trim(), grid: String(grid || '').toUpperCase().trim() });
+    }
+
+    // The receiver RADE V2 is heard with.  Resolves once it runs; rejects
+    // with the reason when it cannot, and the one before is then still in
+    // use.  An over that is going out is not touched.
+    setReceiver(name) {
+        if (this._closed) return Promise.reject(new Error('the modem is closed'));
+        const seq = ++this._receiverSeq;
+        return new Promise((resolve, reject) => {
+            this._receiverWaits.set(seq, { resolve, reject });
+            this._post({ type: 'setReceiver', receiver: String(name || ''), seq });
+        });
     }
 
     processRx(int16) {
@@ -142,6 +165,8 @@ export class DvModem extends EventTarget {
         this._post({ type: 'close' });
         this._closed = true;
         this._finishEnd(0);
+        for (const w of this._receiverWaits.values()) w.reject(new Error('the modem is closed'));
+        this._receiverWaits.clear();
         try { this._w.terminate(); } catch (e) { /* gone */ }
     }
 }

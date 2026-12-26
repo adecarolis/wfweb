@@ -17,11 +17,11 @@ namespace {
 // Mondrian Lite are one signal on the air and one name there.  They tune
 // themselves (150 to 200 Hz) and give no tuning hint.
 const DvMode kModes[] = {
-    { "RADEV2",       "RADE V2",       "freedv", "RADEV2",    0.26f,  true, true,  false },
-    { "MONDRIAN",     "Mondrian",      "hamdv",  "MONDRIAN1", 0.165f, true, false, true  },
-    { "MONDRIANLITE", "Mondrian Lite", "hamdv",  "MONDRIAN1", 0.165f, true, false, true  },
-    { "NORAV1",       "NORA V1",       "hamdv",  "NORAV1",    0.165f, true, false, true  },
-    { "NORAV2",       "NORA V2",       "hamdv",  "NORAV2",    0.165f, true, false, true  },
+    { "RADEV2",       "RADE V2",       "freedv", "RADEV2",    0.26f,  true, true,  false, true  },
+    { "MONDRIAN",     "Mondrian",      "hamdv",  "MONDRIAN1", 0.165f, true, false, true,  false },
+    { "MONDRIANLITE", "Mondrian Lite", "hamdv",  "MONDRIAN1", 0.165f, true, false, true,  false },
+    { "NORAV1",       "NORA V1",       "hamdv",  "NORAV1",    0.165f, true, false, true,  false },
+    { "NORAV2",       "NORA V2",       "hamdv",  "NORAV2",    0.165f, true, false, true,  false },
 };
 
 }

@@ -3420,6 +3420,8 @@ var audioSampleRate = 48000;
 var freedvEnabled = false;
 var freedvModeName = 'RADEV2';
 var freedvModes    = ['RADEV2'];
+var dvReceiver        = WfDvModes.receivers[0].id;     // the receiver RADE V2 is heard with (WfDvModes.receivers)
+var dvReceiverPending = '';             // chosen, not in use yet
 var freedvSync = false;
 var freedvSNR = 0.0;
 var freedvFreqOffset = 0.0;
@@ -3896,6 +3898,7 @@ function handleMessage(msg) {
             if (msg.name !== undefined) rigTagName = msg.name || '';
             updateRigTag();
             if (msg.freedvModes) freedvModes = msg.freedvModes;
+            if (msg.dvReceiver) { dvReceiver = msg.dvReceiver; dvReceiverPending = ''; }
             if (msg.isLan !== undefined || msg.lanConnected !== undefined) {
                 updateLanStatus(!!msg.isLan, msg.lanConnected !== undefined ? !!msg.lanConnected : lanConnected);
             }
@@ -3963,6 +3966,7 @@ function handleMessage(msg) {
             if (msg.memGroups !== undefined) setupMemoryGroups(msg.memGroups, msg.memStart || 0);
             if (msg.hasPowerControl) document.getElementById('powerBtn').style.display = 'flex';
             if (msg.freedvModes) freedvModes = msg.freedvModes;
+            if (msg.dvReceiver) { dvReceiver = msg.dvReceiver; dvReceiverPending = ''; }
             updateWarningVisibility();
             applyUrlTune();
             // After rig identification, request a full status refresh so
@@ -4107,6 +4111,9 @@ function handleMessage(msg) {
             break;
         case 'memoryError':
             handleMemoryError(msg);
+            break;
+        case 'dvReceiver':
+            onDvReceiver(msg);
             break;
         case 'freedvStatus':
             updateFreeDVStatus(msg);
@@ -5780,26 +5787,41 @@ function getBottomButtons() {
 // --- Overlay renderers ---
 
 var dvPickerOpen = false;        // the MODE grid shows the DV modes
+var dvPickerGroup = '';          // ... those of this group (WfDvModes.groups)
+// The modes of a group: '' = those that have none.
+function dvModesOf(group) {
+    return freedvModes.filter(function(id) { return ((WfDvModes.find(id) || {}).group || '') === group; });
+}
 function renderDvPicker(grid) {
-    freedvModes.forEach(function(id) {
-        var on = freedvEnabled && freedvModeName === id;
+    var add = function(label, state, active, press) {
         var b = document.createElement('button');
-        b.className = 'ov-btn' + (on ? ' active' : '');
-        b.textContent = WfDvModes.label(id);
-        b.onclick = function() { dvPickerOpen = false; dvStart(id); setPanel('default'); };
+        b.className = 'ov-btn' + (active ? ' active' : '');
+        b.innerHTML = state === null ? escapeHtml(label)
+            : '<span class="btn-label">' + escapeHtml(label) + '</span><span class="btn-state">' + escapeHtml(state) + '</span>';
+        b.onclick = press;
         grid.appendChild(b);
+    };
+    dvModesOf(dvPickerGroup).forEach(function(id) {
+        add(WfDvModes.label(id), null, freedvEnabled && freedvModeName === id,
+            function() { dvPickerOpen = false; dvStart(id); setPanel('default'); });
     });
-    if (freedvEnabled) {
-        var off = document.createElement('button');
-        off.className = 'ov-btn';
-        off.textContent = 'OFF';
-        off.onclick = function() { dvPickerOpen = false; dvStop(); setPanel('default'); };
-        grid.appendChild(off);
-    }
+    // One button for a group; it opens the group's modes.
+    if (!dvPickerGroup) Object.keys(WfDvModes.groups).forEach(function(g) {
+        var ids = dvModesOf(g);
+        if (!ids.length) return;
+        var on = freedvEnabled && ids.indexOf(freedvModeName) >= 0;
+        add(WfDvModes.groups[g], on ? WfDvModes.label(freedvModeName) : 'OFF', on,
+            function() { dvPickerGroup = g; renderModeOverlay(); });
+    });
+    if (freedvEnabled) add('OFF', null, false, function() { dvPickerOpen = false; dvStop(); setPanel('default'); });
     var back = document.createElement('button');
     back.className = 'ov-btn back-btn';
     back.innerHTML = '&#x21A9;';
-    back.onclick = function() { dvPickerOpen = false; renderModeOverlay(); };
+    back.onclick = function() {
+        if (dvPickerGroup) dvPickerGroup = '';
+        else dvPickerOpen = false;
+        renderModeOverlay();
+    };
     grid.appendChild(back);
 }
 function renderModeOverlay() {
@@ -5811,6 +5833,7 @@ function renderModeOverlay() {
         return;
     }
     dvPickerOpen = false;
+    dvPickerGroup = '';
     // A reverse mode (CW-R, RTTY-R) folds into its base button: the first
     // press selects the base, a press while in that family flips the variant.
     // The grid closes on the press, so the top-bar mode tile is the readout;
@@ -5884,7 +5907,7 @@ function renderModeOverlay() {
         fdvBtn.className = 'ov-btn' + (freedvEnabled ? ' active' : '');
         fdvBtn.innerHTML = '<span class="btn-label">DIGI VOICE</span><span class="btn-state">' + (freedvEnabled ? escapeHtml(WfDvModes.label(freedvModeName)) : 'OFF') + '</span>';
         fdvBtn.onclick = function() {
-            if (freedvModes.length > 1) dvPickerOpen = true;
+            if (freedvModes.length > 1) { dvPickerOpen = true; dvPickerGroup = ''; }
             else toggleFreeDV();
             renderModeOverlay();
         };
@@ -7952,6 +7975,34 @@ function freedvRefreshStats() {
     }
 }
 
+// RADE V2 can be heard with two receivers; the signal and what we send are
+// the same with either.  On the server the modem, and so the choice, is one
+// for every browser.
+function dvHasReceivers(id) {
+    var m = WfDvModes.find(id);
+    return !!(m && m.hasReceivers);
+}
+// The one that is not in use, or not on its way.
+function dvOtherReceiver() {
+    var now = dvReceiverPending || dvReceiver;
+    return WfDvModes.receivers.filter(function(r) { return r.id !== now; })[0];
+}
+function onDvReceiver(msg) {
+    if (msg.dvReceiver) dvReceiver = msg.dvReceiver;
+    dvReceiverPending = msg.pending || '';
+    if (msg.error) dvNotice(msg.error + ' (still on ' + (WfDvModes.receiver(dvReceiver) || {}).label + ')');
+    else if (dvReceiverPending) dvNotice('');
+    updateFreeDVStatus({});
+}
+function dvReceiverHtml() {
+    if (!dvHasReceivers(freedvModeName)) return '';
+    var r = WfDvModes.receiver(dvReceiver);
+    if (!r) return '';
+    var other = dvOtherReceiver();
+    return '<span id="freedvRxEl" title="' + escapeHtml('Receiver: ' + r.label + '. Press for ' + other.label + '. What we send is the same.') + '">'
+        + (dvReceiverPending ? 'LOADING' : escapeHtml(r.label)) + '</span>';
+}
+
 // The mode a press on DV starts: the one used last, if it is still offered.
 function dvPreferred() {
     var id = '';
@@ -7994,10 +8045,11 @@ function dvSetStarting(id) {
     }, 60000);
     if (dvStarting) updateFreeDVStatus({});
 }
-function dvNotice(text) {
+var dvStartFailed = false;
+function dvNotice(text, ms) {
     dvNoticeText = text || '';
     clearTimeout(dvNoticeTimer);
-    if (dvNoticeText) dvNoticeTimer = setTimeout(function () { dvNoticeText = ''; updateFreeDVStatus({}); }, 8000);
+    if (dvNoticeText) dvNoticeTimer = setTimeout(function () { dvNoticeText = ''; updateFreeDVStatus({}); }, ms || 8000);
 }
 
 function dvStop() {
@@ -8051,7 +8103,9 @@ function updateFreeDVStatus(msg) {
         // mod level held for it and says why.
         dvSetStarting('');
         if (!freedvEnabled) freedvRestoreModLevel();
-        dvNotice(msg.error ? 'DIGI VOICE: ' + msg.error : '');
+        // The receiver may be what did not start: its switch comes along.
+        dvStartFailed = !!msg.error && !freedvEnabled;
+        dvNotice(msg.error ? 'DIGI VOICE: ' + msg.error : '', dvStartFailed ? 20000 : 8000);
         if (msg.mode !== undefined && msg.mode) freedvModeName = msg.mode;
         if (msg.sync !== undefined) freedvSync = msg.sync;
         if (msg.snr !== undefined) freedvSNR = msg.snr;
@@ -8099,6 +8153,8 @@ function updateFreeDVStatus(msg) {
                 : '');
         var pick = freedvModes.length > 1;
         indicator.innerHTML = '<span id="freedvModeLink" style="' + (pick ? 'cursor:pointer; text-decoration:underline; ' : '') + 'min-width:56px; display:inline-block;">' + escapeHtml(WfDvModes.label(freedvModeName)) + '</span>'
+            + dvReceiverHtml()
+            + (dvNoticeText ? '<span id="freedvNotice" style="color:#fa0; white-space:normal;">' + escapeHtml(dvNoticeText) + '</span>' : '')
             + noCallHtml
             + '<span id="freedvSyncEl" style="color:' + syncColor + '; width:52px; display:inline-block; text-align:center;">' + (freedvSync ? 'SYNC' : 'NO SYNC') + '</span>'
             + '<span id="freedvSnrEl" style="width:62px; display:inline-block; text-align:right;">SNR ' + snrText + '</span>'
@@ -8111,11 +8167,13 @@ function updateFreeDVStatus(msg) {
         layoutScopeTags();
         // The mode's name opens the list of modes, where there is one.
         var modeLink = document.getElementById('freedvModeLink');
-        if (modeLink && pick) modeLink.onclick = function(e) {
+        var openPicker = function(e) {
             e.stopPropagation();
             dvPickerOpen = true;
+            dvPickerGroup = (dvMode && dvMode.group) || '';
             if (currentPanel === 'mode') renderModeOverlay(); else setPanel('mode');
         };
+        if (modeLink && pick) modeLink.onclick = openPicker;
         // (set callsign) chip: the Station Settings modal the RPT button
         // opens, where the callsign and grid of the station ID are set.
         var noCallWarn = document.getElementById('freedvNoCallWarn');
@@ -8146,7 +8204,7 @@ function updateFreeDVStatus(msg) {
         }
     } else if (dvNoticeText || dvStarting) {
         indicator.innerHTML = dvNoticeText
-            ? '<span id="freedvNotice" style="color:#fa0;">' + escapeHtml(dvNoticeText) + '</span>'
+            ? '<span id="freedvNotice" style="color:#fa0; white-space:normal;">' + escapeHtml(dvNoticeText) + '</span>' + (dvStartFailed ? dvReceiverHtml() : '')
             : '<span>' + escapeHtml(WfDvModes.label(dvStarting)) + '</span><span id="freedvStarting" style="color:#fa0;">STARTING</span>';
         indicator.style.display = 'flex';
         layoutScopeTags();
@@ -8154,6 +8212,12 @@ function updateFreeDVStatus(msg) {
         indicator.style.display = 'none';
         layoutScopeTags();
     }
+
+    var rxEl = document.getElementById('freedvRxEl');
+    if (rxEl) rxEl.onclick = function(e) {
+        e.stopPropagation();
+        send({ cmd: 'setDvReceiver', value: dvOtherReceiver().id });
+    };
 
     // The mode tile and the MODE grid say whether DV is on
     updateModeBtnLabel();

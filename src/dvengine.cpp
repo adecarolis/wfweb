@@ -39,7 +39,7 @@ bool DvEngine::init(const std::string &mode, int radioRate, std::string *error)
         if (error) *error = "no such mode: " + mode;
         return false;
     }
-    if (!codec->open(error)) {
+    if (!codec->setReceiver(receiver_, error) || !codec->open(error)) {
         delete codec;
         return false;
     }
@@ -122,6 +122,17 @@ bool DvEngine::setTxId(const std::string &call, const std::string &grid)
     txGrid_ = tidy(grid);
     if (codec_) idSent_ = codec_->setTxId(txCall_, txGrid_);
     return idSent_;
+}
+
+bool DvEngine::setReceiver(const std::string &name, std::string *error)
+{
+    if (!Dv::isReceiver(name)) {
+        if (error) *error = "no such receiver: " + name;
+        return false;
+    }
+    if (codec_ && !codec_->setReceiver(name, error)) return false;
+    receiver_ = name;
+    return true;
 }
 
 void DvEngine::rx(const int16_t *in, int count, std::vector<int16_t> &speech)
