@@ -13,14 +13,18 @@ sudo apt-get install -y \
     portaudio19-dev librtaudio-dev \
     libhidapi-dev libudev-dev libpulse-dev \
     libqcustomplot-dev \
+    cmake autoconf automake libtool curl \
     openssl
 ```
+
+`cmake`, `autoconf`, `automake`, `libtool` and `curl` are for the RADE V2
+submodule, which downloads and builds the Opus it needs.
 
 ### Clone
 
 The repository uses git submodules for the FT8/FT4 decoder (`resources/ft8ts`,
-required) and the RADE codec (`resources/radae_nopy`, optional). Make sure to
-initialise them when cloning:
+required) and the RADE V2 digital voice modem (`resources/rade_c`, required).
+Make sure to initialise them when cloning:
 
 ```bash
 git clone --recursive https://github.com/adecarolis/wfweb.git
@@ -34,10 +38,25 @@ git submodule update --init
 
 ### Build
 
+RADE V2 first: the submodule's own build makes `librade.so` and the Opus
+(1.6.1, with LPCNet / FARGAN) it is built on. qmake stops with the command to
+run if this step was skipped.
+
+```bash
+cmake -S resources/rade_c -B resources/rade_c/build -DCMAKE_BUILD_TYPE=Release
+cmake --build resources/rade_c/build -j$(nproc)
+```
+
+Then the server:
+
 ```bash
 qmake wfweb.pro
 make -j$(nproc)
 ```
+
+The binary finds `librade.so` in `resources/rade_c/build/src` (rpath); the
+packages carry it in `/usr/lib`. The same build leaves the reference programs
+`rade_tx_wav` and `rade_rx_wav` there, which `tests/test_dv_interop.py` uses.
 
 A build from a checkout that is not the commit tagged for a release says so:
 `./wfweb --version`, the terminal status page and the page footer read
@@ -94,8 +113,8 @@ comes from the host except glibc and ALSA, and boots the result once.
 | MSYS2 | latest | `C:\msys64` |
 | vcpkg packages | portaudio, eigen3, hidapi, openssl | `C:\vcpkg\installed\x64-windows` |
 
-MSYS2 is required to build two dependencies from source (RADE custom Opus and
-codec2). The build script installs the needed MSYS2 packages automatically.
+MSYS2 is required to fetch and patch the Opus that RADE V2 is built on. The
+build script installs the needed MSYS2 packages automatically.
 
 #### vcpkg packages
 
@@ -104,8 +123,8 @@ vcpkg install eigen3:x64-windows portaudio:x64-windows hidapi:x64-windows openss
 ```
 
 Note: `opus` is **not** installed via vcpkg. A custom Opus build with DRED/OSCE
-extensions is compiled from the `radae_nopy` submodule and statically linked for
-RADE support.
+extensions is compiled through the `rade_c` submodule and statically linked for
+RADE V2.
 
 ### Clone
 
@@ -149,41 +168,35 @@ All build output goes to `build.log`. The last line is `EXIT:0` (success) or `EX
 
 `build.bat` is self-contained and automates the full build pipeline:
 
-1. **RADE custom Opus** (if `radae_nopy` submodule is present):
-   - Runs `cmake` + `make` inside MSYS2 to fetch and build the custom Opus
-     source (with LPCNet/FARGAN) via CMake ExternalProject.
-   - Patches Opus and RADE headers for MSVC compatibility (PowerShell).
-   - Builds the custom Opus as a static `.lib` using MSVC cmake.
-   - Skipped if `resources/radae_nopy/build/opus_msvc_build/Release/opus.lib` already exists.
+1. **Opus for RADE V2** (`resources/rade_c` submodule, required):
+   - Runs `cmake` + `make build_opus` inside MSYS2: downloads Opus 1.6.1,
+     patches it for the RADE V2 decoder (`cmake/PatchOpus.cmake`) and
+     configures it.
+   - Patches `rade_api.h` for MSVC (PowerShell): with `RADE_STATIC` defined
+     the export macro is empty.
+   - Builds that Opus as a static `.lib` using MSVC cmake.
+   - Skipped if `resources/rade_c/build/opus_msvc_build/Release/opus.lib` already exists.
 
-2. **codec2 / FreeDV** (if `codec2.lib` not yet in vcpkg prefix):
-   - Clones [drowe67/codec2](https://github.com/drowe67/codec2) into `codec2/`.
-   - Builds `libcodec2.dll` using MSYS2 MinGW (codec2 requires GCC due to C99
-     features not supported by MSVC).
-   - Generates an MSVC import library (`codec2.lib`) from the DLL using
-     `gendef` + `lib.exe`.
-   - Installs the DLL, import lib, and headers into the vcpkg prefix.
-   - Skipped if `codec2.lib` already exists in the vcpkg prefix.
+   The RADE sources themselves are compiled by `wfweb.pro` into the exe.
 
-3. **wfweb**: runs `qmake` + `nmake` for the server.
+2. **wfweb**: runs `qmake` + `nmake` for the server.
 
-4. **launcher**: runs `qmake` + `nmake` on `launcher\launcher.pro`, the
+3. **launcher**: runs `qmake` + `nmake` on `launcher\launcher.pro`, the
    separate Qt Widgets window that starts the server (see
    `launcher\README.md`). It needs no dependencies beyond Qt.
 
-5. Deploys the Qt runtime via `windeployqt` over both exes, then copies vcpkg
+4. Deploys the Qt runtime via `windeployqt` over both exes, then copies vcpkg
    DLLs, rig files, and licenses into `wfweb-release\`.
 
-Both dependency builds are incremental — they only run on the first build or
-after cleaning.
+The Opus build is incremental: it only runs on the first build or after its
+build directory is deleted.
 
 ### Output
 
 The self-contained deployment directory is `wfweb-release\`, containing:
-- `wfweb.exe` — the server binary (with RADE statically linked)
+- `wfweb.exe` — the server binary (RADE V2 and its Opus statically linked)
 - `wfweb-launcher.exe` — the GUI launcher; runs `wfweb.exe` as a child process
 - Qt runtime DLLs and plugins (deployed via `windeployqt`)
-- `libcodec2.dll` — FreeDV codec2 library
 - vcpkg DLLs (portaudio, hidapi, OpenSSL)
 - `rigs\` — rig definition files
 
@@ -195,9 +208,8 @@ The self-contained deployment directory is `wfweb-release\`, containing:
 - the same under `launcher/` (`Makefile*`, `.qmake.stash`, `release/`,
   `debug/`, the generated `*_resource.rc`)
 
-Note: `build.bat clean` does **not** remove the RADE or codec2 build artifacts.
-To force a full rebuild of those, delete `resources/radae_nopy\build\opus_msvc_build\` and/or
-remove `codec2.lib` from `C:\vcpkg\installed\x64-windows\lib\`.
+Note: `build.bat clean` does **not** remove the Opus build.
+To force a full rebuild of it, delete `resources\rade_c\build\opus_msvc_build\`.
 
 ### Helper scripts
 
@@ -205,22 +217,21 @@ These are called by `build.bat` and are not intended to be run manually:
 
 | Script | Purpose |
 |---|---|
-| `build-rade-opus.sh` | MSYS2: cmake build of RADE custom Opus |
-| `build-codec2.sh` | MSYS2 MinGW: build codec2 as a DLL, install headers |
+| `build-rade-opus.sh` | MSYS2: fetch, patch and configure the Opus RADE V2 needs |
 
 ### Troubleshooting
 
 **RADE build fails immediately**: If the RADE MSYS2 cmake step fails with
-`ninja: error: bad $-escape`, delete `resources/radae_nopy/build/` and rebuild.
+`ninja: error: bad $-escape`, delete `resources/rade_c/build/` and rebuild.
 The `build-rade-opus.sh` script forces the "Unix Makefiles" cmake generator to
 avoid this issue.
 
 **RADE MSVC build fails with `RADE_EXPORT` errors**: The header patching step
-may have been skipped. Delete `resources/radae_nopy/build/opus_msvc_build/` and
+may have been skipped. Delete `resources/rade_c/build/opus_msvc_build/` and
 rebuild — the patching step runs independently of the MSYS2 build and will
 re-apply the patches.
 
-**Full RADE rebuild**: Delete the entire `resources/radae_nopy/build/` directory.
+**Full RADE rebuild**: Delete the entire `resources/rade_c/build/` directory.
 The next build will redo the MSYS2 cmake, header patching, and MSVC build from
 scratch.
 
@@ -231,16 +242,10 @@ scratch.
 Install Qt 5 and the required libraries via Homebrew:
 
 ```bash
-brew install qt@5 portaudio opus openssl@3
+brew install qt@5 portaudio opus openssl@3 cmake autoconf automake libtool
 ```
 
-For optional FreeDV and RADE support:
-
-```bash
-brew install codec2 cmake autoconf automake libtool
-```
-
-`codec2` enables FreeDV modes (700D, 700E, 1600). `cmake`/`autoconf`/`automake`/`libtool` are needed to build the RADE submodule (see below).
+`cmake`/`autoconf`/`automake`/`libtool` are needed to build the RADE V2 submodule (see below).
 
 The build also requires these source trees cloned as sibling directories next to `wfweb/`:
 
@@ -252,22 +257,18 @@ The build also requires these source trees cloned as sibling directories next to
 
 (`../r8brain-free-src` is referenced as an include path but no sources are compiled from it — an empty directory is sufficient.)
 
-### Build RADE (optional)
+### Build RADE V2
 
-RADE support requires building the `radae_nopy` submodule. This compiles a
-custom Opus (with LPCNet/FARGAN) and the RADE sources, which are then statically
-linked into the binary.
+The `rade_c` submodule's build downloads Opus 1.6.1, patches it and builds it
+with LPCNet / FARGAN; `wfweb.pro` then compiles the RADE sources into the
+binary and links that Opus statically. qmake stops with the command to run if
+this step was skipped.
 
 ```bash
-git submodule update --init resources/radae_nopy
-cd resources/radae_nopy
-mkdir -p build && cd build
-cmake -DCMAKE_BUILD_TYPE=Release ..
-make -j$(sysctl -n hw.ncpu)
-cd ../..
+git submodule update --init resources/rade_c
+cmake -S resources/rade_c -B resources/rade_c/build -DCMAKE_BUILD_TYPE=Release
+cmake --build resources/rade_c/build -j$(sysctl -n hw.ncpu)
 ```
-
-If the submodule is not built, wfweb still compiles — just without the RADE mode.
 
 ### Build
 
@@ -278,13 +279,10 @@ Homebrew's Qt 5 is keg-only, so use its full path for `qmake`:
 make -j$(sysctl -n hw.ncpu)
 ```
 
-qmake auto-detects both `codec2` (via `pkg-config`) and RADE (via the built
-submodule) and prints which features are enabled.
-
 This produces the `wfweb` binary in the project root. It links Homebrew's
 libraries by their install paths, so it only runs on a Mac with the same
 Homebrew packages. To make the self-contained folder the release zip ships
-(Qt, OpenSSL, portaudio, opus and codec2 bundled in `lib/`, started by a
+(Qt, OpenSSL, portaudio and opus bundled in `lib/`, started by a
 `wfweb` script next to it):
 
 ```bash
@@ -329,7 +327,12 @@ under `resources/web-standalone/wasm/` — `build-static.sh` produces a
 working bundle out of the box. Rebuilding the WASM modules from source
 (only needed when their C/C++ source changes) requires Emscripten and is
 a separate one-off step: `tools/build-direwolf-wasm.sh`,
-`tools/build-rade-wasm.sh`, `tools/build-js8-wasm.sh`. The SSTV codec
+`tools/build-rade-wasm.sh`, `tools/build-js8-wasm.sh`. The RADE one
+compiles the same digital voice sources as the server (`src/dvengine.cpp`,
+`src/radev2codec.cpp`) and needs the `resources/rade_c` submodule built
+natively first, as for the server: that build fetches and patches Opus.
+`tests/test_dv_modem_sim.py` then checks the module against the server and
+the reference programs. The SSTV codec
 (`wasm/sstv.wasm`, the `sstv` Rust crate behind a C ABI in
 `resources/sstv-shim/`) is committed too; `tools/build-sstv-wasm.sh`
 rebuilds it and needs Rust via rustup with the `wasm32-unknown-unknown`

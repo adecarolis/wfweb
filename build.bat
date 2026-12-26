@@ -66,8 +66,8 @@ echo EXIT:0 >> %LOG%
 exit /b 0
 
 :build
-:: --- Build RADE custom Opus (if radae_nopy submodule is present) ---
-set RADAE_DIR=%SRCDIR%\resources\radae_nopy
+:: --- Build the Opus that RADE V2 needs (resources\rade_c submodule) ---
+set RADAE_DIR=%SRCDIR%\resources\rade_c
 set RADAE_BUILD=%RADAE_DIR%\build
 set OPUS_MSVC_LIB=%RADAE_BUILD%\opus_msvc_build\Release\opus.lib
 
@@ -110,44 +110,9 @@ if exist "%RADAE_DIR%\src\rade_api.h" (
         echo RADE custom Opus already built, skipping >> %LOG%
     )
 ) else (
-    echo RADE: radae_nopy submodule not found, skipping >> %LOG%
-)
-
-:: --- Build codec2 (FreeDV) from source if not already present ---
-set VCPKG_WIN=%VCPKG:/=\%
-if not exist "%VCPKG_WIN%\lib\codec2.lib" (
-    echo === codec2: building from source === >> %LOG%
-    set CODEC2_SRC=%SRCDIR%\codec2
-
-    if not exist "!CODEC2_SRC!\CMakeLists.txt" (
-        echo --- Cloning codec2 --- >> %LOG%
-        git clone --depth 1 https://github.com/drowe67/codec2.git "!CODEC2_SRC!" >> %LOG% 2>&1
-        if errorlevel 1 (
-            echo ERROR: codec2 clone failed >> %LOG%
-            echo EXIT:1 >> %LOG%
-            exit /b 1
-        )
-    )
-
-    echo --- Building codec2 with MSYS2 MinGW --- >> %LOG%
-    C:\msys64\usr\bin\bash.exe -l "%SRCDIR%\build-codec2.sh" "!CODEC2_SRC!" "%VCPKG_WIN%" >> %LOG% 2>&1
-    if errorlevel 1 (
-        echo ERROR: codec2 build failed >> %LOG%
-        echo EXIT:1 >> %LOG%
-        exit /b 1
-    )
-
-    :: Create MSVC import lib from .def (needs vcvars64 environment)
-    echo --- Creating MSVC import lib --- >> %LOG%
-    lib /def:"!CODEC2_SRC!\libcodec2.def" /out:"%VCPKG_WIN%\lib\codec2.lib" /machine:x64 >> %LOG% 2>&1
-    if errorlevel 1 (
-        echo ERROR: lib.exe import lib creation failed >> %LOG%
-        echo EXIT:1 >> %LOG%
-        exit /b 1
-    )
-    echo codec2 built and installed successfully >> %LOG%
-) else (
-    echo codec2 already installed, skipping >> %LOG%
+    echo ERROR: resources\rade_c not found - run: git submodule update --init resources/rade_c >> %LOG%
+    echo EXIT:1 >> %LOG%
+    exit /b 1
 )
 
 echo === qmake === >> %LOG%
@@ -200,8 +165,8 @@ if errorlevel 1 (
 echo === Deploying vcpkg DLLs === >> %LOG%
 set VCPKG_BIN=%VCPKG:/=\%\bin
 
-:: vcpkg DLLs (portaudio, hidapi, codec2, OpenSSL; opus is statically linked when RADE is enabled)
-for %%F in (portaudio.dll hidapi.dll libcodec2.dll libssl-3-x64.dll libcrypto-3-x64.dll libssl-1_1-x64.dll libcrypto-1_1-x64.dll) do (
+:: vcpkg DLLs (portaudio, hidapi, OpenSSL; Opus is linked statically, RADE's own build)
+for %%F in (portaudio.dll hidapi.dll libssl-3-x64.dll libcrypto-3-x64.dll libssl-1_1-x64.dll libcrypto-1_1-x64.dll) do (
     if exist "%VCPKG_BIN%\%%F" (
         copy /y "%VCPKG_BIN%\%%F" "%OUTDIR%\" >> %LOG% 2>&1
     )
@@ -238,11 +203,10 @@ exit /b 0
 :: ---------------------------------------------------------------
 
 :patch_rade_headers
-:: Patch Opus nnet.h and rade_api.h for MSVC compatibility.
+:: Patch rade_api.h for MSVC: with RADE_STATIC defined (wfweb.pro) RADE_EXPORT
+:: is empty; upstream's Windows form is for a MinGW DLL.
 :: Uses PowerShell to avoid parenthesis-escaping issues in cmd.exe if-blocks.
-:: Idempotent — skips files already patched.
-set NNET_H=%RADAE_BUILD%\build_opus-prefix\src\build_opus\dnn\nnet.h
+:: Idempotent - skips a file already patched.
 set RADE_API_H=%RADAE_DIR%\src\rade_api.h
-powershell -NoProfile -Command "$nnet = '%NNET_H%'; if (Test-Path $nnet) { $c = Get-Content $nnet -Raw; if ($c -match '#define RADE_EXPORT __attribute__') { $c = $c -replace '#define RADE_EXPORT __attribute__\(\(visibility\(\"default\"\)\)\)', \"#ifdef _MSC_VER`n    #define RADE_EXPORT`n  #else`n    #define RADE_EXPORT __attribute__((visibility(\"\"default\"\")))  `n  #endif\"; Set-Content $nnet $c -NoNewline; 'Patched nnet.h' } else { 'nnet.h already patched' } }" >> %LOG% 2>&1
 powershell -NoProfile -Command "$api = '%RADE_API_H%'; if (Test-Path $api) { $c = Get-Content $api -Raw; if ($c -notmatch 'RADE_STATIC') { $c = $c -replace '#if IS_BUILDING_RADE_API', \"#if defined(RADE_STATIC)`n#define RADE_EXPORT`n#elif IS_BUILDING_RADE_API\"; Set-Content $api $c -NoNewline; 'Patched rade_api.h' } else { 'rade_api.h already patched' } }" >> %LOG% 2>&1
 goto :eof

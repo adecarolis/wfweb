@@ -3,14 +3,15 @@
 // Lets a URL carry an initial frequency and mode so links like
 //   https://host:8080/?f=14250&m=USB
 //   https://host:8080/?f=7024.5&m=CW
-//   https://host:8080/?f=14236&m=RADE
+//   https://host:8080/?f=14236&m=RADEV2
 // tune the radio on arrival. `f` is in kHz (decimals allowed, DX-cluster
 // convention). `m` is either a rig mode matched case-insensitively against
 // the rig's mode list, or one of the app modes below, which open the
 // corresponding panel exactly as a manual tap would (the panel's own open
 // path forces the right rig mode and closes competing panels):
 //   FT8 / FT4  — DIGI bar          JS8 — JS8 messenger
-//   RADE       — FreeDV/RADE       PKT (or PACKET) — packet terminal
+//   RADEV2     — digital voice (any id of dv-modes.js; RADE = RADE V2)
+//   PKT (or PACKET) — packet terminal
 //   CONTEST    — the contest Entry window, when a contest is being worked
 //                (otherwise the LOG window, where one is chosen)
 //
@@ -29,7 +30,7 @@
 //
 // Reads the host page's globals at call time: send(), setMode(),
 // availableModes, toggleDigiBar()/digiBarVisible/digiMode,
-// toggleJs8Bar()/js8MessengerVisible(), toggleFreeDV()/freedvEnabled,
+// toggleJs8Bar()/js8MessengerVisible(), dvStart()/WfDvModes,
 // window.Packet.
 (function () {
     'use strict';
@@ -43,7 +44,8 @@
     var modeReq = '';
     var appReq = '';
 
-    var APP_ALIASES = { FT8: 'FT8', FT4: 'FT4', JS8: 'JS8', RADE: 'RADE',
+    var dvReq = '';         // a digital voice mode id (dv-modes.js)
+    var APP_ALIASES = { FT8: 'FT8', FT4: 'FT4', JS8: 'JS8',
                         PKT: 'PKT', PACKET: 'PKT', CONTEST: 'CONTEST' };
 
     try {
@@ -52,6 +54,10 @@
         if (isFinite(f) && f > 0) freqHz = Math.round(f * 1000);
         modeReq = (qp.get('m') || '').trim().toUpperCase();
         appReq = APP_ALIASES[modeReq] || '';
+        // A digital voice mode by its id.  The rig's own DV (D-STAR) is a
+        // rig mode and not one of them.
+        var dv = window.WfDvModes && window.WfDvModes.find(modeReq);
+        if (!appReq && dv) { appReq = 'DV'; dvReq = dv.id; }
     } catch (e) { /* ignore malformed URLs */ }
 
     if (appReq) {
@@ -90,7 +96,7 @@
     function maybeOpenApp() {
         if (!appReq || appOpened || !rigReady || !gestureSeen) return;
         appOpened = true;
-        // Small settle so the freq echo lands first: RADE's sideband pick
+        // Small settle so the freq echo lands first: DV's sideband pick
         // and the DIGI/JS8 band-dial retune both read the current frequency.
         setTimeout(openApp, 400);
     }
@@ -111,10 +117,9 @@
             case 'JS8':
                 openJs8(40);
                 return; // reassertFreq is scheduled once the module is up
-            case 'RADE':
-                // toggleFreeDV starts freedvModes[0]; both builds list RADE
-                // first (standalone has only RADE).
-                if (!window.freedvEnabled) window.toggleFreeDV();
+            case 'DV':
+                // A mode this build does not offer is left alone.
+                if (typeof window.dvStart === 'function') window.dvStart(dvReq);
                 break;
             case 'PKT':
                 if (window.Packet && !window.Packet.state.visible) window.Packet.show();

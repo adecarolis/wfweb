@@ -1,0 +1,482 @@
+// Digital voice in the Standalone build, under node:
+//   resources/web-standalone/wasm/dv-modem-worker.js   (the module worker)
+//   resources/web-standalone/wasm/dv-modem.js          (its main-thread host)
+//   resources/web-standalone/transport/dv-session.js   (what both transports use)
+//
+// Part 1, always: the three files with a stand-in for the codec module
+// (tests/dv_fake_module.mjs, the same C exports written in JavaScript).  It
+// checks the plumbing around the codec: the order of messages, audio that
+// overflows the transfer buffer, the over's begin and end, the unkey delay,
+// the TX gain, MON, the station ID in both directions, the status messages
+// the page reads.
+//
+// Part 2, with --real <dir>: the real WebAssembly module (rade.mjs /
+// rade.wasm as tools/build-rade-wasm.sh makes them).  <dir> holds
+//   speech.wav      16 kHz speech (the test's input)
+//   ref_tx.wav      the reference transmitter's signal for it, 8 kHz
+// and receives
+//   wasm_tx.wav     our signal at 48 kHz, for the server's and the
+//                   reference receiver (tests/test_dv_modem_sim.py)
+//   wasm_tx_8k.wav  the same at 8 kHz
+// and one JSON line with what happened is printed last.
+//
+// Exit status 0 when everything passes.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+const WASM = path.join(root, 'resources', 'web-standalone', 'wasm');
+const url = (p) => pathToFileURL(p).href;
+
+let failed = 0;
+function check(ok, what, detail) {
+    if (ok) { console.log('  ok   ' + what); return; }
+    failed++;
+    console.log('  FAIL ' + what + (detail !== undefined ? '  -> ' + JSON.stringify(detail) : ''));
+}
+const tick = () => new Promise((r) => setImmediate(r));
+async function until(pred, ms = 5000, what = 'condition') {
+    const t0 = Date.now();
+    while (!pred()) {
+        if (Date.now() - t0 > ms) throw new Error('timeout waiting for ' + what);
+        await tick();
+    }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- the worker, in this process -----------------------------------------
+// One module worker per process: its globals are ours.  A FakeWorker is the
+// object new Worker() would have returned to the host.
+globalThis.self = globalThis;
+let currentWorker = null;
+globalThis.postMessage = (msg, transfer) => {
+    const w = currentWorker;
+    const copy = structuredClone(msg, transfer ? { transfer } : undefined);
+    setImmediate(() => { if (w && !w.dead && w.onmessage) w.onmessage({ data: copy }); });
+};
+class FakeWorker {
+    constructor() { this.dead = false; this.onmessage = null; this.onerror = null; currentWorker = this; }
+    postMessage(msg) {
+        if (this.dead) return;
+        const copy = structuredClone(msg);
+        setImmediate(() => { if (!this.dead) globalThis.onmessage({ data: copy }); });
+    }
+    terminate() { this.dead = true; }
+}
+
+globalThis.DV_MODULE_URLS = { RADEV2: url(path.join(here, 'dv_fake_module.mjs')) };
+await import(url(path.join(WASM, 'dv-modem-worker.js')));
+const { DvModem } = await import(url(path.join(WASM, 'dv-modem.js')));
+await import(url(path.join(root, 'resources', 'web-shared', 'dv-modes.js')));
+await import(url(path.join(root, 'resources', 'web-standalone', 'transport', 'dv-session.js')));
+const { WfDvSession, WfDvModes } = globalThis;
+
+const createModem = (mode, rate) => DvModem.create(mode, rate, { worker: new FakeWorker() });
+
+function ramp(n, first) {
+    const a = new Int16Array(n);
+    for (let i = 0; i < n; i++) a[i] = (first + i) % 30000;
+    return a;
+}
+
+// ---- Part 1: the host and the worker --------------------------------------
+async function hostChecks() {
+    console.log('host + worker (stand-in codec)');
+    // A module without the engine's exports (an old build, a stale cache).
+    const good = globalThis.DV_MODULE_URLS.RADEV2;
+    globalThis.DV_MODULE_URLS.RADEV2 = 'data:text/javascript,export default async () => ({ cwrap() {} })';
+    let stale = null;
+    try { await createModem('RADEV2', 48000); } catch (e) { stale = e; }
+    check(stale && /not a digital voice build/.test(stale.message), 'a module that is not the engine\'s build is refused in words', stale && stale.message);
+    globalThis.DV_MODULE_URLS.RADEV2 = good;
+
+    const dv = await createModem('RADEV2', 48000);
+    check(dv.mode === 'RADEV2' && dv.speechRate === 16000 && dv.modemRate === 8000, 'ready carries the mode and its rates',
+        [dv.mode, dv.speechRate, dv.modemRate]);
+
+    let bad = null;
+    try { await createModem('NOPE', 48000); } catch (e) { bad = e; }
+    check(bad && /no such/.test(bad.message), 'an unknown mode is refused with a reason', bad && bad.message);
+    // The refused worker was terminated; the first modem's must be current again.
+    currentWorker = dv._w;
+
+    const ev = { speech: [], tx: [], stats: [], ids: [], idStatus: [] };
+    dv.addEventListener('rxSpeech', (e) => ev.speech.push(e.detail.samples));
+    dv.addEventListener('txReady', (e) => ev.tx.push(e.detail.samples));
+    dv.addEventListener('statsUpdate', (e) => ev.stats.push(e.detail));
+    dv.addEventListener('rxCallsign', (e) => ev.ids.push(e.detail));
+    dv.addEventListener('txIdStatus', (e) => ev.idStatus.push(e.detail.sent));
+
+    // RX: 960 samples in, twice as many out, each + 1.
+    const in1 = ramp(960, 10);
+    dv.processRx(in1);
+    await until(() => ev.speech.length === 1, 5000, 'rxSpeech');
+    const s1 = ev.speech[0];
+    check(s1.length === 1920 && s1[0] === 11 && s1[1] === 11 && s1[1919] === in1[959] + 1, 'received audio comes back decoded', [s1.length, s1[0], s1[1919]]);
+    check(in1[0] === 10, 'the caller keeps its buffer');
+    check(ev.stats.length === 1 && ev.stats[0].sync === false && ev.stats[0].snr === -5, 'no signal: sync false, SNR -5', ev.stats);
+
+    // One call that produces more than the transfer buffer holds (40000 out
+    // of a 16384-sample buffer) arrives whole and in order.
+    const big = ramp(20000, 1000);
+    dv.processRx(big);
+    await until(() => ev.speech.length === 2, 5000, 'big rxSpeech');
+    const s2 = ev.speech[1];
+    let inOrder = s2.length === 40000;
+    for (let i = 0; inOrder && i < 20000; i++) inOrder = s2[2 * i] === big[i] + 1 && s2[2 * i + 1] === big[i] + 1;
+    check(inOrder, 'audio larger than the transfer buffer is collected whole, in order', s2.length);
+    check(ev.stats.length === 2 && ev.stats[1].sync === true && ev.stats[1].snr === 12.5 && ev.stats[1].freqOffset === -3.25,
+        'a lock is reported at once with SNR and offset', ev.stats[1]);
+
+    // Stats: at most five a second while nothing changes.
+    for (let i = 0; i < 5; i++) dv.processRx(ramp(480, 1000));
+    await until(() => ev.speech.length === 7, 5000, 'five more');
+    check(ev.stats.length === 2, 'unchanged stats are not repeated at once', ev.stats.length);
+    await sleep(220);
+    dv.processRx(ramp(480, 1000));
+    await until(() => ev.speech.length === 8);
+    check(ev.stats.length === 3, '... and are after 200 ms', ev.stats.length);
+
+    dv.processRx(ramp(480, 500));
+    await until(() => ev.speech.length === 9);
+    const st = ev.stats[ev.stats.length - 1];
+    check(st.sync === false && st.mistune === 1, 'the tuning hint travels', st);
+
+    dv.processRx(ramp(480, 2000));
+    await until(() => ev.ids.length === 1, 5000, 'rxCallsign');
+    check(ev.ids[0].callsign === 'K1FM' && ev.ids[0].grid === 'FN30', 'a station ID heard is reported once', ev.ids);
+
+    // TX: nothing outside an over.
+    dv.processTx(ramp(960, 1));
+    await sleep(30);
+    check(ev.tx.length === 0, 'the microphone is not encoded without an over');
+    check((await dv.endOver()) === 0, 'endOver without an over is 0');
+
+    dv.setTxId(' k1fm ', 'fn30');
+    await until(() => ev.idStatus.length === 1);
+    check(ev.idStatus[0] === true && globalThis.__dvFakeModule.fake.call === 'K1FM', 'the station ID is sent upper case and trimmed', globalThis.__dvFakeModule.fake.call);
+    dv.setTxId('K1FM-7', '');
+    await until(() => ev.idStatus.length === 2);
+    check(ev.idStatus[1] === false, 'an ID the mode cannot carry is reported');
+
+    dv.beginOver();
+    dv.beginOver();
+    const mic = ramp(960, 100);
+    dv.processTx(mic);
+    await until(() => ev.tx.length === 1, 5000, 'txReady');
+    check(ev.tx[0].length === 960 && ev.tx[0][0] === -100 && ev.tx[0][959] === -(100 + 959), 'the microphone is encoded during an over', ev.tx[0].length);
+
+    let tailSeenAtResolve = -1;
+    const ending = dv.endOver().then((ms) => { tailSeenAtResolve = ev.tx.length; return ms; });
+    dv.processTx(ramp(960, 1));            // the mic keeps streaming: not part of the over
+    const tailMs = await ending;
+    check(tailMs === 130, 'endOver resolves with the tail length', tailMs);
+    check(tailSeenAtResolve === 2 && ev.tx[1].length === 6240 && ev.tx[1][0] === 7, 'the end-of-over signal has been handed over by then', [tailSeenAtResolve, ev.tx[1] && ev.tx[1].length]);
+    await sleep(30);
+    check(ev.tx.length === 2, 'what the microphone sends after the over is dropped', ev.tx.length);
+
+    dv.beginOver();
+    dv.processTx(ramp(480, 1));
+    dv.abortOver();
+    check((await dv.endOver()) === 0, 'an aborted over has no tail');
+
+    dv.close();
+    dv.processRx(ramp(480, 1));
+    check((await dv.endOver()) === 0 && dv._w.dead, 'a closed modem takes nothing and its worker is gone');
+}
+
+// ---- Part 1: the session ---------------------------------------------------
+async function sessionChecks() {
+    console.log('session (what the transports use)');
+    const out = { msgs: [], rx: [], tx: [] };
+    const host = {
+        rate: 48000,
+        message: (m) => out.msgs.push(m),
+        playRx: (s) => out.rx.push(s),
+        sendTx: (s) => out.tx.push(s),
+        loadModem: async () => ({ DvModem: { create: createModem } }),
+    };
+    const dv = new WfDvSession(host);
+    const last = (type) => out.msgs.filter((m) => m.type === type).pop();
+
+    check(dv.feedRx(ramp(480, 1)) === false && dv.feedMic(ramp(480, 1)) === false, 'switched off, audio passes untouched');
+    check((await dv.keyUp(160)) === 0, 'switched off, a key-up has nothing to wait for');
+
+    dv.setId('k1fm', 'fn30');
+    check((await dv.enable('NOPE')) === false && /no such/.test(last('freedvStatus').error) && last('freedvStatus').enabled === false,
+        'an unknown mode leaves it off and says why', last('freedvStatus'));
+    check((await dv.enable('RADE')) === true, 'RADE (the old name) starts RADE V2');
+    const st = last('freedvStatus');
+    check(st.enabled === true && st.freedvMode === 'RADEV2' && st.freedvIdSent === true && st.freedvSync === false
+        && 'freedvFreqOffset' in st && 'freedvMistune' in st, 'the status is the server\'s freedvStatus', st);
+    await until(() => globalThis.__dvFakeModule.fake.call === 'K1FM', 5000, 'the ID set before the mode started');
+    check(true, 'the station ID set before the mode started reaches the modem');
+
+    // RX: the page gets the decoded speech in place of the rig's audio.
+    check(dv.feedRx(ramp(480, 1000)) === true, 'received audio is taken from the page');
+    await until(() => out.rx.length === 1, 5000, 'playRx');
+    check(out.rx[0].length === 960, 'decoded speech goes to the page');
+    const stats = last('dvStats');
+    check(stats && stats.sync === true && stats.snr === 12.5 && stats.freqOffset === -3.25 && stats.mistune === 0, 'dvStats carries the receiver\'s state', stats);
+
+    dv.feedRx(ramp(480, 2000));
+    await until(() => last('radeCallsign'), 5000, 'radeCallsign');
+    check(last('radeCallsign').callsign === 'K1FM' && last('radeCallsign').grid === 'FN30', 'a station ID heard reaches the page', last('radeCallsign'));
+    // Signal gone, then a new one: the old station is cleared when the new
+    // signal locks, not kept for it.
+    dv.feedRx(ramp(480, 1));
+    await until(() => last('dvStats').sync === false);
+    check(last('radeCallsign').callsign === 'K1FM', 'the station stays readable when the signal goes');
+    dv.feedRx(ramp(480, 1000));
+    await until(() => last('dvStats').sync === true);
+    check(last('radeCallsign').callsign === '', 'a new signal clears the station shown', last('radeCallsign'));
+
+    // MON: the page hears the modem signal itself.
+    dv.setMonitor(true);
+    const before = out.rx.length;
+    check(dv.feedRx(ramp(480, 1000)) === false, 'MON on: the rig\'s audio goes to the page');
+    await sleep(40);
+    check(out.rx.length === before, 'MON on: no decoded speech on top of it');
+    dv.setMonitor(false);
+
+    // TX: the raw voice never goes to the rig while the mode is on.
+    check(dv.feedMic(ramp(480, 1)) === true, 'the microphone is taken even without an over');
+    await sleep(30);
+    check(out.tx.length === 0, '... and nothing is sent');
+    dv.keyDown();
+    dv.feedMic(ramp(960, 1000));
+    await until(() => out.tx.length === 1, 5000, 'sendTx');
+    const gain = WfDvModes.find('RADEV2').txGain;
+    check(gain > 0 && gain < 1 && out.tx[0][0] === Math.round(-1000 * gain) && out.tx[0][959] === Math.round(-1959 * gain),
+        'the modem signal goes out at the mode\'s TX gain', [gain, out.tx[0][0]]);
+    const wait = await dv.keyUp(160);
+    check(wait === 300, 'the unkey waits for the tail behind the playback buffer, 300 ms at least', wait);
+    check(out.tx.length === 2 && out.tx[1].length === 6240 && out.tx[1][0] === Math.round(7 * gain), 'the end-of-over signal is on its way before the wait starts', out.tx.length);
+    dv.keyDown();
+    check((await dv.keyUp(400)) === 530, 'a slow pipeline lengthens the wait');
+
+    // A callsign the mode cannot carry.
+    dv.setId('K1FM-7', '');
+    await until(() => last('freedvStatus').freedvIdSent === false, 5000, 'freedvIdSent false');
+    check(true, 'an ID that cannot be carried reaches the page as freedvIdSent: false');
+    dv.setId('', '');
+    await until(() => last('freedvStatus').freedvIdSent === true, 5000, 'freedvIdSent true');
+    check(true, 'no callsign at all is not "ID not sent"');
+
+    dv.disable();
+    const off = last('freedvStatus');
+    check(off.enabled === false && off.freedvSync === false, 'switching off is announced', off);
+    check(dv.feedRx(ramp(480, 1000)) === false && dv.feedMic(ramp(480, 1)) === false, 'and audio passes again');
+
+    // Digital voice goes with the voice modes.
+    await dv.enable('RADEV2');
+    dv.onRigMode('LSB');
+    dv.onRigMode('FM');
+    check(dv.active(), 'it stays on across voice modes');
+    dv.onRigMode('CW');
+    check(!dv.active() && last('freedvStatus').enabled === false, 'the rig going to CW switches it off and says so');
+
+    // A stop that overtakes the start: the late modem is not adopted.
+    const n = out.msgs.length;
+    const starting = dv.enable('RADEV2');
+    dv.disable();
+    check((await starting) === false && !dv.active(), 'a start overtaken by a stop does not switch it on');
+    check(!out.msgs.slice(n).some((m) => m.type === 'freedvStatus' && m.enabled), '... and announces nothing');
+}
+
+// ---- Part 2: the real module ----------------------------------------------
+function readWav(file) {
+    const d = fs.readFileSync(file);
+    let pos = 12, rate = 0, ch = 1;
+    while (pos + 8 <= d.length) {
+        const id = d.toString('latin1', pos, pos + 4), len = d.readUInt32LE(pos + 4);
+        if (id === 'fmt ') { ch = d.readUInt16LE(pos + 10); rate = d.readUInt32LE(pos + 12); }
+        if (id === 'data') {
+            const n = Math.floor(Math.min(len, d.length - pos - 8) / (2 * ch));
+            const s = new Int16Array(n);
+            for (let i = 0; i < n; i++) s[i] = d.readInt16LE(pos + 8 + i * 2 * ch);
+            return { rate, samples: s };
+        }
+        pos += 8 + len + (len & 1);
+    }
+    throw new Error('no data chunk in ' + file);
+}
+function writeWav(file, rate, s) {
+    const h = Buffer.alloc(44);
+    h.write('RIFF', 0); h.writeUInt32LE(36 + s.length * 2, 4); h.write('WAVEfmt ', 8);
+    h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+    h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+    h.write('data', 36); h.writeUInt32LE(s.length * 2, 40);
+    fs.writeFileSync(file, Buffer.concat([h, Buffer.from(s.buffer, s.byteOffset, s.length * 2)]));
+}
+// Windowed-sinc rate change by a whole factor, up or down.
+function lowpassTaps(cutoff, n) {      // cutoff as a fraction of the sample rate
+    const t = new Float64Array(n);
+    const mid = (n - 1) / 2;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+        const x = i - mid;
+        const sinc = x === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * x) / (Math.PI * x);
+        t[i] = sinc * (0.42 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)) + 0.08 * Math.cos(4 * Math.PI * i / (n - 1)));
+        sum += t[i];
+    }
+    for (let i = 0; i < n; i++) t[i] /= sum;
+    return t;
+}
+function upsample(s, k) {
+    const taps = lowpassTaps(0.45 / k, 32 * k + 1), mid = (taps.length - 1) / 2;
+    const out = new Int16Array(s.length * k);
+    for (let o = 0; o < out.length; o++) {
+        let acc = 0;
+        // Input sample i sits at output position i * k.
+        const lo = Math.ceil((o - mid) / k), hi = Math.floor((o + mid) / k);
+        for (let i = Math.max(0, lo); i <= Math.min(s.length - 1, hi); i++) acc += s[i] * taps[o - i * k + mid];
+        out[o] = Math.max(-32768, Math.min(32767, Math.round(acc * k)));
+    }
+    return out;
+}
+function downsample(s, k) {
+    const taps = lowpassTaps(0.45 / k, 32 * k + 1), mid = (taps.length - 1) / 2;
+    const out = new Int16Array(Math.floor(s.length / k));
+    for (let o = 0; o < out.length; o++) {
+        let acc = 0;
+        const c = o * k;
+        for (let j = 0; j < taps.length; j++) {
+            const i = c + j - mid;
+            if (i >= 0 && i < s.length) acc += s[i] * taps[j];
+        }
+        out[o] = Math.max(-32768, Math.min(32767, Math.round(acc)));
+    }
+    return out;
+}
+function concat(parts) {
+    let n = 0;
+    for (const p of parts) n += p.length;
+    const out = new Int16Array(n);
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
+}
+
+async function realChecks(dir) {
+    console.log('real module (' + path.join(WASM, 'rade.mjs') + ')');
+    delete globalThis.DV_MODULE_URLS;
+    const RATE = 48000, CHUNK = RATE / 50;
+    const speech = readWav(path.join(dir, 'speech.wav'));
+    if (speech.rate !== 16000) throw new Error('speech.wav must be 16 kHz');
+    const mic = upsample(speech.samples, 3);
+    const report = { rate: RATE, speechSeconds: speech.samples.length / 16000 };
+
+    const dv = await createModem('RADEV2', RATE);
+    check(dv.speechRate === 16000 && dv.modemRate === 8000, 'RADE V2 opens: 16 kHz speech, 8 kHz modem', [dv.speechRate, dv.modemRate]);
+    const ev = { speech: [], tx: [], locks: [], ids: [], idStatus: [] };
+    let fedRx = 0, sync = false, snrSum = 0, snrN = 0, offMax = 0;
+    dv.addEventListener('rxSpeech', (e) => ev.speech.push(e.detail.samples));
+    dv.addEventListener('txReady', (e) => ev.tx.push(e.detail.samples));
+    dv.addEventListener('statsUpdate', (e) => {
+        const d = e.detail;
+        if (d.sync !== sync) { sync = d.sync; ev.locks.push({ t: fedRx / RATE, event: sync ? 'lock' : 'lost' }); }
+        if (d.sync) { snrSum += d.snr; snrN++; offMax = Math.max(offMax, Math.abs(d.freqOffset)); }
+    });
+    dv.addEventListener('rxCallsign', (e) => ev.ids.push({ t: fedRx / RATE, call: e.detail.callsign }));
+    dv.addEventListener('txIdStatus', (e) => ev.idStatus.push(e.detail.sent));
+
+    // The worker handles messages in order: a marker round trip (a setId)
+    // says everything sent before it has been dealt with.
+    const drain = async () => {
+        const n = ev.idStatus.length;
+        dv.setTxId(currentId, '');
+        await until(() => ev.idStatus.length > n, 600000, 'the worker to catch up');
+    };
+    let currentId = 'F/K1FM/P';
+
+    // TX: two overs, timed.
+    dv.setTxId(currentId, '');
+    const overs = [];
+    const tails = [];
+    const t0 = Date.now();
+    for (let over = 0; over < 2; over++) {
+        ev.tx.length = 0;
+        dv.beginOver();
+        for (let at = 0; at < mic.length; at += CHUNK) dv.processTx(mic.subarray(at, Math.min(mic.length, at + CHUNK)));
+        tails.push(await dv.endOver());
+        overs.push(concat(ev.tx));
+    }
+    report.txSecondsPerSecond = (Date.now() - t0) / 1000 / (2 * mic.length / RATE);
+    report.tailMs = tails;
+    report.txSeconds = overs.map((o) => o.length / RATE);
+    report.idSent = ev.idStatus[0];
+    check(tails[0] === 130 && tails[1] === 130, 'each over ends with the 130 ms end-of-over signal', tails);
+    // Whole 40 ms modem frames of the speech, plus the tail.
+    const want = Math.floor(speech.samples.length / 640) * 0.04 + 0.13;
+    check(overs.every((o) => Math.abs(o.length / RATE - want) < 0.05), 'the signal is as long as the speech in whole frames plus the tail', [report.txSeconds, want]);
+    check(ev.idStatus[0] === true, 'RADE V2 carries a callsign with /');
+    writeWav(path.join(dir, 'wasm_tx.wav'), RATE, overs[0]);
+    writeWav(path.join(dir, 'wasm_tx_8k.wav'), 8000, downsample(overs[0], 6));
+
+    currentId = 'K1FM-7';
+    await drain();
+    check(ev.idStatus[ev.idStatus.length - 1] === false, 'RADE V2 does not carry K1FM-7');
+    currentId = 'F/K1FM/P';
+
+    // RX of our own signal, timed: lock, the ID, speech of the right length.
+    const quiet = new Int16Array(RATE);         // a second of nothing after the signal
+    const rxRun = async (signal) => {
+        ev.speech.length = 0; ev.locks.length = 0; ev.ids.length = 0;
+        fedRx = 0; snrSum = 0; snrN = 0; offMax = 0;
+        dv.resetRx();
+        const all = concat([signal, quiet]);
+        const t = Date.now();
+        for (let at = 0; at < all.length; at += CHUNK) {
+            dv.processRx(all.subarray(at, Math.min(all.length, at + CHUNK)));
+            fedRx += CHUNK;
+            if ((at / CHUNK) % 50 === 49) await drain();    // events get the time they belong to, within a second
+        }
+        await drain();
+        return {
+            cpuPerSecond: (Date.now() - t) / 1000 / (all.length / RATE),
+            events: ev.locks.slice(), ids: ev.ids.slice(),
+            speechSeconds: concat(ev.speech).length / RATE,
+            snrDb: snrN ? snrSum / snrN : 0, offsetMaxHz: offMax, lockedAtEnd: sync,
+        };
+    };
+    const own = await rxRun(overs[0]);
+    report.rxOwn = own;
+    const locks = own.events.filter((e) => e.event === 'lock'), losts = own.events.filter((e) => e.event === 'lost');
+    check(locks.length === 1 && locks[0].t < 2 && losts.length === 1 && !own.lockedAtEnd, 'our own signal: one lock, held to the end of the over', own.events);
+    check(own.ids.length >= 1 && own.ids.every((i) => i.call === 'F/K1FM/P'), 'our own signal: the station ID is read', own.ids);
+    check(Math.abs(own.speechSeconds - speech.samples.length / 16000) < 0.8, 'our own signal: speech of the right length', own.speechSeconds);
+    check(own.offsetMaxHz < 2 && own.snrDb > 10, 'our own signal: on frequency and clean', [own.offsetMaxHz, own.snrDb]);
+
+    // RX of the reference transmitter's signal.
+    const refFile = path.join(dir, 'ref_tx.wav');
+    if (fs.existsSync(refFile)) {
+        const ref = readWav(refFile);
+        if (ref.rate !== 8000) throw new Error('ref_tx.wav must be 8 kHz');
+        const r = await rxRun(upsample(ref.samples, 6));
+        report.rxReference = r;
+        const l = r.events.filter((e) => e.event === 'lock'), g = r.events.filter((e) => e.event === 'lost');
+        check(l.length === 1 && l[0].t < 2 && g.length === 1 && !r.lockedAtEnd, 'the reference transmitter: one lock, held to the end', r.events);
+        check(Math.abs(r.speechSeconds - speech.samples.length / 16000) < 0.8, 'the reference transmitter: speech of the right length', r.speechSeconds);
+        check(r.offsetMaxHz < 2 && r.snrDb > 10, 'the reference transmitter: on frequency and clean', [r.offsetMaxHz, r.snrDb]);
+    }
+    dv.close();
+
+    const wasm = path.join(WASM, 'rade.wasm');
+    report.wasmBytes = fs.statSync(wasm).size;
+    console.log('REPORT ' + JSON.stringify(report));
+}
+
+try {
+    await hostChecks();
+    await sessionChecks();
+    const at = process.argv.indexOf('--real');
+    if (at > 0) await realChecks(process.argv[at + 1]);
+} catch (e) {
+    failed++;
+    console.log('  FAIL ' + (e && e.stack || e));
+}
+console.log(failed ? `${failed} check(s) failed` : 'all passed');
+process.exit(failed ? 1 : 0);

@@ -484,7 +484,7 @@ WS_COMMANDS = [
     "seatTake", "selectVFO", "sendCW", "setAfGain", "setAGC", "setAntenna", "setAttenuator", "setAutoNotch",
     "setBand", "setBreakIn", "setCompLevel", "setCompressor", "setCWMacros", "setCWSpeed", "setDigiActive",
     "setDtcsCode", "setDuplex", "setDuplexOffset", "setFilter", "setFilterShape", "setFilterWidth", "setFreeDV",
-    "setFreeDVMonitor", "setFreeDVTxGain", "setFrequency", "setMicGain", "setMode", "setMonitor", "setMonitorGain",
+    "setFreeDVMonitor", "setFrequency", "setMicGain", "setMode", "setMonitor", "setMonitorGain",
     "setNoiseBlanker", "setNoiseReduction", "setPBTInner", "setPBTOuter", "setPower", "setPreamp", "setPTT",
     "setReporter", "setRfGain", "setRfPower", "setScopeEdges", "setScopeMode", "setScopeRef", "setScopeSpeed",
     "setSpan", "setSplit", "setSquelch", "setStationCallsign", "setToneFreq", "setToneMode", "setTsqlFreq",

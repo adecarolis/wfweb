@@ -4,8 +4,8 @@
 //
 // Phase 1: in-memory CI-V state, raw audio across the bus, no modems.
 // Phase 2: synthetic S-meter from incoming bus peak.
-// Phase 3: RADE V1 modem wired in — TX-intercept on sendAudioFrame, RX-tee
-//          on _onAirRx. Direwolf/packet hooks land here next.
+// Phase 3: the digital voice modem (dv-session.js) wired in: mic frames
+//          are taken in sendAudioFrame, received audio in _onAirRx.
 
 (function (global) {
     'use strict';
@@ -170,17 +170,17 @@
             this._txMeterPeak = 0;
             this._sMeterTimer = null;
 
-            // RADE V1 voice modem state. Lazy-loaded — the WASM payload is
-            // ~10 MB and we only pull it down when the user picks RADE mode.
-            // While `txActive` is on, mic samples arriving via sendAudioFrame
-            // are diverted into modem.processTx instead of going raw to the
-            // bus; the modem's 'txReady' listener pushes the encoded modem
-            // audio to the bus instead.
-            this._rade = {
-                enabled: false, modem: null, modulePromise: null,
-                txActive: false, eooSent: false,
-                rxSpeechSeq: 0, callsign: null,
-            };
+            // Digital voice (dv-session.js), as in SerialRigTransport: the
+            // modem signal goes to the AirBus instead of the rig's USB
+            // output and received audio comes off the bus.
+            var dvSelf = this;
+            this._dvRxSeq = 0;
+            this._dv = new global.WfDvSession({
+                rate: 48000,
+                message: function (obj) { dvSelf._emit('message', obj); },
+                playRx: function (samples) { dvSelf._dvPlayRx(samples); },
+                sendTx: function (samples) { dvSelf._dvSendTx(samples); },
+            });
         }
 
         async connect() {
@@ -199,6 +199,7 @@
         async close() {
             if (!this._open) return;
             this._open = false;
+            this._dv.shutdown();
             if (this._sMeterTimer) { clearInterval(this._sMeterTimer); this._sMeterTimer = null; }
             if (this._bus) { this._bus.close(); this._bus = null; }
             this.dispatchEvent(new CustomEvent('close', { detail: { reason: 'user-close' } }));
@@ -312,19 +313,18 @@
                 case 'setPTT':
                     var ptt = !!obj.value;
                     // Mirror SerialRigTransport: COMP out for a digital over (#147).
-                    if (ptt && (obj.digital || (this._rade.enabled && this._rade.modem)))
+                    if (ptt && (obj.digital || this._dv.active()))
                         this._holdCompressor();
-                    if (this._rade.enabled && this._rade.modem) {
-                        // Mirror SerialRigTransport: on PTT-off ship the EOO
-                        // (carries the encoded callsign — receiver decodes it
-                        // after sync drops) before clearing transmitting.
+                    if (this._dv.active()) {
+                        // Mirror SerialRigTransport: the over begins and
+                        // ends with the key, and the unkey waits for the
+                        // mode's end-of-over signal.
                         if (ptt) {
-                            this._rade.txActive = true;
-                            this._rade.eooSent  = false;
+                            this._dv.keyDown();
                             this.state.transmitting = true;
                             this._emit('update', { transmitting: true });
                         } else {
-                            this._radePttOff();
+                            this._dvPttOff();
                         }
                         return;
                     }
@@ -402,23 +402,19 @@
                     // the local laptop mic via getUserMedia and ships 0x03
                     // frames to sendAudioFrame). Nothing to do here.
                     return;
-                case 'setRadeMode':
-                    if (obj.value) {
-                        var self = this;
-                        this._radeEnable().catch(function (err) {
-                            console.error('VirtualRigTransport: rade enable failed:', err);
-                            self._emit('message', { type: 'radeStatus', enabled: false, error: String(err) });
-                        });
+                case 'setFreeDV':
+                    if (obj.enabled) {
+                        this._dv.enable(obj.mode);
                     } else {
-                        this._radeDisable();
+                        if (this.state.transmitting && this._dv.active()) this._dvPttOff();
+                        this._dv.disable();
                     }
                     return;
-                case 'setRadeCallsign':
-                    this._rade.callsign = String(obj.value || '').toUpperCase().trim();
-                    if (this._rade.modem && this._rade.callsign) {
-                        try { this._rade.modem.setTxCallsign(this._rade.callsign); }
-                        catch (e) { console.warn('rade setTxCallsign:', e); }
-                    }
+                case 'setDvId':
+                    this._dv.setId(obj.call, obj.grid);
+                    return;
+                case 'setFreeDVMonitor':
+                    this._dv.setMonitor(obj.value);
                     return;
                 // Phase-3 stubs. Accepting them keeps the UI controls live;
                 // the modems hook in here later.
@@ -483,15 +479,10 @@
                 if (pv > this._txMeterPeak) this._txMeterPeak = pv;
             }
 
-            // RADE TX intercept: divert mic samples into the modem encoder.
-            // The modem will fire txReady with encoded audio that we ship to
-            // the bus — never push raw mic onto the bus while RADE TX is
-            // active, otherwise the receiver sees voice + modem layered.
-            if (this._rade.enabled && this._rade.txActive && this._rade.modem) {
-                try { this._rade.modem.processTx(src); }
-                catch (e) { console.warn('rade processTx:', e); }
-                return;
-            }
+            // Digital voice: an untagged frame is the microphone and the
+            // modem takes it (encoded during an over, dropped otherwise).
+            // The raw voice never goes on the bus while the mode is on.
+            if (!(view.getUint8(1) & 0x01) && this._dv.feedMic(src)) return;
 
             // Single-writer rule — same semantics as SerialRigTransport:
             // drop untagged (mic) frames while tagged modem audio flows.
@@ -525,14 +516,10 @@
                 if (v > this._sMeterPeak) this._sMeterPeak = v;
             }
 
-            // RADE RX tee: hand the same 48 kHz Int16 samples to the modem.
-            // While RADE is on, suppress raw 0x02 emit — speakers play the
-            // synthesized speech that comes back via 'rxSpeech' instead.
-            if (this._rade.enabled && this._rade.modem) {
-                try { this._rade.modem.processRx(samples); }
-                catch (e) { console.warn('rade processRx:', e); }
-                return;
-            }
+            // Digital voice: the modem decodes these samples and the page
+            // gets the speech (_dvPlayRx) in their place; with MON on it
+            // hears the modem signal as it is.
+            if (this._dv.feedRx(samples)) return;
 
             // Re-emit as a 0x02 frame so the SPA's existing audio path picks
             // it up (handleBinaryMessage → handleAudioData → AudioWorklet).
@@ -583,6 +570,10 @@
         _emit(type, fields) {
             var msg = Object.assign({ type: type }, fields);
             this.dispatchEvent(new CustomEvent('message', { detail: msg }));
+            // Digital voice goes with the voice modes: every mode change
+            // the page is told of passes here.
+            if (fields && typeof fields.mode === 'string' && (type === 'update' || type === 'status'))
+                this._dv.onRigMode(fields.mode);
         }
 
         _memToJson(m) {
@@ -617,6 +608,8 @@
                 connected: true,
                 hasMemoryMode: true, memGroups: 0, memStart: 1,
                 modes: DEFAULT_MODES,
+                // The digital voice modes this build has a modem for.
+                freedvModes: global.WfDvSession.MODES,
                 filters: DEFAULT_FILTERS,
                 spans: DEFAULT_SPANS,
                 preamps: DEFAULT_PREAMPS,
@@ -710,103 +703,47 @@
         }
 
         // ----------------------------------------------------------------
-        // RADE V1 (mirrors SerialRigTransport's _radeEnsureModem path, but
-        // routes TX out to the AirBus instead of the rig's USB output, and
-        // pulls RX off the bus instead of getUserMedia).
+        // Digital voice: where the modem (dv-session.js) meets the AirBus.
         // ----------------------------------------------------------------
 
-        async _radeEnsureModem() {
-            if (this._rade.modem) return this._rade.modem;
-            if (!this._rade.modulePromise) {
-                this._rade.modulePromise = import('/wasm/rade-modem.js');
+        // Decoded speech: a 0x02 frame, the page's own RX audio path.
+        _dvPlayRx(samples) {
+            if (!samples || !samples.length) return;
+            var buf = new ArrayBuffer(6 + samples.byteLength);
+            var view = new DataView(buf);
+            view.setUint8(0, 0x02);
+            view.setUint8(1, 0x00);
+            view.setUint16(2, (this._dvRxSeq++) & 0xFFFF, true);
+            view.setUint16(4, 0, true);
+            new Int16Array(buf, 6).set(samples);
+            this.dispatchEvent(new CustomEvent('binary', { detail: buf }));
+        }
+
+        // The modem signal goes on the air.  The bus takes ownership of the
+        // array it is given, and this one is ours alone.
+        _dvSendTx(samples) {
+            if (!samples || !samples.length || !this._bus) return;
+            for (var i = 0; i < samples.length; i++) {
+                var v = samples[i];
+                if (v < 0) v = -v;
+                if (v > this._txMeterPeak) this._txMeterPeak = v;
             }
-            var mod = await this._rade.modulePromise;
-            var modem = await mod.RadeModem.create();
-            modem.init(48000);
-            if (this._rade.callsign) modem.setTxCallsign(this._rade.callsign);
+            this._bus.tx(samples);
+        }
 
+        // PTT off during digital voice: the end-of-over signal goes on the
+        // bus first; the key stays down while it lasts (300 ms at least).
+        _dvPttOff() {
             var self = this;
-
-            // Decoded speech samples → re-emit as 0x02 frames so the SPA
-            // plays them through the existing speaker pipeline.
-            modem.addEventListener('rxSpeech', function (ev) {
-                var samples = ev.detail.samples;
-                if (!samples || !samples.length) return;
-                var buf = new ArrayBuffer(6 + samples.byteLength);
-                var view = new DataView(buf);
-                view.setUint8(0, 0x02);
-                view.setUint8(1, 0x00);
-                view.setUint16(2, (self._rade.rxSpeechSeq++) & 0xFFFF, true);
-                view.setUint16(4, 0, true);
-                new Int16Array(buf, 6).set(samples);
-                self.dispatchEvent(new CustomEvent('binary', { detail: buf }));
-            });
-
-            // Encoded modem audio → ship to the bus. This is the only TX path
-            // for RADE in virtual mode; sendAudioFrame's RADE intercept makes
-            // sure raw mic doesn't also leak onto the bus.
-            modem.addEventListener('txReady', function (ev) {
-                var samples = ev.detail.samples;
-                if (!samples || !samples.length || !self._bus) return;
-                var copy = new Int16Array(samples.length);
-                copy.set(samples);
-                self._bus.tx(copy);
-            });
-
-            modem.addEventListener('statsUpdate', function (ev) {
-                self._emit('message', {
-                    type: 'radeStats',
-                    snr: ev.detail.snr,
-                    sync: ev.detail.sync,
-                    freqOffset: ev.detail.freqOffset,
-                });
-            });
-            modem.addEventListener('rxCallsign', function (ev) {
-                self._emit('message', { type: 'radeCallsign', callsign: ev.detail.callsign });
-            });
-
-            this._rade.modem = modem;
-            return modem;
-        }
-
-        async _radeEnable() {
-            await this._radeEnsureModem();
-            this._rade.enabled = true;
-            this._emit('message', { type: 'radeStatus', enabled: true });
-        }
-
-        _radeDisable() {
-            if (!this._rade.enabled) return;
-            this._rade.enabled = false;
-            this._rade.txActive = false;
-            this._rade.eooSent  = false;
-            this._emit('message', { type: 'radeStatus', enabled: false });
-        }
-
-        // PTT-off path while RADE is live: ship the EOO frame (carries the
-        // encoded callsign — receiver decodes after sync drops), wait long
-        // enough for the buffered audio to play out, then clear transmitting.
-        _radePttOff() {
-            this._rade.txActive = false;
-            try {
-                if (!this._rade.eooSent && this._rade.modem) {
-                    var eoo = this._rade.modem.generateEooAudio();
-                    this._rade.eooSent = true;
-                    if (eoo && eoo.length && this._bus) {
-                        var copy = new Int16Array(eoo.length);
-                        copy.set(eoo);
-                        this._bus.tx(copy);
-                    }
-                }
-            } catch (e) { console.warn('rade EOO:', e); }
-            // Match RadeProcessor's 300 ms unkey delay so the EOO clears the
-            // bus before the receiver loses sync entirely.
-            var self = this;
-            setTimeout(function () {
+            var unkey = function () {
                 self.state.transmitting = false;
                 self._emit('update', { transmitting: false });
                 self._releaseCompressor();
-            }, 300);
+            };
+            this._dv.keyUp(0).then(function (waitMs) {
+                if (waitMs > 0) setTimeout(unkey, waitMs);
+                else unkey();
+            }, unkey);
         }
 
         // Same rule as SerialRigTransport._holdCompressor: SSB only, and an

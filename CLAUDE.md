@@ -6,8 +6,8 @@ The only user interface is web-based (browser). There is no desktop GUI.
 
 There are two builds, both browser-driven:
 - **Server** — Qt5 C++ binary built from `wfweb.pro`. Connects to the rig over
-  USB or LAN and exposes HTTP + WebSocket. Required for LAN rigs, classic
-  FreeDV, reporter spotting, and unattended deployments.
+  USB or LAN and exposes HTTP + WebSocket. Required for LAN rigs, reporter
+  spotting, and unattended deployments.
 - **Standalone** — pure-browser SPA, no C++ in the loop. Drives a USB Icom
   directly via Web Serial. Built by `tools/build-static.sh` into a static
   `dist/` directory (published to https://wfweb.k1fm.us by
@@ -69,10 +69,9 @@ Standalone build:
 | `ConsoleStatus` | Terminal status page (URLs, rig, ports) shown instead of the log on an interactive TTY; main thread |
 | `audioConverter` | Codec conversion (rig format <-> PCM) |
 | `icomUdpHandler` | LAN UDP transport (3 channels) |
-| `radeProcessor` | RADE V1 modem encode/decode (separate QThread) |
-| `freedvProcessor` | Classic FreeDV codec (700D/700E/1600, separate QThread) |
+| `DvModem` | Digital voice modem host: one mode's codec (`DvCodec`), resampling, its own QThread (RADE V2 today) |
 | `freedvReporter` | Socket.IO client for FreeDV Reporter (qso.freedv.org) |
-| `rade_text` | Self-contained RADE EOO callsign encoder/decoder (C) |
+| `resources/rade-text/` | FreeDV's `rade_text` (the callsign channel of RADE V2), vendored unchanged |
 | `direwolfProcessor` | Vendored Direwolf modem (300/1200/9600 baud, AFSK + G3RUH FSK) |
 | `ax25LinkProcessor` | AX.25 connected-mode link state machine (own dispatch thread for DLQ) |
 | `aprsProcessor` | APRS frame parser, station db, beacon scheduler (lives in webserver thread) |
@@ -610,8 +609,8 @@ needs a callsign; both are the admin's to set) rides on `AccessPrincipal`.
 holder's callsign while an `own` account holds the seat (`onAirHolder()`),
 else the configured station call `reporterCallsign`, which alone is
 persisted; with the seat off it is always the station call.
-`applyOnAirCall()` is the one place a change is applied (RADE
-`setTxCallsign`, the FreeDV / PSK reporters, `stationChanged`, the `onair`
+`applyOnAirCall()` is the one place a change is applied (the digital voice
+modem's `setTxId`, the FreeDV / PSK reporters, `stationChanged`, the `onair`
 audit line), called from `seatGive`, `seatFree`, `seatOnDisconnect`,
 `applyStationCallsign`, `refreshUserClients` (an account's role, callsign
 or `onAir` edited: its sockets get a new `access`, a holder left without a
@@ -1195,11 +1194,10 @@ Without a server, the browser does in JS / WASM what the Server does in Qt:
 | `cachingQueue` + `rigCommander`       | dedup FIFO + CI-V codec inside `serial-transport.js` and `civ/icom.js` |
 | serial port / `icomUdpHandler`        | `transport/serial-transport.js` (Web Serial) |
 | Per-rig `.rig` files in `rigs/`       | `civ/rig-caps.js` (generated from `rigs/*.rig` by `tools/extract-rig-caps.py`) |
-| `freedvProcessor` / `radeProcessor`   | `wasm/{rade,direwolf}.{mjs,wasm}` — committed in tree; rebuild only when WASM source changes via `tools/build-{rade,direwolf}-wasm.sh` (Emscripten) |
+| `DvModem` (digital voice) / `direwolfProcessor` | `wasm/{rade,direwolf}.{mjs,wasm}` — committed in tree; rebuild only when WASM source changes via `tools/build-{rade,direwolf}-wasm.sh` (Emscripten). `rade.wasm` is the server's own `DvEngine` + codec, see "Standalone" under Digital voice |
 | `aprsProcessor` / `ax25LinkProcessor` | Browser-side AX.25 stack in `resources/web-shared/packet.js` driving the Direwolf WASM modem |
 | SSTV gallery (`/api/v1/sstv/images`)  | `IdbStore` in `resources/web-shared/sstv-panel.js` (IndexedDB, this browser only); the codec `wasm/sstv.wasm` is browser-side in both builds |
 | `tools/virtualrig` (off-air loopback) | `resources/web-shared/airbus.js` + `transport/virtual-transport.js` (same-origin BroadcastChannel between two tabs at `/?virtual=1&id=N`) |
-| FreeDV 700D/700E/1600                 | _Server-only_ (no codec2 WASM port) |
 | PSK / FreeDV Reporter                 | _Server-only_ (disabled in Standalone UI) |
 
 `.github/workflows/pages.yml` builds the Standalone bundle on every push and publishes it to wfweb.k1fm.us. `tools/fingerprint-static.py` rewrites every local asset URL with `?v=<sha>` so a redeploy actually busts the Pages cache.
@@ -1316,7 +1314,9 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/web-standalone/civ/rig-caps.js` | Generated per-rig caps for Standalone |
 | `resources/web-standalone/transport/serial-transport.js` | Web Serial transport + dedup FIFO (Standalone) |
 | `resources/web-standalone/transport/virtual-transport.js` | Browser virtual-rig transport (Standalone) |
-| `resources/web-standalone/wasm/` | Committed RADE + Direwolf + JS8 WASM modems (used by both builds; standalone owns the dir, server aliases `wasm/js8.*` via web.qrc) |
+| `resources/web-standalone/wasm/` | Committed RADE V2 + Direwolf + JS8 WASM modems (used by both builds; standalone owns the dir, server aliases `wasm/js8.*` via web.qrc); `dv-modem.js` / `dv-modem-worker.js` host the digital voice module |
+| `resources/web-standalone/transport/dv-session.js` | Digital voice for both browser transports: the page's `setFreeDV` protocol around the WASM modem |
+| `include/dvengine.h` / `src/dvengine.cpp` | `DvEngine`: codec + resampling + station ID + the over, standard C++ only; the server's `DvModem` wraps it and `resources/dv-shim/` exports it to WebAssembly |
 | `resources/web-shared/transport/rig-transport.js` | Transport base class (both builds) |
 | `resources/web-shared/airbus.js` | Browser-side BroadcastChannel "air" for Standalone virtual rigs |
 | `resources/web-shared/packet.js` | Browser-side AX.25 / APRS / YAPP stack (both builds) |
@@ -1359,11 +1359,13 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `.github/workflows/pages.yml` | Publishes Standalone to wfweb.k1fm.us |
 | `resources/ft8ts/dist/ft8ts.mjs` | FT8/FT4 decoder module |
 | `resources/js8-src/` | Vendored JS8Call-improved subset — JS8 mode codec only, compiled to WASM (see `README-vendoring.md`) |
-| `src/radeprocessor.cpp` | RADE V1 modem processing |
-| `src/freedvprocessor.cpp` | Classic FreeDV codec processing |
+| `include/dvmodes.h` / `src/dvmodes.cpp` | The digital voice mode table (server); `resources/web-shared/dv-modes.js` is the pages' copy |
+| `include/dvcodec.h` / `src/radev2codec.cpp` | One mode's codec behind a plain C++ interface; RADE V2 on `rade_c` |
+| `include/dvmodem.h` / `src/dvmodem.cpp` | `DvModem`: hosts a codec, resamples, runs in its own thread |
+| `src/dvfile.cpp` | `wfweb --dv-file`: the modem on WAV files, for `tests/test_dv_interop.py` |
+| `resources/rade_c/` | Submodule `freedv/rade_c` (RADE V1 + V2 C library, builds its own Opus) |
+| `resources/rade-text/` | Vendored `rade_text` from `freedv/freedv-backend` (`README-vendoring.md`) |
 | `src/freedvreporter.cpp` | FreeDV Reporter Socket.IO client |
-| `src/rade_text.c` | RADE EOO text encoder/decoder (self-contained C) |
-| `include/rade_text.h` | RADE text public API |
 | `include/spotreporter.h` | Base class for reporter services |
 | `src/direwolfprocessor.cpp` | DireWolf modem wrapper (TX/RX audio plumbing, self-test) |
 | `src/ax25linkprocessor.cpp` | AX.25 connected-mode state machine wrapper |
@@ -1434,32 +1436,142 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 
 ---
 
-## FreeDV / RADE Architecture
+## Digital voice (RADE V2) Architecture
 
-### Processing Threads
-- `freedvProcessor` and `radeProcessor` each run in their own QThread
-- Cross-thread communication uses Qt signal/slot (queued connections)
-- For synchronous cross-thread fire-and-forget (e.g. PTT-off triggering an EOO),
-  use `BlockingQueuedConnection` so the caller waits for the slot to start
-  before returning — do NOT use `Q_RETURN_ARG`
+RADE V1 and the classic codec2 modes (700D / 700E / 1600) are gone, as in
+FreeDV 3.0; codec2 is no longer a dependency (#180, 2026-12-25). The
+WebSocket names kept their `freedv` / `rade` spelling (`setFreeDV {enabled,
+mode}`, `freedvStatus`, `freedvModes`, `radeCallsign`): only the mode ids
+changed.
 
-### RADE EOO Callsign Flow
-- **TX**: `prepareTxEooBits()` encodes callsign via `rade_text_generate_tx_string()` on first TX frame.
-  On PTT-off (`setPTT: false`), webserver invokes `RadeProcessor::sendEoo()` via
-  `BlockingQueuedConnection`. `sendEoo` calls `generateEooAudio()` and emits `txReady`,
-  which is routed by `onRadeTxReady` through the same TX path as voice frames —
-  USB-attached rigs (`freedvTxBuffer` → ALSA drain) and LAN-attached rigs
-  (`modemLanTxQueue` → the LAN pacer below) both work. Radio unkey is delayed
-  so the frame plays out: 300 ms on USB; on LAN what the pacer still holds +
-  its cushion + the frame (`RADE_EOO_MS`, 144) + 150 ms for the rig's buffer.
-  The EOO frame has a quiet 60 ms of its own (pilots, data slots, pilots): a
-  hole there in a capture is not a dropout.
-- **RX**: `rade_rx()` detects EOO → `rade_text_rx()` decodes → `rxCallsign` signal → webserver → browser
-- **Important**: The callsign arrives AFTER sync is lost (EOO is the last frame). Do not gate
-  reporter or UI updates on `freedvSync`.
+### One mode table
+- `Dv::find(id)` / `Dv::ids()` (`dvmodes.h`) on the server,
+  `WfDvModes` (`dv-modes.js`, loaded ahead of `urltune.js`) in the pages,
+  the recorder and urltune: id, label, a `short` name of at most four
+  characters for the phone's mode tile, reporter mode string, the fixed TX
+  gain, whether the receiver reports an offset / a tuning hint, whether the
+  ID carries a grid, the ADIF `logMode`. **Keep the two copies in step, and
+  never test for a mode by name** (`== "RADE"`): ask the table. `RADE` is an
+  alias of `RADEV2` for old links and settings.
+- The MODE grid's button reads **DIGI VOICE**, not DV: `DV` is the D-STAR
+  rig mode on the IC-705 / 9700 / 905. With one mode it toggles; with
+  several it opens a picker (`renderDvPicker`, `localStorage wfDvMode`).
+
+### Server
+- `DvCodec` (`dvcodec.h`) is one mode at its own rates, no Qt threads:
+  `RadeV2Codec` (`radev2codec.cpp`) is `rade_open(.., RADE_MODE_V2 | C
+  encoder | C decoder)`, 8 kHz modem / 16 kHz speech, 40 ms frames, the
+  receiver fed `{real, 0}` (no Hilbert transform), `rade_mistune()` as the
+  tuning hint. `rade_api.c` serves V1 and V2, so the V1 sources are compiled
+  too where RADE is linked statically (macOS, Windows); Linux links
+  `librade.so`.
+- `DvEngine` (`dvengine.h`) is the modem at the rig's audio rate: one
+  codec, the resampling to and from its two rates, the station ID, the
+  over's begin and end. **Standard C++ only, like `DvCodec`: no Qt in
+  `dvcodec.h`, `dvengine.*` or a codec's source**, because the Standalone
+  build compiles the same files to WebAssembly.
+- `DvModem` is the engine's place in the server, in its own QThread:
+  packets in and out, the log, `rxReady` / `txReady` / `statsUpdate(snr,
+  sync, offset, mistune)` / `rxCallsign(call, grid)` / `txIdStatus(sent)`.
+  `webServer` keeps one (`dvModem`, `dvThread`).
+- **The modem encodes the mic only between `beginOver()` and `endOver()`**,
+  which `setPTT` calls (the page, REST in open mode, rigctld). A key from
+  the rig's own PTT sends no modem signal. `endOver()` is invoked with
+  `BlockingQueuedConnection` (do NOT use `Q_RETURN_ARG`): it emits the
+  end-of-over frame through `txReady` and `tailMs()` then says how long it
+  was (RADE V2: 130 = the 120 ms frame + 10 ms that flush the resampler).
+  The unkey waits for it: USB `max(300, tail + 160)` ms; LAN what the pacer
+  still holds + its cushion + the tail + 150 ms for the rig's buffer.
+  `abortOver()` (TX inhibit, a vanished client) drops the over without it.
+- **Station ID**: FreeDV's `rade_text`, one symbol per modem frame all over
+  long (`rade_tx_set_data_symbol` / `rade_rx_get_data_symbol`), LDPC, a block
+  about every 4.5 s; the stream restarts at each over. Alphabet 0-9, A-Z and
+  `/`, up to 32 characters. A callsign outside it (`K1FM-7`) is **not sent
+  cut short**: an empty text goes out, `txIdStatus(false)` reaches the pages
+  as `freedvIdSent: false` and the indicator says `ID NOT SENT`. RADE V2
+  carries no grid. `applyOnAirCall` -> `setTxId`.
+- **RX**: the ID arrives during the over. `setDvRxStation` sends
+  `radeCallsign {callsign, grid}`; it is cleared when a new signal locks and
+  10 s after sync is lost. The EOO frame carries nothing in V2.
+- Kept from before: untagged 0x03 frames are the mic, `freedvTxBuffer` is
+  the USB drain, `modemLanTxQueue` the LAN pacer, the compressor / TBW hold,
+  the mod-level hold, the exclusion with packet.
+- **Rig audio below 16 kHz** gives the encoder speech limited to less than
+  it was trained on; at 8 kHz receivers report ends of over that are not
+  there, with the reference transmitter as much as with ours (2026-12-25).
+  `DvModem::init` logs a warning.
+
+### Standalone
+- The same engine as WebAssembly: `tools/build-rade-wasm.sh` compiles
+  `src/dvengine.cpp`, `src/radev2codec.cpp`, rade_c, `rade_text`, the speex
+  resampler and RADE's patched Opus with the C exports of
+  `resources/dv-shim/wfweb_dv_wasm.cpp` into `wasm/rade.{mjs,wasm}`
+  (committed; needs Emscripten and the submodule's native build, which
+  fetches and patches Opus). The signal path has no JavaScript of its own.
+- `wasm/dv-modem-worker.js` (module worker) owns the module, so a decoder
+  frame never stalls the page; `wasm/dv-modem.js` is its main-thread face
+  with `DvModem`'s surface (`processRx`, `beginOver`, `processTx`,
+  `endOver()` -> tail ms, `setTxId`; events `rxSpeech`, `txReady`,
+  `statsUpdate`, `rxCallsign`, `txIdStatus`). A call's audio that does not
+  fit the transfer buffer is collected in parts (`wfweb_dv_out_needed`).
+- `transport/dv-session.js` (`WfDvSession`) is what `webserver.cpp` does
+  around its modem, once for both transports: the page's protocol
+  (`setFreeDV {enabled, mode}`, `setDvId {call, grid}`, `setFreeDVMonitor`
+  in; `freedvStatus`, `dvStats`, `radeCallsign` out), the mode's `txGain`
+  (from `dv-modes.js`), MON, the station held until a new signal locks or
+  10 s after the signal went, the unkey delay `max(300, tail + pipeline)`.
+  The transports only hand it received audio, mic frames and the key
+  (`feedRx`, `feedMic`, `keyDown`, `keyUp`). **Do not put digital voice
+  logic back into `serial-transport.js` / `virtual-transport.js`**: the V1
+  code lived there twice and had drifted (no MON, no TX gain).
+- `tests/dv_modem_sim.mjs` (via `tests/test_dv_modem_sim.py`): the worker,
+  the host and the session under node around a stand-in codec
+  (`tests/dv_fake_module.mjs`), and with `--real` the real module back to
+  back with `wfweb --dv-file` and the reference programs.
+  `test_committed_module_is_the_rade_v2_build` fails while `rade.wasm` is
+  not the engine's build.
+
+### `--dv-file` and the interop tests
+- `wfweb --dv-file <mode> tx|rx <in.wav> <out.wav> [--call C] [--grid G]
+  [--rate R] [--overs N]` runs the real `DvModem` (resamplers included, 20 ms
+  chunks) on files and prints one JSON line (events `lock` / `lost` / `id`
+  with times, level, `tailMs`, `idSent`, offset, SNR). TX output is at the
+  modem rate and without the mode's `txGain`, so it compares with the
+  reference transmitter.
+- `tests/test_dv_interop.py` puts it back to back with `rade_tx_wav --v2` /
+  `rade_rx_wav --v2` from the submodule's own build
+  (`resources/rade_c/build/src`): both directions, level within 1 dB, the
+  tail, two overs, the ID with `/`, an ID that cannot be carried. **What is
+  tested is our plumbing on clean files**, not how the mode copies on a poor
+  channel (the owner's decision). Run it after any change to `dvmodem.*`,
+  `radev2codec.cpp` or the submodule pin.
+- Windows is compile-checked by CI only: `build.bat` / the CI job fetch and
+  patch Opus under MSYS2 (`make build_opus`), patch `rade_api.h` so
+  `RADE_STATIC` empties `RADE_EXPORT`, build Opus with MSVC, and
+  `wfweb.pro` compiles the RADE sources. Opus's include dirs must come
+  ahead of `rade_c/src` (both have a `kiss_fft.h`).
+
+### Pages (both forks identical)
+- `dvStart(id)` / `dvStop()` / `toggleFreeDV()`; `dvPrepareRig()` is the
+  one fork-specific function. `updateModeBtnLabel()` appends the mode's
+  label, its `short` name below 480 px (`dvNarrowTile`): "USB | RADE V2"
+  overflowed a 360 px top bar by 20 px.
+- A start is not instant in Standalone (the module is megabytes the first
+  time) and can fail: `dvStart` sets `dvStarting`, the indicator's place
+  says `RADE V2 STARTING` until the first `freedvStatus`, and one that
+  carries `error` with `enabled: false` shows `DIGI VOICE: <why>` for 8 s
+  and gives back the mod level held for the start. A press meanwhile calls
+  the start off. The worker refuses a module without the engine's exports
+  in words ("not a digital voice build"): a stale cached `rade.wasm`.
+- `scopeTuneStep()` is 10 Hz while digital voice is on (RADE V2 corrects
+  about +/-31 Hz); `dvMistuneText()` turns the hint into `TUNE UP` / `TUNE
+  DOWN`, flipped on LSB.
+- `defaultLogMode()` takes the table's `logMode` (`FREEDV` for RADE V2).
+- No ALC loop and no `setFreeDVTxGain` any more: that was the classic modes'.
 
 ### Modem audio to a LAN rig is paced (#158)
-- The encoders emit a whole modem frame at a time (RADE 120 ms, 700D 160 ms).
+- The encoders emit a whole modem frame at a time (RADE V1 120 ms, 700D 160 ms
+  when this was found; RADE V2 40 ms).
   Sent on as it came, that is a burst of nine UDP packets every 120 ms, and
   the IC-705 and IC-9700 keyed on it with **no modulation at all** while FT8,
   JS8 and TUNE worked on the same link (2026-11-19; reproduced on the
@@ -1487,9 +1599,11 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   not behind = more audio came in than real time. DM1FL's 0.9.6 log (#167,
   Windows 10) hit the 1 s cap two seconds into the first over with the mic
   arriving at real time; not reproduced on the operator's IC-705.
-- `tests/rade_lan_bench.py` (two-rig bench, by hand): a RADE over with real
-  speech as the mic, the modem signal whole at the other rig, the EOO
-  callsign decoded. The virtual rig takes TX audio in any shape, so the
+- `tests/rade_lan_bench.py` (two-rig bench, by hand, Linux only: the
+  virtual rig needs PulseAudio): a RADE V2 over with real speech as the mic,
+  the modem signal whole at the other rig, the streamed callsign decoded.
+  `tests/test_rade_lan_overs.py` runs five overs on the LAN mock and checks
+  the unkey delays and the pacer's summaries. The virtual rig takes TX audio in any shape, so the
   bench shows the paced audio is intact, not what a real rig does with a
   burst. With the pacer the operator's IC-705 makes power in RADE over
   LAN, at every setting of the MIC slider (2026-11-19, same evening; the
@@ -1497,9 +1611,9 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   level, which a LAN rig does not use). The IC-9700 of the report is not
   confirmed.
 
-### Mod level in FreeDV / RADE (#158)
-- RADE goes out at a fixed level (`RADE_TX_SCALE` x `RADE_TX_GAIN` on USB)
-  with no ALC loop, so the power depends on the rig's mod level; that used
+### Mod level in digital voice (#158)
+- RADE goes out at a fixed level (`DvMode::txGain`, applied in
+  `onDvTxReady`; V1 had `RADE_TX_SCALE` x `RADE_TX_GAIN`) with no ALC loop, so the power depends on the rig's mod level; that used
   to be wherever the voice MIC slider was, and at a low one the IC-7300
   keyed with next to no power. `toggleFreeDV` now holds it at
   `DIGI_MOD_LEVEL` like FT8, SSTV and RTTY (`freedvHoldModLevel`) and puts
@@ -1525,8 +1639,8 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   its three mod levels, so every set was refused, USB included (2.12).
 - So on a LAN rig FT8 / JS8 / SSTV / RTTY / FreeDV now put the LAN level at
   75 % while they are open and give the operator's back after. RADE goes
-  to a LAN rig at the same fixed level as on USB (`RADE_TX_GAIN` in the LAN
-  branch of `onRadeTxReady`); it used to go 8 dB hotter. RTTY over LAN has
+  to a LAN rig at the same fixed level as on USB (the mode's `txGain` in
+  `onDvTxReady`); V1 used to go 8 dB hotter. RTTY over LAN has
   no ALC loop and has not been measured.
 - **IC-705 LAN input, measured** (operator's rig keyed over the WebSocket
   with his word, 1 kHz tone, RF power at 21 % = 2 W, 2026-11-19). LAN level
@@ -1554,18 +1668,20 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 
 ### FreeDV Reporter
 - Socket.IO Engine.IO v4 client over QWebSocket → qso.freedv.org
-- Connects ONLY when FreeDV/RADE mode is active; disconnects on mode switch to SSB
+- Connects ONLY when digital voice is active; disconnects on mode switch to SSB
 - Reporter settings (callsign, grid, enabled) are saved regardless of mode
-- RADE mode reports as `"RADEV1"` to the reporter service
+- The mode string is the table's (`DvMode::reporterMode`, `"RADEV2"`)
+- `freq_change` carries `sideband` (`"USB"`, `"LSB"`, or `""` off SSB), as
+  the FreeDV 3.0 clients send it: `updateSideband()`, fed from the rig's mode
 
 ### Web UI Command Flow
 - `enableMic` — mic on/off (ALSA setup/teardown, DATA MOD switch)
-- `setPTT` — radio TX on/off (CI-V command). EOO generation happens here, NOT in enableMic
+- `setPTT` — radio TX on/off (CI-V command). The over begins and ends here (`beginOver` / `endOver`), NOT in enableMic
 - These are separate commands: mic stays enabled across PTT cycles
 
 ### Web UI Indicator Bar
-- FreeDV indicator spans use stable IDs (`freedvSyncEl`, `freedvSnrEl`, `freedvCallsign`, `freedvFoEl`)
-- The meters fast-path updates individual spans by ID — do NOT use `nth-child` selectors
+- FreeDV indicator spans use stable IDs (`freedvSyncEl`, `freedvSnrEl`, `freedvCallsign`, `freedvFoEl`, `freedvNoIdWarn`)
+- The meters fast-path (`freedvRefreshStats`) updates individual spans by ID — do NOT use `nth-child` selectors
   (the callsign span shifts all positions when present/absent)
 
 ---
@@ -1618,7 +1734,8 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
   - Packet: `Packet.state` — `visible`, `mode`, `activeTab`, `txBusy`,
     `txActiveUntilMs`, `frames`, `terminal.{activeSid,sessions,compose}`,
     `aprs.stations` — plus `#packetScopeCanvas`.
-  - FreeDV/RADE: `freedvEnabled`, `freedvModeName`, `freedvSync`, `freedvSNR`,
+  - Digital voice: `freedvEnabled`, `freedvModeName` (label and
+    `hasFreqOffset` through `WfDvModes`), `freedvSync`, `freedvSNR`,
     `freedvFreqOffset`, `radeRxCallsign`. The page keeps only the latest
     callsign, so the heard list and the one-minute timeline are built per
     recording; the callsign is logged when it appears, never gated on sync.

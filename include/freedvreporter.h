@@ -17,6 +17,8 @@ public:
     void connectToService() override;
     void disconnectFromService() override;
     void updateFrequency(quint64 hz) override;
+    // "USB", "LSB", or "" while the rig is on neither.
+    void updateSideband(const QString &sideband);
     void updateTx(const QString &mode, bool transmitting) override;
     void updateRxSpot(const QString &callsign, const QString &mode, int snr) override;
     void setMessage(const QString &message);
@@ -37,6 +39,7 @@ private:
     void sioEmit(const QString &event, const QJsonObject &data);
     void sioEmitNoPayload(const QString &event);
     void resendState();
+    void emitFreq();
     void scheduleReconnect();
     static QString reporterModeName(const QString &mode);
 
@@ -61,6 +64,7 @@ private:
     // Cached state for resend after reconnect
     quint64 lastFreq_ = 0;
     quint64 pendingFreq_ = 0;
+    QString sideband_;
     QString lastMode_;
     bool lastTx_ = false;
     QString lastMessage_;

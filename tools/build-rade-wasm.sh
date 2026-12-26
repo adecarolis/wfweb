@@ -1,72 +1,81 @@
 #!/bin/sh
-# Compile RADE V1 (radae_nopy) + LPCNet + FARGAN + speex resampler + rade_text
-# to a WASM ES module so the browser-only wfweb build can encode/decode RADE
-# voice without the C++ server in the loop.
+# Build the Standalone build's RADE V2 modem: the digital voice engine
+# (src/dvengine.cpp + src/radev2codec.cpp, the same sources the server
+# compiles), freedv/rade_c 2.x, FreeDV's rade_text, the speex resampler and
+# RADE's patched Opus (LPCNet, FARGAN, OSCE), as one WebAssembly ES module.
 #
-# Output: resources/web-standalone/wasm/rade.mjs + resources/web-standalone/wasm/rade.wasm
+# Output: resources/web-standalone/wasm/rade.mjs + rade.wasm (committed).
+# Loaded by resources/web-standalone/wasm/dv-modem-worker.js.
 #
-# Note: NOT SINGLE_FILE — the .wasm payload is ~15-25 MB once weights are
-# baked in. Keeping it as a separate file lets the browser cache it across
-# loads and lets us lazy-load only when the user picks RADE mode.
+# NOT SINGLE_FILE: the .wasm carries the model weights; as a file of its own
+# the browser caches it and it is fetched only when digital voice is first
+# switched on.
 #
-# Requires: emcc on PATH (any 3.x release).
+# Requires: emcc on PATH (Emscripten 3.1.25 or later), and the native build
+# of the submodule, which fetches and patches Opus:
+#   cmake -S resources/rade_c -B resources/rade_c/build -DCMAKE_BUILD_TYPE=Release
+#   cmake --build resources/rade_c/build
 #
-# Scope: rade modem (rade_api_nopy + rade_enc/dec + rade_dsp/ofdm/bpf/acq/tx/rx),
-# the LPCNet feature extractor (lpcnet_compute_single_frame_features), the
-# FARGAN vocoder (fargan_init/cont/synthesize), the speex resampler used by
-# RadeProcessor, and the self-contained rade_text encoder/decoder. Everything
-# else from Opus (silk/celt/etc.) tags along inside libopus.a but won't be
-# linked because nothing exported references it (LTO/dce strips it).
+# Everything of Opus that the modem does not call (SILK, CELT's codec, the
+# encoder) sits in libopus.a and is left out by the linker.
 
 set -e
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-RADAE_DIR="$REPO_ROOT/resources/radae_nopy"
-SRC="$RADAE_DIR/src"
-SHIM_DIR="$REPO_ROOT/resources/rade-shim"
-# Keep the WASM Opus build cache outside the submodule so it doesn't show
-# up as "untracked content" in the parent repo's git status.
+RADE_DIR="${RADE_DIR:-$REPO_ROOT/resources/rade_c}"
+SRC="$RADE_DIR/src"
+SHIM="$REPO_ROOT/resources/dv-shim/wfweb_dv_wasm.cpp"
+# The WASM build tree stays outside the submodule, or the parent repository
+# would report it as untracked content there.
 WASM_BUILD_DIR="$REPO_ROOT/build-wasm/rade"
-OPUS_NATIVE_SRC="$RADAE_DIR/build/build_opus-prefix/src/build_opus"
+OBJ_DIR="$WASM_BUILD_DIR/obj"
+OPUS_NATIVE_SRC="$RADE_DIR/build/build_opus-prefix/src/build_opus"
 OPUS_WASM_SRC="$WASM_BUILD_DIR/build_opus"
 OPUS_WASM_LIB="$OPUS_WASM_SRC/.libs/libopus.a"
 OUT_DIR="$REPO_ROOT/resources/web-standalone/wasm"
 OUT_MJS="$OUT_DIR/rade.mjs"
+JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+# Flags for Opus and for our own C / C++ alike.
+WASM_CFLAGS="${WASM_CFLAGS:--O3 -msimd128}"
 
 if ! command -v emcc >/dev/null 2>&1; then
-    echo "ERROR: emcc not on PATH — install Emscripten first." >&2
+    echo "ERROR: emcc not on PATH - install Emscripten first." >&2
     echo "  https://emscripten.org/docs/getting_started/downloads.html" >&2
     exit 1
 fi
-
+if [ ! -f "$SRC/rade_speech.h" ]; then
+    echo "ERROR: $RADE_DIR is not rade_c 2.x - run: git submodule update --init resources/rade_c" >&2
+    exit 1
+fi
 if [ ! -d "$OPUS_NATIVE_SRC" ]; then
     echo "ERROR: Opus source not found at $OPUS_NATIVE_SRC" >&2
-    echo "  Build the desktop wfweb first so CMake fetches+patches Opus:" >&2
-    echo "    cd $RADAE_DIR/build && cmake -DCMAKE_BUILD_TYPE=Release .. && make" >&2
+    echo "  Build the submodule natively first, so that CMake fetches and patches Opus:" >&2
+    echo "    cmake -S $RADE_DIR -B $RADE_DIR/build -DCMAKE_BUILD_TYPE=Release && cmake --build $RADE_DIR/build" >&2
     exit 1
 fi
 
-mkdir -p "$OUT_DIR" "$WASM_BUILD_DIR"
+mkdir -p "$OUT_DIR" "$WASM_BUILD_DIR" "$OBJ_DIR"
 
 # -----------------------------------------------------------------------------
-# Step 1: build libopus.a for WASM (one-shot, cached)
+# Step 1: libopus.a for WASM (cached; delete build-wasm/rade to redo it, as
+# after a change of the submodule pin or of WASM_CFLAGS)
 # -----------------------------------------------------------------------------
 if [ ! -f "$OPUS_WASM_LIB" ]; then
-    echo "==> Building Opus (with FARGAN/LPCNet) for WASM…"
+    echo "==> Building Opus (LPCNet, FARGAN, OSCE) for WASM"
     if [ ! -d "$OPUS_WASM_SRC" ]; then
-        echo "    copying patched Opus source tree…"
+        echo "    copying the patched Opus source tree"
         cp -a "$OPUS_NATIVE_SRC" "$OPUS_WASM_SRC"
-        # Wipe any native build artefacts that came along.
+        # The native build's objects came along.
         ( cd "$OPUS_WASM_SRC" && make distclean >/dev/null 2>&1 || true )
     fi
-
     cd "$OPUS_WASM_SRC"
     if [ ! -f Makefile ]; then
-        echo "    emconfigure ./configure …"
-        # --host=wasm32 tells autotools we are cross-compiling so it doesn't
-        # try to run the freshly-built wasm test binary on the host CPU.
+        # The flags of the submodule's own build (cmake/BuildOpus.cmake);
+        # --host says we cross-compile, so configure does not try to run
+        # what it builds; no assembly and no run-time CPU detection on wasm.
         emconfigure ./configure \
             --host=wasm32-unknown-emscripten \
+            --disable-maintainer-mode \
             --with-pic \
             --enable-osce \
             --enable-dred \
@@ -74,124 +83,79 @@ if [ ! -f "$OPUS_WASM_LIB" ]; then
             --disable-doc \
             --disable-extra-programs \
             --disable-asm \
-            --disable-rtcd
+            --disable-rtcd \
+            CFLAGS="$WASM_CFLAGS"
     fi
-    echo "    emmake make -j$(nproc) …"
-    emmake make -j"$(nproc)"
+    emmake make -j"$JOBS"
     cd "$REPO_ROOT"
 fi
-
 if [ ! -f "$OPUS_WASM_LIB" ]; then
-    echo "ERROR: Opus WASM build did not produce $OPUS_WASM_LIB" >&2
+    echo "ERROR: the Opus WASM build did not produce $OPUS_WASM_LIB" >&2
     exit 1
 fi
-
 ls -lh "$OPUS_WASM_LIB" | awk '{print "    libopus.a (wasm): "$5}'
 
 # -----------------------------------------------------------------------------
-# Step 2: compile RADE + speex + rade_text + wfweb shim into rade.mjs
+# Step 2: compile.  The library's sources are upstream's rade_objects list
+# (src/CMakeLists.txt), the one wfweb.pro compiles on macOS and Windows:
+# rade_api.c serves V1 and V2 from one context, so the V1 files are needed
+# to link although only V2 is opened.
 # -----------------------------------------------------------------------------
-RADE_SOURCES="
-    $SRC/rade_api_nopy.c
-    $SRC/rade_enc.c
-    $SRC/rade_dec.c
-    $SRC/rade_enc_data.c
-    $SRC/rade_dec_data.c
-    $SRC/rade_dsp.c
-    $SRC/rade_ofdm.c
-    $SRC/rade_bpf.c
-    $SRC/rade_acq.c
-    $SRC/rade_tx.c
-    $SRC/rade_rx.c
-    $SRC/kiss_fft.c
-    $SRC/kiss_fftr.c
+RADE_C="
+    rade_api.c rade_speech.c
+    rade_enc.c rade_dec.c rade_enc_data.c rade_dec_data.c
+    rade_dsp.c rade_ofdm.c rade_bpf.c rade_acq.c rade_tx.c rade_rx.c
+    rade_enc_v2.c rade_dec_v2.c rade_sync.c
+    rade_enc_v2_data.c rade_dec_v2_data.c rade_sync_data.c
+    rade_v2_ofdm.c rade_tx_v2.c rade_rx_v2.c
 "
+# Opus's internals ahead of the library's own directory, as in upstream's
+# build: both have a kiss_fft.h and Opus's headers need Opus's.
+RADE_INC="-I$OPUS_WASM_SRC/dnn -I$OPUS_WASM_SRC/celt -I$OPUS_WASM_SRC/include -I$OPUS_WASM_SRC -I$OPUS_WASM_SRC/silk -I$SRC"
 
-SPEEX_SOURCE="$REPO_ROOT/src/audio/resampler/resample.c"
+echo "==> Compiling rade_c"
+OBJS=""
+for f in $RADE_C; do
+    o="$OBJ_DIR/${f%.c}.o"
+    emcc $WASM_CFLAGS $RADE_INC -DIS_BUILDING_RADE_API=1 \
+        -Wno-unused-parameter -c "$SRC/$f" -o "$o"
+    OBJS="$OBJS $o"
+done
 
-WFWEB_SHIM="$SHIM_DIR/wfweb_rade_wasm.c"
-RADE_TEXT_SRC="$REPO_ROOT/src/rade_text.c"
+echo "==> Compiling the resampler, rade_text, the engine and the shim"
+emcc $WASM_CFLAGS -I"$REPO_ROOT/src/audio/resampler" \
+    -DOUTSIDE_SPEEX=1 -DRANDOM_PREFIX=wf -DFLOATING_POINT=1 -DEXPORT= \
+    -c "$REPO_ROOT/src/audio/resampler/resample.c" -o "$OBJ_DIR/resample.o"
+OBJS="$OBJS $OBJ_DIR/resample.o"
 
-# Symbols cwrap()'d from JS — keep them visible past dead-code-elim.
-EXPORTED_FUNCS='[
-  "_wfweb_rade_init",
-  "_wfweb_rade_close",
-  "_wfweb_rade_n_features_in_out",
-  "_wfweb_rade_n_tx_out",
-  "_wfweb_rade_n_tx_eoo_out",
-  "_wfweb_rade_n_eoo_bits",
-  "_wfweb_rade_nin",
-  "_wfweb_rade_nin_max",
-  "_wfweb_rade_lpcnet_frame_size",
-  "_wfweb_rade_nb_total_features",
-  "_wfweb_rade_nb_features",
-  "_wfweb_rade_extract_features",
-  "_wfweb_rade_tx",
-  "_wfweb_rade_tx_eoo",
-  "_wfweb_rade_rx",
-  "_wfweb_rade_sync",
-  "_wfweb_rade_freq_offset",
-  "_wfweb_rade_snr",
-  "_wfweb_rade_set_eoo_bits",
-  "_wfweb_rade_fargan_reset",
-  "_wfweb_rade_fargan_warmup",
-  "_wfweb_rade_fargan_synth",
-  "_wfweb_rade_text_create",
-  "_wfweb_rade_text_destroy",
-  "_wfweb_rade_text_encode",
-  "_wfweb_rade_text_decode",
-  "_wfweb_rade_resampler_init",
-  "_wfweb_rade_resampler_destroy",
-  "_wfweb_rade_resampler_process",
-  "_malloc",
-  "_free"
-]'
+CXX_INC="-I$REPO_ROOT/include -I$REPO_ROOT/src -I$REPO_ROOT/src/audio/resampler -I$REPO_ROOT/resources/rade-text -I$SRC"
+CXX_DEFS="-DOUTSIDE_SPEEX=1 -DRANDOM_PREFIX=wf"
+for f in \
+    "$REPO_ROOT/resources/rade-text/pipeline/rade_text.cpp" \
+    "$REPO_ROOT/src/dvengine.cpp" \
+    "$REPO_ROOT/src/radev2codec.cpp" \
+    "$SHIM"; do
+    o="$OBJ_DIR/$(basename "${f%.cpp}").o"
+    em++ $WASM_CFLAGS -std=c++17 -fno-exceptions -fno-rtti $CXX_INC $CXX_DEFS -c "$f" -o "$o"
+    OBJS="$OBJS $o"
+done
 
-EXPORTED_RUNTIME='[
-  "cwrap",
-  "ccall",
-  "HEAPU8",
-  "HEAP16",
-  "HEAP32",
-  "HEAPF32"
-]'
-
-OPUS_INC="$OPUS_WASM_SRC"
-OPUS_DNN_INC="$OPUS_WASM_SRC/dnn"
-OPUS_CELT_INC="$OPUS_WASM_SRC/celt"
-OPUS_INCLUDE_INC="$OPUS_WASM_SRC/include"
-
-emcc \
-    -O3 \
-    -I"$SRC" \
-    -I"$OPUS_INCLUDE_INC" \
-    -I"$OPUS_DNN_INC" \
-    -I"$OPUS_CELT_INC" \
-    -I"$OPUS_INC" \
-    -I"$REPO_ROOT/include" \
-    -I"$REPO_ROOT/src/audio/resampler" \
-    -DIS_BUILDING_RADE_API=1 \
-    -DRADE_PYTHON_FREE=1 \
-    -DOUTSIDE_SPEEX=1 \
-    -DRANDOM_PREFIX=wf \
-    -DFLOATING_POINT=1 \
-    -DEXPORT= \
-    -Wno-unused-parameter -Wno-implicit-function-declaration \
-    -Wno-incompatible-pointer-types \
+# -----------------------------------------------------------------------------
+# Step 3: link.  node is in ENVIRONMENT for tests/dv_modem_sim.mjs, which
+# runs the real worker and this module under node.
+# -----------------------------------------------------------------------------
+echo "==> Linking $OUT_MJS"
+em++ $WASM_CFLAGS \
     -s MODULARIZE=1 \
     -s EXPORT_ES6=1 \
-    -s ENVIRONMENT=web,worker \
+    -s ENVIRONMENT=web,worker,node \
     -s ALLOW_MEMORY_GROWTH=1 \
-    -s INITIAL_MEMORY=33554432 \
-    -s TOTAL_STACK=2097152 \
-    -s EXPORTED_FUNCTIONS="$EXPORTED_FUNCS" \
-    -s EXPORTED_RUNTIME_METHODS="$EXPORTED_RUNTIME" \
-    -msimd128 \
+    -s INITIAL_MEMORY=67108864 \
+    -s STACK_SIZE=4194304 \
+    -s EXPORTED_FUNCTIONS='["_malloc","_free"]' \
+    -s EXPORTED_RUNTIME_METHODS='["cwrap","HEAP16"]' \
     -o "$OUT_MJS" \
-    $RADE_SOURCES \
-    $SPEEX_SOURCE \
-    "$RADE_TEXT_SRC" \
-    "$WFWEB_SHIM" \
+    $OBJS \
     "$OPUS_WASM_LIB"
 
 echo
