@@ -534,6 +534,16 @@
     }
     function togglePtt() { if (S.tx || pttSentHere) unkey(); else key(); }
 
+    // Alt+Shift+X: back to receive from anywhere. It reaches the page from
+    // inside a text box, where a screen reader in focus mode keeps the first
+    // Escape for itself (NVDA, on a real FT-991A: the radio stayed on transmit
+    // until a second Escape). It stops only this page's own transmission, so
+    // it needs no seat. setTx says "Receiving" when the radio reports it.
+    function stopTx() {
+        if (S.tx || pttSentHere) unkey();
+        else announce('Nothing to stop. Receiving.', true);
+    }
+
     function setTx(tx) {
         if (tx === S.tx) return;
         S.tx = tx;
@@ -1010,6 +1020,7 @@
         else if (k === 'KeyS') announce(meterSentence());
         else if (k === 'KeyG') $('freqInput').focus();
         else if (k === 'KeyT') togglePtt();
+        else if (k === 'KeyX') stopTx();
         else if (k === 'ArrowUp') tune(1);
         else if (k === 'ArrowDown') tune(-1);
         else handled = false;

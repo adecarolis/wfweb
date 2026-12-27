@@ -52,7 +52,13 @@ chords and work anywhere on the page, also in a text box:
 | `Alt+Shift+G` | Go to the frequency box |
 | `Alt+Shift+Up` / `Down` | Tune one step |
 | `Alt+Shift+T` | Transmit, or back to receive |
+| `Alt+Shift+X` | Back to receive, also from inside a text box |
 | `Escape` | Back to receive |
+
+In a text box a screen reader keeps the first Escape for itself (NVDA leaves
+focus mode with it), so the radio stays on transmit until a second Escape.
+There, press Escape twice, or use `Alt+Shift+X` or `Alt+Shift+T`: Alt chords
+reach the page at once. Found on a real FT-991A with NVDA.
 
 Space and the arrow keys never key or tune the radio here, unlike the
 standard page; a focused button or list behaves as the screen reader expects.
@@ -82,7 +88,8 @@ it when somebody builds it here, by the rules below.
    and errors. Anything that updates many times a second (meters, the knob)
    is debounced or read on request.
 4. **Nothing transmits by accident.** Keying is the Transmit button or
-   `Alt+Shift+T`. Escape always unkeys. No plain key does anything.
+   `Alt+Shift+T`. Escape and `Alt+Shift+X` always unkey (in a text box,
+   Escape twice). No plain key does anything.
    Outside CW they refuse until receive audio and the microphone are on.
    In CW they key without either, since the radio's keyer makes the
    signal, and the page says "Transmitting, CW".

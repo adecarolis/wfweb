@@ -14,7 +14,7 @@
    - Real HTML controls only, each with a visible label. No canvas carries
      information that is not also text here.
    - Nothing transmits from a key that also does something else. PTT is the
-     Transmit button or Alt+Shift+T; Escape always unkeys.
+     Transmit button or Alt+Shift+T; Escape and Alt+Shift+X always unkey.
    - Announcements go through the two live regions at the bottom: #a11yPolite
      for news, #a11yAlert for transmit state and errors.
 -->
@@ -220,8 +220,12 @@ kbd { font: inherit; font-weight: 700; }
         <dt><kbd>Alt+Shift+Up arrow</kbd></dt><dd>Tune up one step</dd>
         <dt><kbd>Alt+Shift+Down arrow</kbd></dt><dd>Tune down one step</dd>
         <dt><kbd>Alt+Shift+T</kbd></dt><dd>Transmit, or back to receive</dd>
+        <dt><kbd>Alt+Shift+X</kbd></dt><dd>Back to receive, also from inside a text box</dd>
         <dt><kbd>Escape</kbd></dt><dd>Back to receive</dd>
     </dl>
+    <p class="note">In a text box a screen reader keeps the first Escape for itself
+       (NVDA leaves focus mode), so press Escape twice there, or use Alt+Shift+X
+       or Alt+Shift+T, which reach the page at once.</p>
 </section>
 </main>
 
