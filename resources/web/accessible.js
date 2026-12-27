@@ -106,21 +106,22 @@
     // Shared Station: the server refuses what this account or the seat does
     // not allow; saying so here, in words, is the difference between a
     // control that seems dead and one that explains itself.
+    // Why the server would refuse this command, for this account or without
+    // the seat; '' when it would not.
+    function refusal(cmd) {
+        if (!access.shared) return '';
+        if (access.denied[cmd]) return 'Your account cannot do that: ' + access.denied[cmd] + ' access is needed';
+        if (seat.enabled && !seat.mine && access.needsSeat[cmd])
+            return seat.holder ? seat.holder.name + ' has the seat. Use Ask for the seat, in the Seat section.'
+                               : 'Take the seat first, in the Seat section.';
+        return '';
+    }
     function send(obj) {
         if (!transport.isOpen()) { announce('Not connected to the server', true); return false; }
         var ownKeyUp = (obj.cmd === 'setPTT' && obj.value === false && pttSentHere) ||
                        (obj.cmd === 'enableMic' && obj.value === false);
-        if (access.shared && !ownKeyUp) {
-            if (access.denied[obj.cmd]) {
-                announce('Your account cannot do that: ' + access.denied[obj.cmd] + ' access is needed', true);
-                return false;
-            }
-            if (seat.enabled && !seat.mine && access.needsSeat[obj.cmd]) {
-                announce(seat.holder ? seat.holder.name + ' has the seat. Use Ask for the seat, in the Seat section.'
-                                     : 'Take the seat first, in the Seat section.', true);
-                return false;
-            }
-        }
+        var no = ownKeyUp ? '' : refusal(obj.cmd);
+        if (no) { announce(no, true); return false; }
         if (obj.cmd === 'setPTT') pttSentHere = obj.value === true;
         transport.sendCommand(obj);
         return true;
@@ -504,6 +505,10 @@
 
     function key() {
         if (S.tx || pttSentHere) return;
+        // Ahead of the audio checks: an account that may not transmit, or an
+        // operator without the seat, is not sent to switch the audio on first.
+        var no = refusal('setPTT');
+        if (no) { announce(no, true); return; }
         if (!isCw()) {
             if (S.audioAvailable && !S.audioOn) { announce('Turn on Receive audio first, in the Audio section.', true); return; }
             if (S.txAudioAvailable && window.isSecureContext && !micOn) { announce('Turn on the Microphone first, in the Audio section.', true); return; }
@@ -652,6 +657,9 @@
             return;
         }
         if (!S.txAudioAvailable) { announce('This server has no transmit audio to the radio', true); return; }
+        // Ahead of the browser's own question about the microphone.
+        var no = refusal('enableMic');
+        if (no) { announce(no, true); return; }
         micStarting = true;
         navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
         .then(function (stream) {
