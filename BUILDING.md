@@ -38,6 +38,18 @@ If you already cloned without `--recursive`:
 git submodule update --init
 ```
 
+A clone made before 0.9.8 needs one more step first. The RADE submodule kept
+its name and moved to a new address (`freedv/rade_c`), and git keeps the old
+one until told otherwise; the update then stops with "not our ref":
+
+```bash
+git submodule sync
+git submodule update --init
+```
+
+The old `resources/radae_nopy` directory stays behind, untracked, and can be
+deleted.
+
 ### Build
 
 RADE V2 first: the submodule's own build makes `librade.so` and the Opus
@@ -156,6 +168,9 @@ If you already cloned without `--recursive`:
 ```
 git submodule update --init
 ```
+
+In a clone made before 0.9.8, run `git submodule sync` first (the RADE
+submodule moved to a new address, see "Clone" under Linux).
 
 #### Sibling repositories
 
@@ -281,7 +296,9 @@ The build also requires these source trees cloned as sibling directories next to
 The `rade_c` submodule's build downloads Opus 1.6.1, patches it and builds it
 with LPCNet / FARGAN; `wfweb.pro` then compiles the RADE sources into the
 binary and links that Opus statically. qmake stops with the command to run if
-this step was skipped.
+this step was skipped. In a clone made before 0.9.8, run
+`git submodule sync` first (the RADE submodule moved to a new address, see
+"Clone" under Linux).
 
 ```bash
 git submodule update --init
