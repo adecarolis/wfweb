@@ -154,9 +154,13 @@ def test_the_choice_is_the_stations(station):
     a.send(cmd="setFreeDV", enabled=True, mode="RADEV2")
     b.dv(True, k, "RADE V2 on")
     until = time.monotonic() + 10
-    while not list(station.cache.rglob("rade2rx.bin")) and time.monotonic() < until:
+    # Logged once the receiver chosen is open.
+    while "DV: RADEV2 ready" not in station.log() and time.monotonic() < until:
         time.sleep(0.05)
-    assert list(station.cache.rglob("rade2rx.bin")), "RADE2-RX did not start"
+    assert "DV: RADEV2 ready" in station.log(), "RADE2-RX did not start"
+    # XDG_CACHE_HOME moves the cache directory on Linux only.
+    if sys.platform.startswith("linux"):
+        assert list(station.cache.rglob("rade2rx.bin")), "the weights are not where the receiver found them"
 
     # --- changed while it runs, from the other page ---------------------------
     for name in ("original", "rade2rx"):
