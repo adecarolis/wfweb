@@ -71,7 +71,7 @@ Values are polled every 500 ms; writes are POSTed immediately and the poll loop 
 - **TX bandwidth filter**. Each rig low-passes its outgoing audio with a 2nd-order Butterworth biquad tuned to the mode's nominal bandwidth (SSB 3.5 kHz, FM 12 kHz, CW/RTTY 500 Hz, AM/DV 5 kHz), so a USB rig can't dump 10 kHz of mic audio onto the bus.
 - **Per-link attenuation** (per-band). Default 0.1 linear (-20 dB). Symmetric — `A → B` and `B → A` share one value.
 - **Per-rig noise floor**. Additive white Gaussian noise at the configured RMS, mixed into every chunk delivered to that rig's client. Preserves a live noise floor even when nobody's transmitting.
-- **Receiver cadence**. Each rig emits a strict 20 ms chunk of PCM every 20 ms — real mixer audio when there is any, silence otherwise. This keeps the wfweb client's jitter buffer in one mode and prevents TX audio (e.g. RADE bursts) from interleaving with gaps.
+- **Receiver cadence**. Each rig emits a strict 20 ms chunk of PCM every 20 ms — real mixer audio when there is any, silence otherwise. This keeps the wfweb client's jitter buffer in one mode and prevents TX audio (e.g. digital voice) from interleaving with gaps.
 
 ## Configuration of the wfweb clients
 
@@ -81,14 +81,14 @@ Values are polled every 500 ms; writes are POSTed immediately and the poll loop 
 
 Opening two wfweb tabs in the **same browser profile** and enabling the mic on both will silently break TX audio for the first tab. Browsers share one capture session per device per profile — when the second tab acquires the mic, the first tab's `MediaStream` keeps running but delivers zero-filled buffers, so its UDP TX stream becomes permanent silence (TX s-meter blank, receiving rig hears nothing). Refreshing the broken tab does not recover it.
 
-Affects any mode that uses the browser mic: SSB voice, FreeDV voice modes (700D/700E/1600), RADE voice. **Not** affected: FT8/FT4, RADE EOO callsign, the TX tune tone — those synthesize audio in JS or on the server, so no `getUserMedia()` is called.
+Affects any mode that uses the browser mic: SSB voice, digital voice (RADE V2, Mondrian, NORA). **Not** affected: FT8/FT4, JTTY, the TX tune tone — those synthesize audio in JS or on the server, so no `getUserMedia()` is called.
 
 Workaround: put each wfweb in a separate browser profile, one in an incognito window, or use two different browsers (e.g. Chrome + Firefox).
 
 ## Debugging
 
 - **virtualrig log**: `.testrig/virtualrig.log` — CI-V traffic, PTT transitions, rig state, control-panel listen status.
-- **wfweb logs**: `.testrig/wfweb_i.log` — per-client TX/RX audio, FreeDV/RADE status.
+- **wfweb logs**: `.testrig/wfweb_i.log` — per-client TX/RX audio, digital voice status.
 - If `./scripts/testrig.sh up` reports `virtualrig exited immediately`, tail the log; most likely a port conflict from a stale run (`./scripts/testrig.sh down` first, then retry).
 - The control panel's build-stamp footer is the fastest way to tell if a browser tab is showing a stale UI from a cached response.
 

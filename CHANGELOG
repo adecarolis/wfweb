@@ -6,6 +6,65 @@ a built-in web interface. See https://gitlab.com/eliggett/wfview for the
 upstream wfview history.
 
 
+v0.9.8 (unreleased)
+-------------------
+
+Digital voice (both builds, #180):
+- RADE V2, the mode of FreeDV 3.x, on FreeDV's own C library. It replaces
+  RADE V1 and the classic modes (700D, 700E, 1600), which are gone, as
+  they are in FreeDV 3.0. RADE V1 and V2 cannot hear each other: a
+  station still on FreeDV 2.x needs to update.
+- Mondrian, Mondrian Lite, NORA V1 and NORA V2: four more neural voice
+  modes, by Pieter Ibelings N4IP, on his own libraries and weights.
+- One button for all of them, DIGI VOICE in the MODE grid.
+- RADE V2 can be heard with two receivers: RADE2-RX, also by N4IP, the
+  default, which locks on weaker signals and further off frequency, and
+  FreeDV's own (ORIGINAL), which takes much less processor. A press on
+  the receiver's name in the indicator changes it while you listen; what
+  you transmit is the same.
+- The other station's callsign now shows a few seconds into the over
+  instead of after it (NORA V2: as the over ends), with the grid in the
+  Mondrian and NORA modes. A callsign the mode cannot carry is said:
+  ID NOT SENT.
+- While the original receiver cannot lock, the indicator says which way
+  to tune, and the scope moves in 10 Hz steps with digital voice on.
+- Mondrian and NORA stations can appear on the live map at
+  hamdv.rfcake.com (server build, a switch of its own, off until you
+  tick it).
+- Tested between an IC-7300 and an IC-705, every mode both ways on the
+  server build (lowest power, dummy loads).
+- The modem signal is made only while wfweb keys the rig: the rig's own
+  PTT key sends none.
+- Old `?m=RADE` links open RADE V2; new: `RADEV2`, `MONDRIAN`,
+  `MONDRIANLITE`, `NORAV1`, `NORAV2`.
+
+JTTY (both builds, new):
+- The keyboard mode of WSJT-X 3.2 and later, from MODE > JTTY: every
+  station in the passband decoded at once, a row a message, with the
+  calls marked over their signals; type-ahead transmit, ten macro keys,
+  serial numbers, logging and the recorder's video view. The modem is
+  the OpenX6100 firmware's, by Kris SP2KMO. Tested on the bench; not
+  yet against WSJT-X or on the air.
+- `?m=JTTY` in the URL opens it.
+
+Windows launcher:
+- A Server options dialog covers the rest of the command line: rigctld,
+  Shared Station, remote logging, HTTPS certificate, data folders, LAN
+  ports, debug log. The choices are saved and applied on every start.
+- It no longer takes a Shared Station that refuses visitors for a server
+  that did not start.
+
+Server:
+- The browser no longer asks for a client certificate on PCs that have
+  one installed (Brian Haupt, #179).
+- The page connects through Cloudflare Tunnel with Access in front: a
+  WebSocket request arriving in two pieces was dropped.
+- The station grid keeps its six characters, so the reporters no longer
+  put the station at the centre of its square.
+- The rig server (`--no-web`) no longer crashes when it is stopped with a
+  client connected, nor on macOS as one connects.
+
+
 v0.9.7 (2026-12-08)
 --------------------
 

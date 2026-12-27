@@ -24,9 +24,11 @@ This README is the overview. The **[wiki](https://github.com/adecarolis/wfweb/wi
 
 **CW** — built-in decoder and keyer, ten labelled macro keys on F1-F10, break-in, a paddle through a MIDI controller or USB keyboard adapter, and one-click QSO logging.
 
-![RTTY bar — AFSK over in progress, macros and the passband tuning strip](rtty.png)
+![RTTY bar — a station decoded, with the macros and the passband tuning strip](rtty.png)
 
 **RTTY** — a neural decoder with a passband waterfall and one-click auto-tune; type-ahead AFSK transmit through the rig's data input, with macros.
+
+![JTTY bar — a contact under way, our own over going out character by character](jtty.png)
 
 **JTTY** — the keyboard mode of WSJT-X 3.2 and later: every station in the passband decoded at once, type-ahead transmit, macro keys.
 
@@ -37,6 +39,10 @@ This README is the overview. The **[wiki](https://github.com/adecarolis/wfweb/wi
 ![SSTV panel — a Martin 2 picture received, a Scottie 2 picture with a text overlay ready to send](sstv.png)
 
 **SSTV** — receive and send pictures in 18 modes, with a camera or file as the source, a text overlay, and a gallery every device sees.
+
+![Digital voice — RADE V2 locked on a station, with its callsign, SNR and the receiver in use](voice.png)
+
+**Digital voice** — RADE V2 (FreeDV), Mondrian and NORA: neural speech in an SSB channel, with the other station's callsign sent along.
 
 ![AX.25 packet — connected session with a BBS, YAPP file transfer available](packet.png)
 
@@ -108,7 +114,7 @@ wfweb ships in two flavours. Both run in the browser; they differ in what drives
 2. Open **[https://wfweb.k1fm.us](https://wfweb.k1fm.us)** in Chrome, Edge, or another Chromium-family browser (Brave, Arc, Opera).
 3. Press **PAIR USB RIG** on the start screen and pick the rig's USB serial port from the browser's picker. wfweb auto-probes baud rates and identifies the rig from its CI-V address.
 
-Frequency, mode, filter, audio, FT8/FT4, JS8, CW, RTTY, JTTY, SSTV, AX.25 packet, and RADE V2 digital voice all run in the browser. On later visits the button reads **CLICK TO START** and reconnects to the same port — no picker on return.
+Frequency, mode, filter, audio, FT8/FT4, JS8, CW, RTTY, JTTY, SSTV, the contest keyer, AX.25 packet, and digital voice (RADE V2, Mondrian, NORA) all run in the browser. On later visits the button reads **CLICK TO START** and reconnects to the same port — no picker on return.
 
 If you'd rather not depend on a third-party host, build the static bundle yourself and serve it from any HTTPS site — see [Self-hosting Standalone](#self-hosting-standalone) below.
 
@@ -229,8 +235,8 @@ Pre-built binaries are published on [GitHub Releases](../../releases):
 > picks the serial port or LAN rig, the audio device and the web port, starts
 > `wfweb.exe` with the matching command-line flags, shows its log and opens the
 > browser once the server answers. Its Server options dialog covers the rest
-(rigctld, Shared Station, remote logging, certificate, data folders), saved
-and applied on every start. `wfweb.exe` itself is unchanged: run it
+> (rigctld, Shared Station, remote logging, certificate, data folders), saved
+> and applied on every start. `wfweb.exe` itself is unchanged: run it
 > from a console with the flags below whenever you prefer. Details in
 > [`launcher/README.md`](launcher/README.md).
 
@@ -247,7 +253,7 @@ and applied on every start. `wfweb.exe` itself is unchanged: run it
 
 ---
 
-## FreeDV digital voice (RADE V2)
+## Digital voice — RADE V2, Mondrian and NORA
 
 wfweb has [FreeDV](https://freedv.org/) digital voice built in: press **DIGI VOICE** in the MODE grid, key up, and talk — no additional software on the client side. The mode is **RADE V2** (Radio Autoencoder), the mode of FreeDV 3.x: a neural speech codec and modem that puts good-quality voice in an SSB channel. wfweb uses FreeDV's own C library ([rade_c](https://github.com/freedv/rade_c)), so it works FreeDV 3.x stations and they work it.
 
@@ -494,7 +500,7 @@ The **REC** button in the top bar records what you hear, in either build. Pick a
   - **FT8/FT4:** with the DIGI panel open, the picture becomes the FT8 audio waterfall with its callsign labels, the band activity list, and your own QSO (messages to you, your transmissions, logged contacts).
   - **JS8:** with the JS8 panel open, the JS8 audio waterfall, the stations heard, and the message feed — messages to you and your own messages highlighted, with their send progress.
   - **Packet:** with the packet panel open, the modem spectrogram, the frame monitor, and either the terminal session as a conversation or the APRS stations heard, whichever tab you have selected.
-  - **FreeDV / RADE:** a panel under the waterfall with sync state, SNR, a one-minute timeline of received overs and your own transmissions, and the callsigns heard during the recording.
+  - **Digital voice:** a panel under the waterfall with sync state, SNR, a one-minute timeline of received overs and your own transmissions, and the callsigns heard during the recording.
 
 Recording happens entirely in the browser, so it stops if the tab is closed or the device sleeps, and the video frame rate drops while the tab is in the background. A video stops and saves itself after 30 minutes, an audio recording after 6 hours.
 

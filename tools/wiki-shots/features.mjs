@@ -34,8 +34,9 @@ const noise = (rig, rms) => fetch('http://127.0.0.1:5900/api/set', { method: 'PO
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = s => console.log(s);
 
-// A page on a rig: fresh storage, START pressed, audio flowing, back on 20 m USB.
-async function rig(url, { w = W, h = H, dpr = 2, call, grid, ls = {}, mobile = false } = {}) {
+// A page on a rig: fresh storage, START pressed, audio flowing, on `freq` in
+// USB: each picture is taken on a frequency its mode is really used on.
+async function rig(url, { w = W, h = H, dpr = 2, call, grid, ls = {}, mobile = false, freq = 14074000 } = {}) {
     const ctx = await br.newContext({ ignoreHTTPSErrors: true, viewport: { width: w, height: h }, deviceScaleFactor: dpr,
                                       isMobile: mobile, hasTouch: mobile, permissions: ['microphone'] });
     const p = await ctx.newPage();
@@ -53,8 +54,8 @@ async function rig(url, { w = W, h = H, dpr = 2, call, grid, ls = {}, mobile = f
     // FreeDV is the server's state and outlives a page: a shot starts without it.
     await p.evaluate(() => { if (window.freedvEnabled) send({ cmd: 'setFreeDV', enabled: false }); });
     await until(p, () => !window.freedvEnabled, null, 8000);
-    await p.evaluate(() => { send({ cmd: 'setFrequency', value: 14074000 }); if (window.currentMode !== 'USB') setMode('USB'); });
-    await p.waitForFunction(() => window.currentMode === 'USB' && Math.abs(window.currentFreq - 14074000) < 10, null, { timeout: 8000 });
+    await p.evaluate(f => { send({ cmd: 'setFrequency', value: f }); if (window.currentMode !== 'USB') setMode('USB'); }, freq);
+    await p.waitForFunction(f => window.currentMode === 'USB' && Math.abs(window.currentFreq - f) < 10, freq, { timeout: 8000 });
     if (call) await p.evaluate(c => window.App && App.callsign && App.callsign.set(c), call);
     await sleep(800);
     return p;
@@ -136,7 +137,7 @@ const SHOTS = {
     // while its answer goes out, the copy above and the keyed text below.
     async cw() {
         await noise(1, 5);
-        const [A, B] = await Promise.all([helper(URL_A, { call: CALL_A }), rig(URL_B, { call: CALL_B })]);
+        const [A, B] = await Promise.all([helper(URL_A, { freq: 14040000, call: CALL_A }), rig(URL_B, { freq: 14040000, call: CALL_B })]);
         // No stored macros: the bar shows its stock keys, with their labels.
         await B.evaluate(async () => { await fetch('/api/v1/cw/macros', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ macros: {}, labels: {} }) }); });
         await B.reload(); await B.click('#startBtn'); await until(B, () => window.audioEnabled === true && window.currentFreq > 0, null, 30000);
@@ -162,7 +163,7 @@ const SHOTS = {
     // RTTY: both bars open on AFSK; A sends a CQ from the compose line, B copies.
     async rtty() {
         await noise(1, 5);
-        const [A, B] = await Promise.all([helper(URL_A, { call: CALL_A }), rig(URL_B, { call: CALL_B })]);
+        const [A, B] = await Promise.all([helper(URL_A, { freq: 14085000, call: CALL_A }), rig(URL_B, { freq: 14085000, call: CALL_B })]);
         for (const p of [A, B]) {
             await p.evaluate(() => setMode('RTTY'));
             await until(p, () => window.RttyPanel && RttyPanel.visible() && RttyPanel.afsk() && window.currentMode === 'LSB', null, 15000);
@@ -186,7 +187,7 @@ const SHOTS = {
     // SSTV: A sends a picture in Robot 36, B decodes it into its gallery.
     async sstv() {
         await noise(1, 5);
-        const [A, B] = await Promise.all([helper(URL_A, { call: CALL_A }), rig(URL_B, { call: CALL_B })]);
+        const [A, B] = await Promise.all([helper(URL_A, { freq: 14230000, call: CALL_A }), rig(URL_B, { freq: 14230000, call: CALL_B })]);
         for (const p of [A, B]) {
             await p.evaluate(() => toggleSstvBar());
             await until(p, () => window.SstvPanel && SstvPanel.state.modes.length > 0, null, 20000);
@@ -240,7 +241,7 @@ const SHOTS = {
     // JS8: A sends K2DEF a directed message, B answers.
     async js8() {
         await noise(1, 5);
-        const [A, B] = await Promise.all([helper(URL_A, { call: CALL_A, grid: GRID_A }), rig(URL_B, { call: CALL_B, grid: GRID_B })]);
+        const [A, B] = await Promise.all([helper(URL_A, { freq: 14078000, call: CALL_A, grid: GRID_A }), rig(URL_B, { freq: 14078000, call: CALL_B, grid: GRID_B })]);
         for (const p of [A, B]) { await p.evaluate(() => toggleJs8Bar()); await until(p, () => js8MessengerVisible() && js8Diag().rxEnabled, null, 20000); }
         await sleep(2000);
         const say = async (p, to, text) => p.evaluate(([t, m]) => {
@@ -262,7 +263,7 @@ const SHOTS = {
     // beacons from A and C for B's station list and map.
     async packet() {
         await noise(1, 3);
-        const [A, B, C] = await Promise.all([helper(URL_A, { call: CALL_A }), rig(URL_B, { call: CALL_B }), helper(URL_C, { call: CALL_C })]);
+        const [A, B, C] = await Promise.all([helper(URL_A, { freq: 14105000, call: CALL_A }), rig(URL_B, { freq: 14105000, call: CALL_B }), helper(URL_C, { freq: 14105000, call: CALL_C })]);
         for (const p of [A, B, C]) {
             await p.evaluate(() => Packet.show()); await sleep(800);
             await p.evaluate(() => document.getElementById('packetMode1200').click());
@@ -365,27 +366,84 @@ const SHOTS = {
         await close(B);
     },
 
-    // FreeDV: RADE from A with a speech recording as the mic; B shows sync,
-    // SNR and, after the over, the callsign from the end-of-over frame.
-    async freedv() {
+    // Digital voice: A talks with a speech recording as the mic; B shows sync,
+    // SNR and the callsign, which comes a few seconds into the over.  RADE V2,
+    // then Mondrian (its ID carries the grid too), and the two mode lists.
+    async voice() {
         await noise(1, 5);
         const b64 = speech();
-        const [A, B] = await Promise.all([helper(URL_A, { call: CALL_A, grid: GRID_A }), rig(URL_B, { call: CALL_B, grid: GRID_B })]);
-        for (const p of [A, B]) { await p.evaluate(() => toggleFreeDV()); await until(p, () => window.freedvEnabled === true && window.freedvModeName === 'RADE', null, 15000); }
-        await sleep(2000);
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            const tx = talk(A, b64, 18);
-            const synced = await until(B, () => window.freedvSync === true, null, 16000).then(() => true, () => false);
-            if (synced) { await sleep(12000); if (await B.evaluate(() => window.freedvSync === true)) await shot(B, 'freedv-receiving'); }
-            await tx;
-            const call = await until(B, c => window.radeRxCallsign === c, CALL_A, 6000).then(() => true, () => false);
-            log('  attempt ' + attempt + ': sync ' + synced + ', callsign ' + call);
-            if (call) { await sleep(300); await shot(B, 'freedv-callsign'); break; }
+        const [A, B] = await Promise.all([helper(URL_A, { freq: 14236000, call: CALL_A, grid: GRID_A }), rig(URL_B, { freq: 14236000, call: CALL_B, grid: GRID_B })]);
+        const start = async id => {
+            for (const p of [A, B]) {
+                await p.evaluate(m => dvStart(m), id);
+                await until(p, m => window.freedvEnabled === true && window.freedvModeName === m, id, 30000);
+            }
             await sleep(3000);
-        }
-        for (const p of [A, B]) await p.evaluate(() => { if (window.freedvEnabled) toggleFreeDV(); });
+        };
+        const heard = async name => {
+            for (let attempt = 1; attempt <= 3; attempt++) {
+                const tx = talk(A, b64, 24);
+                const got = await until(B, c => window.freedvSync === true && window.radeRxCallsign === c, CALL_A, 21000).then(() => true, () => false);
+                log('  ' + name + ' attempt ' + attempt + ': sync and callsign ' + got);
+                if (got) { await sleep(2500); await shot(B, name); }
+                await tx;
+                if (got) return;
+                await sleep(3000);
+            }
+            throw new Error(name + ': never locked with a callsign');
+        };
+        await start('RADEV2');
+        await heard('voice-rade-v2');
+        await B.click('#freedvModeLink'); await sleep(600);
+        await crop(B, 'voice-modes', ['#modeGrid .ov-btn', '#modeGrid .back-btn'], 12);
+        await B.click('#modeGrid .ov-btn:has-text("Mondrian / NORA")'); await sleep(600);
+        await crop(B, 'voice-modes-n4ip', ['#modeGrid .ov-btn', '#modeGrid .back-btn'], 12);
+        await start('MONDRIAN');
+        await B.evaluate(() => setPanel('default'));
+        await heard('voice-mondrian');
+        for (const p of [A, B]) await p.evaluate(() => dvStop());
         await sleep(1000);
         await close(A, B);
+    },
+
+    // JTTY: C and A call CQ at two places in the passband, A works B; B's own
+    // over is on the air when the picture is taken.
+    async jtty() {
+        await noise(1, 5);
+        const [A, B, C] = await Promise.all([helper(URL_A, { freq: 14090000, call: CALL_A, ls: { wfJttyTxHz: '1000', wfJttyRxHz: '1000' } }), rig(URL_B, { freq: 14090000, call: CALL_B }),
+                                             helper(URL_C, { freq: 14090000, call: CALL_C, ls: { wfJttyTxHz: '2000', wfJttyRxHz: '2000' } })]);
+        for (const p of [A, B, C]) {
+            await p.evaluate(() => toggleJttyBar());
+            await until(p, () => JttyPanel.visible() && window.currentMode === 'USB' && JttyPanel.state.ready && JttyPanel.state.codec, null, 30000);
+        }
+        await sleep(1500);
+        const say = async (p, text) => {
+            await p.fill('#jttyInput', text); await p.click('#jttySendBtn');
+            await until(p, () => JttyPanel.state.txBusy, null, 5000); await until(p, () => !JttyPanel.state.txBusy, null, 90000);
+        };
+        const copied = (p, t) => until(p, x => document.getElementById('jttyText').textContent.replace(/\s+/g, ' ').includes(x), t, 60000);
+        // One after the other, and again if B missed it: a loaded bench drops audio.
+        const call = async (p, c) => {
+            for (let i = 1; ; i++) {
+                await say(p, 'CQ ' + c + ' CQ');
+                if (await until(B, x => document.getElementById('jttyText').textContent.replace(/\s+/g, ' ').includes('CQ ' + x + ' CQ'), c, 12000).then(() => true, () => false)) return;
+                if (i === 4) throw new Error('B never copied ' + c);
+                await B.click('#jttyClearBtn');
+            }
+        };
+        await call(C, CALL_C); await call(A, CALL_A);
+        log('  B copied both CQs');
+        await sleep(3000);
+        await B.dispatchEvent('#jttyText .jtty-callsign[data-call="' + CALL_A + '"]', 'pointerdown');
+        await say(B, CALL_A + ' DE ' + CALL_B + ' GM BOB UR 599');
+        await say(A, CALL_B + ' DE ' + CALL_A + ' TNX AL UR 599 IN BOSTON');
+        await copied(B, 'IN BOSTON');
+        await sleep(2000);
+        await B.fill('#jttyInput', 'R R FB COPY, 100W AND A DIPOLE HERE. TNX QSO 73'); await B.click('#jttySendBtn');
+        await sleep(9000);
+        await shot(B, 'jtty-screen');
+        await until(B, () => !JttyPanel.state.txBusy, null, 90000);
+        await close(A, B, C);
     },
 
     // The Standalone connect page (features.sh serves the bundle on 8765).

@@ -4,9 +4,9 @@
 #   tools/wiki-shots/features.sh <output dir> [shot ...]
 #
 # Starts its own three-rig virtual bench (scripts/testrig.sh) with empty
-# scratch logbooks, builds the Standalone bundle into a temp dir and serves it
+# scratch logbooks and SSTV galleries, builds the Standalone bundle into a temp dir and serves it
 # on port 8765, runs features.mjs, shrinks the pictures (ImageMagick), then
-# stops the bench and puts the previous scratch logbooks back.  Refuses to
+# stops the bench and puts the previous scratch data back.  Refuses to
 # run over a bench that is already up.
 # Never touches a real radio.  Rebuild ./wfweb first so the page is current.
 set -euo pipefail
@@ -22,14 +22,17 @@ if pgrep -x virtualrig >/dev/null; then
 fi
 
 tmp=$(mktemp -d)
-mkdir -p .testrig "$tmp/logbooks"
+mkdir -p .testrig "$tmp/logbooks" "$tmp/sstv"
 mv .testrig/logbook_*.adi "$tmp/logbooks/" 2>/dev/null || true
+mv .testrig/sstv_* "$tmp/sstv/" 2>/dev/null || true
 http=
 cleanup() {
     [[ -n "$http" ]] && kill "$http" 2>/dev/null || true
     scripts/testrig.sh down >/dev/null 2>&1 || true
     rm -f .testrig/logbook_*.adi
+    rm -rf .testrig/sstv_*
     mv "$tmp"/logbooks/* .testrig/ 2>/dev/null || true
+    mv "$tmp"/sstv/* .testrig/ 2>/dev/null || true
     rm -rf "$tmp"
 }
 trap cleanup EXIT

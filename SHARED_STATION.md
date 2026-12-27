@@ -189,8 +189,8 @@ to change). Every page follows: the CW macros' `[CALL]`, FT8 / FT4, JS8,
 RTTY, SSTV and packet all use the on-air call, the callsign fields are
 read-only for everyone but an admin, and the strip names the call
 (`SEAT yours · F/K1FM`, `SEAT op2 (F/K1FM)`). The server's own users of the
-callsign move with it: the RADE end-of-over callsign, the FreeDV and PSK
-reporters. A change of the on-air call is one `onair` line in the audit
+callsign move with it: the station ID of the digital voice modes, the FreeDV,
+hamdv and PSK reporters. A change of the on-air call is one `onair` line in the audit
 log. The station call in the settings file never changes because of it:
 an admin editing MY CALL while a guest has the seat edits the station
 call, and the guest stays on theirs.
