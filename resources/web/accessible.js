@@ -725,7 +725,10 @@
     // ------------------------------------------------------------------
     function renderConnection() {
         var t;
-        if (!S.connected) t = 'Not connected to the server. Trying again every few seconds.';
+        // The sign-in form holds the reconnect (scheduleReconnect): nothing
+        // is tried again until somebody signs in.
+        if (!S.connected) t = $('loginSection').hidden ? 'Not connected to the server. Trying again every few seconds.'
+                                                       : 'Not connected to the server. Sign in to connect.';
         else if (!S.rigUp) t = 'Connected to the server. The radio is not connected.';
         else if (!S.powerOn) t = 'Connected. The radio is switched off.';
         else t = 'Connected to ' + (S.model || 'the radio') + '.';
@@ -753,6 +756,7 @@
         $('loginReason').textContent = reason || 'This station asks you to sign in.';
         $('loginSetupNote').hidden = !authSetup;
         $('loginError').textContent = '';
+        renderConnection();
         $('loginUser').focus();
     }
     function hideLogin() {
@@ -760,6 +764,7 @@
         $('loginCancelBtn').hidden = true;
         $('loginPass').value = '';
         $('loginError').textContent = '';
+        renderConnection();
     }
     $('loginCancelBtn').addEventListener('click', function () {
         hideLogin();
