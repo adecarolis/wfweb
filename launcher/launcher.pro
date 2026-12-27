@@ -19,6 +19,11 @@ macx:CONFIG -= app_bundle
 
 DEFINES += QT_DEPRECATED_WARNINGS
 
+# The sources are UTF-8. Without this MSVC reads them in the system code
+# page, and a QStringLiteral with a dash or an ellipsis in it came out as
+# three wrong characters (the serial port list's "COM4 - Silicon Labs...").
+win32-msvc*:QMAKE_CXXFLAGS += /utf-8
+
 # Version from include/wfweb_version.h, the single source of truth.
 VERSION_LINES = $$cat($$PWD/../include/wfweb_version.h, lines)
 VERSION_LINE  = $$find(VERSION_LINES, "define WFWEB_VERSION ")

@@ -99,6 +99,12 @@ MainWindow::MainWindow(QWidget *parent)
     connect(&m_tail, &LogTail::line, this, &MainWindow::onLogLine);
     connect(&m_poller, &StatusPoller::listening, this, &MainWindow::onListening);
     connect(&m_poller, &StatusPoller::status, this, &MainWindow::onStatus);
+    connect(&m_poller, &StatusPoller::loginRequired, this, [this]() {
+        // Shared Station tells the rig's state only to an account.
+        m_rigConnected = false;
+        if (m_rigHint.isEmpty())
+            setRigStatus("shown on the web page after login (Shared Station)", true);
+    });
     connect(&m_poller, &StatusPoller::timedOut, this, &MainWindow::onProbeTimeout);
 
     setWebStatus("stopped", true);

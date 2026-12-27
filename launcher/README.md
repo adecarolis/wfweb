@@ -47,7 +47,9 @@ browser on it) and `-b` (not on Windows). Anything else still goes in
 - **Up via REST.** A failed port bind does not make the server exit, so the
   launcher polls `GET /api/v1/radio/info` on the REST port (web port + 1 with
   HTTPS, the web port itself without) until it answers, then keeps polling for
-  the rig model.
+  the rig model. A Shared Station that refuses visitors answers 401: the
+  launcher takes that as up as well, and says that the rig's state is shown
+  on the web page after login.
 - **Port already in use.** Before starting, the launcher connects to the web
   port. If something answers it looks up the listening process; when that is
   another `wfweb.exe` the dialog shows its command line and offers to stop it

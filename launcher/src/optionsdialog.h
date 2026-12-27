@@ -60,6 +60,7 @@ private:
 
     LaunchConfig m_cfg;
     QString m_logFile;
+    bool m_filling = false;   // toForm() is setting the controls
 
     QTabWidget *m_tabs = nullptr;
     QPlainTextEdit *m_preview = nullptr;

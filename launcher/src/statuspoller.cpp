@@ -61,12 +61,21 @@ void StatusPoller::onReply(QNetworkReply *reply, const QString &url)
     if (reply != m_inflight)
         return;
     m_inflight = nullptr;
-    if (reply->error() != QNetworkReply::NoError)
-        return;
-
+    // Under --shared with visitors refused the server answers 401 (403 for
+    // a role without the right) and a JSON error: it is up all the same, it
+    // only keeps the rig's state for whoever logs in. Taken for no answer,
+    // the launcher sat on "waiting for the API" and then said the port did
+    // not answer, with the web page working.
+    const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-    if (!doc.isObject() || !doc.object().contains(QStringLiteral("version")))
-        return;
+    const bool refused = (http == 401 || http == 403) && doc.isObject()
+                         && doc.object().contains(QStringLiteral("error"));
+    if (!refused) {
+        if (reply->error() != QNetworkReply::NoError)
+            return;
+        if (!doc.isObject() || !doc.object().contains(QStringLiteral("version")))
+            return;
+    }
 
     if (!m_listening) {
         m_listening = true;
@@ -75,5 +84,8 @@ void StatusPoller::onReply(QNetworkReply *reply, const QString &url)
         m_timer.start(pollIntervalMs);
         emit listening(m_https);
     }
-    emit status(doc.object());
+    if (refused)
+        emit loginRequired();
+    else
+        emit status(doc.object());
 }

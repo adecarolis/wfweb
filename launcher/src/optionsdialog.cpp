@@ -15,6 +15,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QResizeEvent>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QTabWidget>
@@ -33,6 +34,39 @@ QSpinBox *portSpin(QWidget *parent, int defaultPort)
     spin->setMinimumWidth(130);
     return spin;
 }
+
+// A grey note under a field. A word-wrapped QLabel's size hint is a guess
+// made before it knows its width (Qt aims at about four lines), so a form
+// row kept that height and left a gap above and below a note that fits on
+// one or two lines (Windows, at 100 % and 200 %). This one takes the height
+// its text needs at the width it was given.
+class NoteLabel : public QLabel
+{
+public:
+    NoteLabel(const QString &text, QWidget *parent) : QLabel(text, parent)
+    {
+        setWordWrap(true);
+        setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        setStyleSheet("color: #707070");
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QLabel::resizeEvent(event);
+        fit();
+    }
+
+private:
+    void fit()
+    {
+        if (width() <= 0)
+            return;
+        const int h = heightForWidth(width());
+        if (h > 0 && (minimumHeight() != h || maximumHeight() != h))
+            setFixedHeight(h);
+    }
+};
 
 QFormLayout *formIn(QWidget *page)
 {
@@ -88,6 +122,10 @@ OptionsDialog::OptionsDialog(const LaunchConfig &config, const QString &logFile,
 
     // Every control refreshes the preview and the enabling.
     const auto changed = [this]() {
+        // toForm() is filling the controls in: reading the form back now
+        // would take the ones it has not reached yet for the user's choice.
+        if (m_filling)
+            return;
         fromForm();
         updateEnabled();
         updatePreview();
@@ -329,10 +367,7 @@ QLineEdit *OptionsDialog::pathEdit(QWidget *parent, PathKind kind, const QString
 
 QLabel *OptionsDialog::note(const QString &text, QWidget *parent)
 {
-    auto *label = new QLabel(text, parent);
-    label->setWordWrap(true);
-    label->setStyleSheet("color: #707070");
-    return label;
+    return new NoteLabel(text, parent);
 }
 
 QString OptionsDialog::absolutePath(const QString &text)
@@ -348,6 +383,7 @@ QString OptionsDialog::absolutePath(const QString &text)
 
 void OptionsDialog::toForm()
 {
+    m_filling = true;
     m_settingsEdit->setText(m_cfg.settingsFile);
     m_debugCheck->setChecked(m_cfg.debugLog);
     m_extraEdit->setText(m_cfg.extraArguments);
@@ -376,6 +412,7 @@ void OptionsDialog::toForm()
     m_remoteLogGroup->button(int(m_cfg.remoteLog))->setChecked(true);
     m_remoteLogEdit->setText(m_cfg.remoteLogTarget);
     m_remoteLogDecodesCheck->setChecked(m_cfg.remoteLogDecodes);
+    m_filling = false;
 }
 
 void OptionsDialog::fromForm()

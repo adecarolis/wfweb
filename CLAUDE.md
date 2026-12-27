@@ -2866,8 +2866,27 @@ child. The contract it relies on, all verified against the server source:
   flag gets a field there and a row in `launcher/README.md`'s table**; not
   offered: `--no-web` (the launcher waits on the web server) and `-b`.
   `LogEvent::SetupCode` repeats the Shared Station setup code in the pane.
-  Only ever built on macOS / Linux here and looked at off-screen (a scratch
-  harness grabbing the widgets to PNG): not run on Windows yet.
+  Built with MSVC (no warning) and run on Windows 11 (2026-12-26), the
+  window driven through UI Automation at 200 % and at 100 % scaling: the
+  seven tabs without a scrolling tab bar, the three Browse pickers, the
+  preview with the LAN password masked, a certificate without its key
+  refused with the Web tab brought up, Restore Defaults, the choices kept
+  over a relaunch and the admin reset not; a start with `--rigctld-port`,
+  `-n`, `--shared --shared-dir` reached `wfweb.exe`, the setup code came
+  back as a launcher line, `--shared-reset-admin` went out on one start
+  only, Stop was clean. Four faults found there and fixed: Restore Defaults
+  reset only up to the first control that changed (**`toForm()` sets
+  `m_filling`, and the controls' change handler does nothing while it is
+  set**: it read the half-filled form back into the configuration); a
+  Shared Station that refuses visitors answers the readiness probe with 401,
+  so the launcher said "no answer on port" with the page working (see "Up
+  via REST"); the notes under the fields stood in rows of four lines' height
+  (`NoteLabel`: a word-wrapped QLabel's size hint is made before it knows
+  its width); and `launcher.pro` now passes `/utf-8`, without which MSVC
+  turned a dash or an ellipsis inside a `QStringLiteral` into three wrong
+  characters (the serial port list, the status line). Not seen: the
+  "ADMIN RECOVERY" line (no administrator existed), a real certificate, a
+  radio connected; the preview wraps at hyphens (`--lan-` / `pass`).
 - **Stop = `q` on stdin.** The keyboard thread (`src/keyboard.cpp`) reads
   stdin even on a pipe; `q` runs the full teardown. Closing stdin does *not*
   quit; `kill()` skips teardown. The launcher writes `q`, waits 10 s, then kills.
@@ -2878,7 +2897,10 @@ child. The contract it relies on, all verified against the server source:
   listening / serial / LAN log line, update the parser and `tests/launcher_test.cpp`.
 - **Up via REST.** A bind failure does not exit the server, so readiness is
   `GET /api/v1/radio/info` on `webPort+1` (HTTPS mode) or `webPort` (plain
-  HTTP fallback); whichever answers fixes the browser scheme.
+  HTTP fallback); whichever answers fixes the browser scheme. Under
+  `--shared` with visitors refused the answer is 401 and a JSON `error`:
+  `StatusPoller` takes that for "up" too and emits `loginRequired()` in
+  place of `status()` (the rig's state is for accounts).
 - **Windows only, under `#ifdef Q_OS_WIN`:** `CREATE_NO_WINDOW` for the child
   and a Job Object with kill-on-close, so the server dies with the launcher.
 - **Port conflicts** (`launcher/src/portowner.cpp`): the refusal dialog names the
