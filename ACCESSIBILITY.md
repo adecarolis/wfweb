@@ -7,10 +7,14 @@ screen reader (NVDA, JAWS, VoiceOver). It is served next to the standard page:
 
 The standard page begins with a link to it: the first thing a screen reader
 reads there and the first stop of the Tab key, on screen only while it has
-keyboard focus. Both pages can be open at once, on the same or on different
-computers, and drive the same radio: they share the server, the WebSocket,
-the commands and the audio. Nothing in the standard page changes for sighted
-operators.
+keyboard focus. With a screen reader, press Ctrl+Home and then Enter to follow
+it: the reader is already on the link when the page opens, so Tab moves past
+it to the start button (found with NVDA in Chrome). Without a screen reader,
+press Tab once and then Enter.
+
+Both pages can be open at once, on the same or on different computers, and
+drive the same radio: they share the server, the WebSocket, the commands and
+the audio. Nothing in the standard page changes for sighted operators.
 
 **This is a first version.** It has been checked by machine (see "Testing a
 change") and not yet by the operators it is for. If you use a screen reader,
