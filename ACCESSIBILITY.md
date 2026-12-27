@@ -5,10 +5,17 @@ screen reader (NVDA, JAWS, VoiceOver). It is served next to the standard page:
 
     https://<host>:8080/accessible.html
 
-The standard page's start screen links to it first in reading order. Both
-pages can be open at once, on the same or on different computers, and drive
-the same radio: they share the server, the WebSocket, the commands and the
-audio. Nothing in the standard page changes for sighted operators.
+The standard page begins with a link to it: the first thing a screen reader
+reads there and the first stop of the Tab key, on screen only while it has
+keyboard focus. Both pages can be open at once, on the same or on different
+computers, and drive the same radio: they share the server, the WebSocket,
+the commands and the audio. Nothing in the standard page changes for sighted
+operators.
+
+**This is a first version.** It has been checked by machine (see "Testing a
+change") and not yet by the operators it is for. If you use a screen reader,
+what you find is what the page needs most:
+[discussion #178](https://github.com/adecarolis/wfweb/discussions/178).
 
 ## What it does now
 
@@ -48,15 +55,17 @@ standard page; a focused button or list behaves as the screen reader expects.
 
 ## Not on this page yet
 
-The standard page's other features: FT8/FT4, JS8, CW keyer and decoder,
-RTTY, SSTV, packet, FreeDV and RADE, the contest keyer, memories, the
-logbook, band stacking, the scope, DSP (NB, NR, notch, AGC), preamp and
-attenuator, antenna, tuner, repeater tones and offset, filter width and PBT,
-compressor and monitor, recording, the station settings, Shared Station first-time setup and
-administration. The Standalone (browser-only) build has no accessible page
-yet either.
+The standard page's other features: FT8/FT4, JS8, JTTY, CW keyer and
+decoder, RTTY, SSTV, packet, digital voice (RADE V2, Mondrian, NORA), the
+contest keyer, memories, the logbook, band stacking, the scope, DSP (NB, NR,
+notch, AGC), preamp and attenuator, antenna, tuner, repeater tones and
+offset, filter width and PBT, compressor and monitor, recording, the station
+settings, Shared Station first-time setup, schedule and administration. The
+Standalone (browser-only) build has no accessible page yet either.
 
-`tests/a11y_parity_gaps.txt` is the exact list, kept by the parity check below.
+The page is not kept in step with the standard page feature by feature, and
+no test asks it to be: this list is what it leaves out. A feature comes off
+it when somebody builds it here, by the rules below.
 
 ## Rules for this page
 
@@ -70,32 +79,31 @@ yet either.
    is debounced or read on request.
 4. **Nothing transmits by accident.** Keying is the Transmit button or
    `Alt+Shift+T`. Escape always unkeys. No plain key does anything.
-5. **Same protocol as index.html.** The page sends the same commands and
-   reads the same messages. When a handler here follows one in index.html,
-   the comment names it.
+5. **A client of the server's protocol, not a port of index.html.** The page
+   sends the server's commands, reads its messages and uses the modules in
+   `resources/web-shared/` (the transport, `rx-jitter.js`). It does not copy
+   logic out of `index.html`: a feature whose logic lives inside that page is
+   moved to `web-shared` first, in a change of its own, and then both pages
+   use it. Every command the page sends must be one the server handles
+   (`tests/test_accessible_commands.py`).
 6. **Plain words.** "Take the seat first" rather than a code or an icon name.
-
-## Keeping up with new features
-
-`tests/a11y_parity.py` reads index.html's `handleMessage()` and the commands
-it sends, and checks which of them the accessible page uses. The ones it
-does not are listed in `tests/a11y_parity_gaps.txt`. The check
-(`tests/test_a11y_parity.py`, or `python3 tests/a11y_parity.py`) fails
-when index.html gains a message or command that is in neither, so a new
-feature is not missed:
-
-- add it to `accessible.js` (and its controls to `accessible.html`), or
-- run `python3 tests/a11y_parity.py --update` to list it as a known gap,
-  and add it to "Not on this page yet" above.
-
-It also says when a listed gap is covered and can come off the list.
 
 ## Testing a change
 
-- Run `scripts/testrig.sh up 1` and open `https://127.0.0.1:9080/accessible.html`
-  for a radio without a radio.
+- `python3 -m pytest tests/test_accessible_page.py tests/test_accessible_commands.py`
+  (needs the built server, node, playwright-core and a Chromium; skipped
+  without them). `tests/accessible_browser.mjs` operates the page from the
+  keyboard on an open server, a Shared Station and a station with visitors,
+  all on mock radios, and checks what the live regions say, what is sent to
+  the server, that plain keys send nothing, that every control has a name in
+  the browser's accessibility tree, and axe-core's rules (WCAG 2 A / AA) in
+  each state. Add to it with the feature. `tests/test_start_screen.py` has
+  the link from the standard page.
+- That catches missing labels, contrast, a control that says one thing and
+  sends another. It does not say whether the page makes sense spoken: only a
+  screen reader does, and best of all a blind operator using it.
 - Try the change with a screen reader: NVDA with Firefox or Chrome on
   Windows, VoiceOver with Safari on a Mac. Move by headings (`H`), by form
   controls (`F`), and listen to what is spoken by itself.
-- An automated check (axe-core) catches missing labels and contrast, but not
-  whether the page makes sense spoken. Blind operators testing it does.
+- For a radio without a radio, run `scripts/testrig.sh up 1` and open
+  `https://127.0.0.1:9080/accessible.html`.

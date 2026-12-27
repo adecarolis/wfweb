@@ -1266,20 +1266,25 @@ presses `#startBtn`. Test: `tests/test_start_screen.py`
 (`start_screen_browser.mjs`, the server page on the IC-7300 mock).
 
 ### Accessible page (`accessible.html`, `accessible.js`)
-A second page on the server build for screen reader users (ACCESSIBILITY.md),
-served at `/accessible.html` and linked first from the start screen. It uses
-the same transport, commands, messages, `rx-jitter.js` and TX audio frames as
-index.html, with plain labelled HTML controls and two live regions
-(`announce()`). It has no single-key shortcuts: `Alt+Shift` chords only, and
-Escape unkeys. index.html is not changed by it.
-- **When you add a WebSocket message or command to index.html**, either handle
-  it in `accessible.js` too, or run `python3 tests/a11y_parity.py --update` and
-  add the feature to "Not on this page yet" in ACCESSIBILITY.md.
-  `tests/test_a11y_parity.py` fails on a message or command that is in neither.
-- When a message's fields change, change the matching case in `accessible.js`
-  (same `case` names as `handleMessage()`).
-- Nothing on that page may key the radio but the Transmit button and
-  `Alt+Shift+T`.
+A second page on the Server build for screen reader users (ACCESSIBILITY.md,
+discussion #178, by Brian Haupt KF0SMF): plain labelled HTML controls, a
+heading per section, two live regions (`announce()`), `Alt+Shift` chords
+only. **It is a client of the server's protocol, not a port of
+`index.html`**: it uses the transport, the commands and messages, and
+`web-shared` modules (`rx-jitter.js`); logic that lives inside `index.html`
+moves to `web-shared` first, in a change of its own. It is not kept in
+parity with the standard page and no test asks for it ("Not on this page
+yet" in ACCESSIBILITY.md is the list). Nothing there keys the radio but the
+Transmit button and `Alt+Shift+T`; Escape unkeys; no plain key acts. The
+way in is `#a11ySkip`, the first element of the standard page (`.wf-skip-link`
+in `theme.css`, on screen only with keyboard focus, above the start and
+login sheets; the start screen's key handler lets Enter through on it).
+Tests: `tests/test_accessible_page.py` (`accessible_browser.mjs`: open
+server, Shared Station, visitors, on mocks; live regions, what is sent, the
+accessibility tree, axe-core pinned in `~/.cache/wfweb-tests/axe`),
+`tests/test_accessible_commands.py` (every command it sends is handled and
+in `access.cpp`'s tables), the skip link in `tests/test_start_screen.py`.
+**Not proven**: no screen reader user has tried it.
 
 ### Touch operating controls (#144)
 Phones and touch tablets only, gated on `(pointer: coarse)` in CSS and
