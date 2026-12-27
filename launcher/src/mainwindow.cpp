@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "optionsdialog.h"
 #include "portowner.h"
 #include "buildinfo.h"
 
@@ -12,7 +13,6 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QGridLayout>
@@ -209,12 +209,11 @@ void MainWindow::buildUi()
     m_nameEdit = new QLineEdit(m_serverGroup);
     m_nameEdit->setPlaceholderText("rig model");
     m_nameEdit->setToolTip("Shown in the web UI top bar and browser tab instead of the rig model (-n).");
-    m_settingsEdit = new QLineEdit(m_serverGroup);
-    m_settingsEdit->setPlaceholderText("default location");
-    m_settingsEdit->setToolTip("Optional: wfweb's own settings file (-s). Leave empty to keep using its default location.");
-    m_browseButton = new QPushButton("Browse…", m_serverGroup);
-    m_extraEdit = new QLineEdit(m_serverGroup);
-    m_extraEdit->setPlaceholderText("anything else from wfweb --help, e.g. --rigctld-port 4532");
+    m_optionSummaryLabel = new QLabel(m_serverGroup);
+    m_optionSummaryLabel->setWordWrap(true);
+    m_optionsButton = new QPushButton("Server options…", m_serverGroup);
+    m_optionsButton->setToolTip("Settings file, rigctld, Shared Station, remote logging, HTTPS certificate, "
+                                "data folders and the rest of what wfweb --help offers.");
     m_startOnOpenCheck = new QCheckBox("Start the server when the launcher opens", m_serverGroup);
     m_openBrowserCheck = new QCheckBox("Open the browser once it is up", m_serverGroup);
     m_autostartCheck = new QCheckBox("Start the launcher with Windows, in the tray", m_serverGroup);
@@ -225,12 +224,9 @@ void MainWindow::buildUi()
     srv->addWidget(new QLabel("Name tag", m_serverGroup), row, 2);
     srv->addWidget(m_nameEdit, row, 3);
     ++row;
-    srv->addWidget(new QLabel("Settings file", m_serverGroup), row, 0);
-    srv->addWidget(m_settingsEdit, row, 1, 1, 3);
-    srv->addWidget(m_browseButton, row, 4);
-    ++row;
-    srv->addWidget(new QLabel("Extra arguments", m_serverGroup), row, 0);
-    srv->addWidget(m_extraEdit, row, 1, 1, 4);
+    srv->addWidget(new QLabel("Options", m_serverGroup), row, 0);
+    srv->addWidget(m_optionSummaryLabel, row, 1, 1, 3);
+    srv->addWidget(m_optionsButton, row, 4);
     ++row;
     auto *checks = new QHBoxLayout;
     checks->addWidget(m_startOnOpenCheck);
@@ -305,7 +301,7 @@ void MainWindow::buildUi()
     });
     connect(m_serialCombo, &RefreshingComboBox::aboutToShowPopup, this, &MainWindow::refreshSerialPorts);
     connect(m_audioCombo, &RefreshingComboBox::aboutToShowPopup, this, &MainWindow::refreshAudioDevices);
-    connect(m_browseButton, &QPushButton::clicked, this, &MainWindow::browseSettingsFile);
+    connect(m_optionsButton, &QPushButton::clicked, this, &MainWindow::openOptions);
     connect(m_autostartCheck, &QCheckBox::toggled, this, &MainWindow::setAutostart);
     connect(m_startStopButton, &QPushButton::clicked, this, &MainWindow::onStartStop);
     connect(m_openBrowserButton, &QPushButton::clicked, this, &MainWindow::openBrowser);
@@ -370,8 +366,7 @@ void MainWindow::applyConfigToForm()
     m_noAutoConnectCheck->setChecked(m_cfg.noAutoConnect);
     m_portSpin->setValue(m_cfg.webPort);
     m_nameEdit->setText(m_cfg.nameTag);
-    m_settingsEdit->setText(m_cfg.settingsFile);
-    m_extraEdit->setText(m_cfg.extraArguments);
+    updateOptionSummary();
     m_startOnOpenCheck->setChecked(m_cfg.startServerOnOpen);
     m_openBrowserCheck->setChecked(m_cfg.openBrowserOnStart);
     m_autostartCheck->setChecked(autostartEnabled());
@@ -392,13 +387,7 @@ void MainWindow::applyFormToConfig()
     m_cfg.noAutoConnect = m_noAutoConnectCheck->isChecked();
     m_cfg.webPort = m_portSpin->value();
     m_cfg.nameTag = m_nameEdit->text().trimmed();
-    const QString settings = m_settingsEdit->text().trimmed();
-    // The server resolves -s against its working directory; hand it an
-    // absolute path so the file is where the user expects.
-    m_cfg.settingsFile = settings.isEmpty()
-        ? QString()
-        : QDir::toNativeSeparators(QFileInfo(settings).absoluteFilePath());
-    m_cfg.extraArguments = m_extraEdit->text();
+    // The rest of the server options live in m_cfg, edited by OptionsDialog.
     m_cfg.startServerOnOpen = m_startOnOpenCheck->isChecked();
     m_cfg.openBrowserOnStart = m_openBrowserCheck->isChecked();
 }
@@ -493,9 +482,10 @@ void MainWindow::startServer()
     applyFormToConfig();
     saveConfig();
 
-    if (m_cfg.transport == LaunchConfig::Lan && m_cfg.lanHost.isEmpty()) {
+    const QStringList problems = m_cfg.problems();
+    if (!problems.isEmpty()) {
         showAndRaise();
-        QMessageBox::warning(this, "wfweb", "Enter the radio's LAN address first.");
+        QMessageBox::warning(this, "wfweb", problems.join("\n\n"));
         return;
     }
     if (!QFileInfo::exists(m_exePath)) {
@@ -520,6 +510,11 @@ void MainWindow::startServer()
 
     const QStringList args = m_cfg.toArguments(QDir::toNativeSeparators(m_logPath));
     m_server.start(m_exePath, args);
+    // The admin reset is for this start alone.
+    if (m_cfg.sharedResetAdminOnce) {
+        m_cfg.sharedResetAdminOnce = false;
+        updateOptionSummary();
+    }
     appendLauncherLine(QStringLiteral("Starting: %1").arg(m_server.commandLine()));
     m_tail.follow(m_logPath);
     m_poller.begin(m_cfg.restProbeUrls());
@@ -573,17 +568,29 @@ void MainWindow::copyUrl()
         QApplication::clipboard()->setText(m_url);
 }
 
-void MainWindow::browseSettingsFile()
+void MainWindow::openOptions()
 {
-    const QString current = m_settingsEdit->text().trimmed();
-    const QString startDir = current.isEmpty()
-        ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-        : QFileInfo(current).absolutePath();
-    const QString file = QFileDialog::getSaveFileName(this, "wfweb settings file", startDir,
-                                                      "Settings (*.ini);;All files (*)", nullptr,
-                                                      QFileDialog::DontConfirmOverwrite);
-    if (!file.isEmpty())
-        m_settingsEdit->setText(QDir::toNativeSeparators(file));
+    if (m_server.state() != ServerProcess::Stopped)
+        return;
+    // The dialog previews the whole command line and enables the LAN ports
+    // by the transport, so it gets the form as it stands.
+    applyFormToConfig();
+    OptionsDialog dialog(m_cfg, QDir::toNativeSeparators(m_logPath), this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    m_cfg = dialog.config();
+    saveConfig();
+    updateOptionSummary();
+}
+
+void MainWindow::updateOptionSummary()
+{
+    QStringList parts = m_cfg.optionSummary();
+    if (m_cfg.shared && m_cfg.sharedResetAdminOnce)
+        parts << "admin reset at the next start";
+    m_optionSummaryLabel->setText(parts.isEmpty()
+        ? QStringLiteral("<span style=\"color:%1\">wfweb's defaults</span>").arg(kColorMuted)
+        : escaped(parts.join(", ")));
 }
 
 void MainWindow::openLogFolder()
@@ -779,6 +786,11 @@ void MainWindow::onLogLine(const QString &text)
         break;
     case LogEvent::LanFailed:
         setRigHint(QStringLiteral("LAN: %1").arg(e.detail), false);
+        break;
+    case LogEvent::SetupCode:
+        appendLauncherLine(e.recovery
+            ? QStringLiteral("Admin reset: open the web page and enter setup code %1 with the account to reset, or a new admin name.").arg(e.detail)
+            : QStringLiteral("Shared Station has no administrator yet: open the web page and enter setup code %1 to create one.").arg(e.detail));
         break;
     case LogEvent::Plain:
     case LogEvent::AudioWarning:

@@ -228,7 +228,9 @@ Pre-built binaries are published on [GitHub Releases](../../releases):
 > **Windows:** unzip and run `wfweb-launcher.exe`. It is a small window that
 > picks the serial port or LAN rig, the audio device and the web port, starts
 > `wfweb.exe` with the matching command-line flags, shows its log and opens the
-> browser once the server answers. `wfweb.exe` itself is unchanged: run it
+> browser once the server answers. Its Server options dialog covers the rest
+(rigctld, Shared Station, remote logging, certificate, data folders), saved
+and applied on every start. `wfweb.exe` itself is unchanged: run it
 > from a console with the flags below whenever you prefer. Details in
 > [`launcher/README.md`](launcher/README.md).
 

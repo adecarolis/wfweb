@@ -54,6 +54,7 @@ SOURCES += \
     src/portowner.cpp \
     src/serverprocess.cpp \
     src/statuspoller.cpp \
+    src/optionsdialog.cpp \
     src/mainwindow.cpp
 
 HEADERS += \
@@ -63,4 +64,5 @@ HEADERS += \
     src/portowner.h \
     src/serverprocess.h \
     src/statuspoller.h \
+    src/optionsdialog.h \
     src/mainwindow.h

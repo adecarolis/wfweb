@@ -2850,6 +2850,24 @@ child. The contract it relies on, all verified against the server source:
 - **Flags model.** Fields live in `QSettings("wfweb", "launcher")` and become
   CLI flags on every start (`LaunchConfig::toArguments`). The server never
   persists CLI overrides, so its own settings are untouched.
+- **Server options dialog** (#173, `launcher/src/optionsdialog.cpp`): the
+  main window keeps the rig connection, web port and name tag; "Server
+  options…" opens a tabbed dialog for the rest of `wfweb --help` (settings
+  file, `-d`, audio system, LAN ports, `--cert/--key`, rigctld, the data
+  folders, Shared Station, remote log, extra arguments) with a live preview
+  of the command line. It edits a copy of `LaunchConfig`; everything that
+  decides (flags, `problems()` / `optionProblems()`, `optionSummary()`,
+  `resetServerOptions()`, `displayLine()` with the LAN password masked)
+  is in `launchconfig.cpp` and unit-tested, the dialog only moves values.
+  Options the server's settings also hold are `Tri` (`FromSettings` adds
+  no flag). `-d` goes ahead of `-l`: the server takes the argument after
+  `-d` as its file unless it starts with a dash. `--shared-reset-admin` is
+  `sharedResetAdminOnce`: one start, never saved or loaded. **A new server
+  flag gets a field there and a row in `launcher/README.md`'s table**; not
+  offered: `--no-web` (the launcher waits on the web server) and `-b`.
+  `LogEvent::SetupCode` repeats the Shared Station setup code in the pane.
+  Only ever built on macOS / Linux here and looked at off-screen (a scratch
+  harness grabbing the widgets to PNG): not run on Windows yet.
 - **Stop = `q` on stdin.** The keyboard thread (`src/keyboard.cpp`) reads
   stdin even on a pipe; `q` runs the full teardown. Closing stdin does *not*
   quit; `kill()` skips teardown. The launcher writes `q`, waits 10 s, then kills.
