@@ -12,8 +12,7 @@ TEMPLATE = app
 
 CONFIG += console
 macx:CONFIG -= app_bundle
-macx:CONFIG += c++17
-win32:CONFIG += c++17
+CONFIG += c++17
 
 # WFWEB_VERSION lives in include/wfweb_version.h so header-dep tracking
 # forces a rebuild of every consumer on bump. Do NOT add a -D for it here.
@@ -178,74 +177,216 @@ INSTALLS += systemduser
 linux:LIBS += -L./ -lopus
 macx:LIBS += -framework CoreAudio -framework CoreFoundation -lpthread -lopus -lssl -lcrypto
 
-# RADE V1 (radae_nopy) support.
-# Auto-detects the radae_nopy submodule; override with RADAE_DIR env var or qmake arg.
-# Build radae_nopy first:
-#   Linux/macOS: cd resources/radae_nopy/build && cmake -DCMAKE_BUILD_TYPE=Release .. && make
-#   Windows:     build custom Opus with cmake (see BUILDING-WINDOWS.md)
-isEmpty(RADAE_DIR): RADAE_DIR = $$(RADAE_DIR)
-isEmpty(RADAE_DIR): exists($$PWD/resources/radae_nopy/src/rade_api.h): RADAE_DIR = $$PWD/resources/radae_nopy
-isEmpty(RADAE_DIR): error("RADE submodule not found — clone radae_nopy into resources/radae_nopy")
-isEmpty(RADAE_BUILD): RADAE_BUILD = $$RADAE_DIR/build
-# Check for built artifacts (platform-specific paths)
-OPUS_AUTOTOOLS = $$RADAE_BUILD/build_opus-prefix/src/build_opus/.libs/libopus.a
-OPUS_MSVC_LIB = $$RADAE_BUILD/opus_msvc_build/Release/opus.lib
-!exists($$RADAE_BUILD/src/librade.so):!exists($$RADAE_BUILD/src/librade.dylib):!exists($$OPUS_AUTOTOOLS):!exists($$OPUS_MSVC_LIB) {
-    error("RADE submodule not built — run: cd $$RADAE_DIR/build && cmake -DCMAKE_BUILD_TYPE=Release .. && make")
-}
-INCLUDEPATH += $$RADAE_DIR/src
-# Custom Opus headers (LPCNet/FARGAN) from the CMake ExternalProject
-OPUS_SRC = $$RADAE_BUILD/build_opus-prefix/src/build_opus
-INCLUDEPATH += $$OPUS_SRC/dnn $$OPUS_SRC/celt $$OPUS_SRC/include $$OPUS_SRC
+# RADE V2 (freedv/rade_c), the digital voice mode of FreeDV 3.x.  Mandatory.
+# The submodule lives in resources/rade_c; override with RADE_DIR (env var or
+# qmake arg).  Build it first, which also builds the Opus it needs (LPCNet /
+# FARGAN, a patched 1.6.1) and the reference tools the tests use:
+#   Linux/macOS: cmake -S resources/rade_c -B resources/rade_c/build -DCMAKE_BUILD_TYPE=Release
+#                cmake --build resources/rade_c/build
+#   Windows:     build.bat builds the custom Opus with MSVC
+isEmpty(RADE_DIR): RADE_DIR = $$(RADE_DIR)
+isEmpty(RADE_DIR): exists($$PWD/resources/rade_c/src/rade_api.h): RADE_DIR = $$PWD/resources/rade_c
+isEmpty(RADE_DIR): error("RADE submodule not found - run: git submodule update --init resources/rade_c")
+!exists($$RADE_DIR/src/rade_speech.h): error("$$RADE_DIR is not rade_c 2.x (no rade_speech.h) - run: git submodule update --init resources/rade_c")
+isEmpty(RADE_BUILD): RADE_BUILD = $$RADE_DIR/build
+OPUS_SRC = $$RADE_BUILD/build_opus-prefix/src/build_opus
+OPUS_AUTOTOOLS = $$OPUS_SRC/.libs/libopus.a
+OPUS_MSVC_LIB = $$RADE_BUILD/opus_msvc_build/Release/opus.lib
 macx|win32 {
-    # macOS/Windows: compile rade sources directly into the binary (static link)
-    macx:  DEFINES += IS_BUILDING_RADE_API=1
-    win32: DEFINES += RADE_STATIC=1
-    DEFINES += RADE_PYTHON_FREE=1
-    SOURCES += \
-        $$RADAE_DIR/src/rade_api_nopy.c \
-        $$RADAE_DIR/src/rade_enc.c \
-        $$RADAE_DIR/src/rade_dec.c \
-        $$RADAE_DIR/src/rade_enc_data.c \
-        $$RADAE_DIR/src/rade_dec_data.c \
-        $$RADAE_DIR/src/rade_dsp.c \
-        $$RADAE_DIR/src/rade_ofdm.c \
-        $$RADAE_DIR/src/rade_bpf.c \
-        $$RADAE_DIR/src/rade_acq.c \
-        $$RADAE_DIR/src/rade_tx.c \
-        $$RADAE_DIR/src/rade_rx.c
-} else {
-    # Linux: link shared library
-    LIBS += -L$$RADAE_BUILD/src -lrade
-    QMAKE_RPATHDIR += $$RADAE_BUILD/src
-}
-# Custom Opus (with LPCNet/FARGAN) - replace standard opus with custom build
-win32 {
-    LIBS -= -lopus
-    exists($$OPUS_MSVC_LIB): LIBS += $$OPUS_MSVC_LIB
-    else: LIBS += $$OPUS_AUTOTOOLS
-} else {
-    LIBS += $$OPUS_AUTOTOOLS
-}
-SOURCES += src/radeprocessor.cpp src/rade_text.c
-HEADERS += include/radeprocessor.h include/rade_text.h
-message("RADE V1 support enabled ($$RADAE_DIR)")
-
-# FreeDV (codec2) support — mandatory
-linux|macx {
-    !system(pkg-config --exists codec2): error("codec2 library not found — install libcodec2-dev or build from source")
-    LIBS += -lcodec2
-}
-win32 {
-    isEmpty(VCPKG_DIR): VCPKG_DIR = $$(VCPKG_DIR)
-    !exists($$VCPKG_DIR/lib/codec2.lib):!exists($$VCPKG_DIR/lib/libcodec2.a) {
-        error("codec2 library not found — install via vcpkg (vcpkg install codec2)")
+    # macOS/Windows: the library's sources are compiled into the binary, the
+    # same list as upstream's rade_objects (src/CMakeLists.txt).  rade_api.c
+    # serves V1 and V2 from one context, so the V1 files are needed to link
+    # even though wfweb only opens V2.
+    !exists($$OPUS_AUTOTOOLS):!exists($$OPUS_MSVC_LIB) {
+        error("RADE's Opus is not built - run: cmake -S $$RADE_DIR -B $$RADE_BUILD -DCMAKE_BUILD_TYPE=Release && cmake --build $$RADE_BUILD")
     }
-    LIBS += -lcodec2
+    DEFINES += IS_BUILDING_RADE_API=1
+    # Windows: compiled in, not a DLL.  build.bat / CI patch rade_api.h so
+    # RADE_STATIC empties RADE_EXPORT (upstream's is dllexport __stdcall).
+    win32: DEFINES += RADE_STATIC=1
+    # Opus internals (nnet, LPCNet, FARGAN, OSCE) for those sources, ahead
+    # of the library's own directory as in upstream's build: both have a
+    # kiss_fft.h and Opus's headers need Opus's.
+    INCLUDEPATH += $$OPUS_SRC/dnn $$OPUS_SRC/celt $$OPUS_SRC/include $$OPUS_SRC $$OPUS_SRC/silk
+    INCLUDEPATH += $$RADE_DIR/src
+    SOURCES += \
+        $$RADE_DIR/src/rade_api.c \
+        $$RADE_DIR/src/rade_speech.c \
+        $$RADE_DIR/src/rade_enc.c \
+        $$RADE_DIR/src/rade_dec.c \
+        $$RADE_DIR/src/rade_enc_data.c \
+        $$RADE_DIR/src/rade_dec_data.c \
+        $$RADE_DIR/src/rade_dsp.c \
+        $$RADE_DIR/src/rade_ofdm.c \
+        $$RADE_DIR/src/rade_bpf.c \
+        $$RADE_DIR/src/rade_acq.c \
+        $$RADE_DIR/src/rade_tx.c \
+        $$RADE_DIR/src/rade_rx.c \
+        $$RADE_DIR/src/rade_enc_v2.c \
+        $$RADE_DIR/src/rade_dec_v2.c \
+        $$RADE_DIR/src/rade_sync.c \
+        $$RADE_DIR/src/rade_enc_v2_data.c \
+        $$RADE_DIR/src/rade_dec_v2_data.c \
+        $$RADE_DIR/src/rade_sync_data.c \
+        $$RADE_DIR/src/rade_v2_ofdm.c \
+        $$RADE_DIR/src/rade_tx_v2.c \
+        $$RADE_DIR/src/rade_rx_v2.c
+    win32-msvc* {
+        # Two files need more than qmake's C rule gives MSVC, whose own C mode
+        # has no _Static_assert (rade_rx_v2.c) and which looks for "kiss_fft.h"
+        # next to every file up the include chain: Opus's freq.h, included
+        # from rade_speech.c, got RADE's.  Opus's, given first, wins by the
+        # include guard the two share.
+        RADE_C11_SOURCES = $$RADE_DIR/src/rade_speech.c $$RADE_DIR/src/rade_rx_v2.c
+        SOURCES -= $$RADE_C11_SOURCES
+        rade_c11.name = rade_c11
+        rade_c11.input = RADE_C11_SOURCES
+        rade_c11.dependency_type = TYPE_C
+        rade_c11.variable_out = OBJECTS
+        rade_c11.output = ${QMAKE_VAR_OBJECTS_DIR}${QMAKE_FILE_BASE}$${first(QMAKE_EXT_OBJ)}
+        rade_c11.commands = $$QMAKE_CC -c $(CFLAGS) $(INCPATH) /std:c11 \
+            /FI$$shell_quote($$OPUS_SRC/config.h) /FI$$shell_quote($$OPUS_SRC/celt/kiss_fft.h) \
+            /Fo${QMAKE_FILE_OUT} ${QMAKE_FILE_IN}
+        QMAKE_EXTRA_COMPILERS += rade_c11
+    }
+    win32 {
+        LIBS -= -lopus
+        exists($$OPUS_MSVC_LIB): LIBS += $$OPUS_MSVC_LIB
+        else: LIBS += $$OPUS_AUTOTOOLS
+    } else {
+        LIBS += $$OPUS_AUTOTOOLS
+    }
+} else {
+    # Linux: the shared library, which carries its own Opus and exports only
+    # rade_*; nothing of Opus's internals is used from here.
+    !exists($$RADE_BUILD/src/librade.so) {
+        error("RADE is not built - run: cmake -S $$RADE_DIR -B $$RADE_BUILD -DCMAKE_BUILD_TYPE=Release && cmake --build $$RADE_BUILD")
+    }
+    INCLUDEPATH += $$RADE_DIR/src
+    LIBS += -L$$RADE_BUILD/src -lrade
+    QMAKE_RPATHDIR += $$RADE_BUILD/src
 }
-SOURCES += src/freedvprocessor.cpp src/freedvreporter.cpp src/pskreporter.cpp
-HEADERS += include/freedvprocessor.h include/freedvreporter.h include/pskreporter.h include/spotreporter.h
-message("FreeDV codec2 support enabled")
+# The callsign channel of RADE V2: FreeDV's own text layer, vendored
+# (resources/rade-text/README-vendoring.md).
+INCLUDEPATH += $$PWD/resources/rade-text
+SOURCES += resources/rade-text/pipeline/rade_text.cpp
+HEADERS += resources/rade-text/pipeline/rade_text.h
+
+# Digital voice: the mode table, the modem that hosts a mode's codec, and the
+# codecs.
+SOURCES += src/dvmodes.cpp src/dvmodem.cpp src/dvengine.cpp src/dvcodecs.cpp src/radev2codec.cpp src/dvfile.cpp
+HEADERS += include/dvmodes.h include/dvmodem.h include/dvengine.h include/dvcodec.h include/dvfile.h
+message("RADE V2 enabled ($$RADE_DIR)")
+
+# RADE2-RX (N4IP; BSD-2-Clause, code and weights): the second receiver for
+# RADE V2, chosen on the page.  Mandatory, like RADE:
+#   git submodule update --init resources/rade2-rx
+# Plain C with files and functions of the same names as rade_c's (it is a
+# version of its receiver): compiled by a rule of its own, with only its own
+# include directories, object files named r2x_*, and rename.h giving its
+# functions a prefix.
+RADE2RX_DIR = $$PWD/resources/rade2-rx
+!exists($$RADE2RX_DIR/c/rx2.c): error("RADE2-RX submodule not found - run: git submodule update --init resources/rade2-rx")
+INCLUDEPATH += $$PWD/resources/rade2-rx-shim
+HEADERS += resources/rade2-rx-shim/rade2rx.h
+RADE2RX_SOURCES = \
+    $$RADE2RX_DIR/c/rx2.c \
+    $$RADE2RX_DIR/c/voice.c \
+    $$RADE2RX_DIR/c/text.c \
+    $$RADE2RX_DIR/rx/src/rade_rx_v2.c \
+    $$RADE2RX_DIR/rx/src/rade_v2_ofdm.c \
+    $$RADE2RX_DIR/rx/src/rade_dsp.c \
+    $$RADE2RX_DIR/rx/src/rade_bpf.c
+RADE2RX_RENAME = $$PWD/resources/rade2-rx-shim/rename.h
+rade2rx.name = rade2rx
+rade2rx.input = RADE2RX_SOURCES
+rade2rx.dependency_type = TYPE_C
+rade2rx.depends = $$RADE2RX_RENAME
+rade2rx.variable_out = OBJECTS
+rade2rx.output = ${QMAKE_VAR_OBJECTS_DIR}r2x_${QMAKE_FILE_BASE}$${first(QMAKE_EXT_OBJ)}
+# -O3 in every configuration: at -O2 GCC leaves the matrix product (mul.h)
+# scalar and the receiver costs half as much again.  Never -ffast-math (the
+# sources refuse it: they test for NaN).
+rade2rx.commands = $$QMAKE_CC -c $(CFLAGS) -O3 -std=c11 -DRADE_NO_OPUS -include $$shell_quote($$RADE2RX_RENAME) \
+    -I$$shell_quote($$RADE2RX_DIR/rx/src) -I$$shell_quote($$RADE2RX_DIR/c) ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+# MSVC: C11 for its _Static_assert; the default /fp:precise.  Compiled by CI
+# only.
+win32-msvc*: rade2rx.commands = $$QMAKE_CC -c $(CFLAGS) /O2 /std:c11 /DRADE_NO_OPUS /FI$$shell_quote($$RADE2RX_RENAME) \
+    /I$$shell_quote($$RADE2RX_DIR/rx/src) /I$$shell_quote($$RADE2RX_DIR/c) /Fo${QMAKE_FILE_OUT} ${QMAKE_FILE_IN}
+QMAKE_EXTRA_COMPILERS += rade2rx
+message("RADE2-RX enabled ($$RADE2RX_DIR)")
+
+# Mondrian, Mondrian Lite, NORA V1 and NORA V2 (N4IP; MIT, code and weights).
+# Two submodules, three C99 libraries of one file each with no dependency
+# but libm.  Mandatory, like RADE:
+#   git submodule update --init resources/mondrian-vocoder resources/nora-vocoder
+MONDRIAN_DIR = $$PWD/resources/mondrian-vocoder
+NORA_DIR = $$PWD/resources/nora-vocoder
+!exists($$MONDRIAN_DIR/c/mondrian.c): error("Mondrian submodule not found - run: git submodule update --init resources/mondrian-vocoder")
+!exists($$NORA_DIR/v2/c/nora2.c): error("NORA submodule not found - run: git submodule update --init resources/nora-vocoder")
+INCLUDEPATH += $$MONDRIAN_DIR/c $$NORA_DIR/c $$NORA_DIR/v2/c
+SOURCES += src/mondriancodec.cpp src/dvweights.cpp
+# The weights travel inside the binary (29 MB) and are written to the cache
+# directory when a mode is first switched on (src/dvweights.cpp).
+RESOURCES += resources/dv-weights.qrc
+# The libraries are compiled with the flags their author builds and tests
+# them with, in every configuration: they are several times slower without
+# optimisation, and -ffast-math is theirs alone, not the rest of wfweb's.
+# Each .c includes its own rx.inc / notch.inc from its own directory.
+VOCODER_SOURCES = \
+    $$MONDRIAN_DIR/c/mondrian.c \
+    $$NORA_DIR/c/nora.c \
+    $$NORA_DIR/v2/c/nora2.c
+# MSVC: their vector dot product is GCC's and Clang's alone, and without one
+# Mondrian's receiver takes twice the CPU.  Compile patched copies, made in
+# the build directory whenever qmake runs (resources/vocoder-msvc/README.md).
+win32-msvc*:contains(QT_ARCH, x86_64) {
+    VOCODER_SOURCES =
+    for(lib, $$list(mondrian nora)) {
+        LIB_SRC = $$PWD/resources/$${lib}-vocoder
+        LIB_DIRS = c
+        LIB_FILES = c/$${lib}.c
+        equals(lib, nora) {
+            LIB_DIRS += v2/c
+            LIB_FILES += v2/c/nora2.c
+        }
+        LIB_TEXT = $$cat($$LIB_SRC/c/$${lib}.c, blob)
+        !contains(LIB_TEXT, ".*_M_X64.*") {
+            LIB_COPY = $$OUT_PWD/vocoder-msvc/$$lib
+            for(dir, LIB_DIRS) {
+                !system(xcopy /I /Y /Q $$shell_quote($$shell_path($$LIB_SRC/$$dir)) $$shell_quote($$shell_path($$LIB_COPY/$$dir)) >NUL): \
+                    error("could not copy $$LIB_SRC/$$dir")
+            }
+            # The ceiling keeps git from finding wfweb's own repository, in
+            # which it would skip these files without a word.  The sources
+            # have CRLF line ends in some checkouts, the patches never do.
+            !system(set "GIT_CEILING_DIRECTORIES=$$OUT_PWD/vocoder-msvc"&& git -C $$shell_quote($$LIB_COPY) apply --ignore-whitespace $$shell_quote($$PWD/resources/vocoder-msvc/$${lib}-vocoder.patch)): \
+                error("resources/vocoder-msvc/$${lib}-vocoder.patch does not apply")
+            LIB_SRC = $$LIB_COPY
+        }
+        for(file, LIB_FILES) {
+            LIB_TEXT = $$cat($$LIB_SRC/$$file, blob)
+            !contains(LIB_TEXT, ".*_M_X64.*"): error("$$LIB_SRC/$$file has no dot product for MSVC")
+            VOCODER_SOURCES += $$LIB_SRC/$$file
+        }
+    }
+    message("Mondrian and NORA for MSVC: $$VOCODER_SOURCES")
+}
+vocoder.name = vocoder
+vocoder.input = VOCODER_SOURCES
+vocoder.dependency_type = TYPE_C
+vocoder.variable_out = OBJECTS
+vocoder.output = ${QMAKE_VAR_OBJECTS_DIR}${QMAKE_FILE_BASE}$${first(QMAKE_EXT_OBJ)}
+vocoder.commands = $$QMAKE_CC -c $(CFLAGS) -O3 -ffast-math -std=c99 ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+# MSVC: C11 mode for `restrict` (a -D would also rewrite the
+# __declspec(restrict) of its own headers); /fp:fast is its -ffast-math.
+win32-msvc*: vocoder.commands = $$QMAKE_CC -c $(CFLAGS) /O2 /fp:fast /std:c11 /Fo${QMAKE_FILE_OUT} ${QMAKE_FILE_IN}
+QMAKE_EXTRA_COMPILERS += vocoder
+message("Mondrian and NORA enabled ($$MONDRIAN_DIR, $$NORA_DIR)")
+
+# Spot reporters (FreeDV Reporter, PSK Reporter)
+SOURCES += src/freedvreporter.cpp src/pskreporter.cpp
+HEADERS += include/freedvreporter.h include/pskreporter.h include/spotreporter.h
 
 # Dire Wolf packet modem (AX.25 / APRS) — always built.
 # Dire Wolf expects these version macros from the build system.

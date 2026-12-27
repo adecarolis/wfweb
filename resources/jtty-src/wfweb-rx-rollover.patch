@@ -1,0 +1,23 @@
+--- a/src/jtty_rx.c
++++ b/src/jtty_rx.c
+@@ -206,6 +206,20 @@
+         s->m.freq = d->freq;
+     }
+ 
++    /* wfweb: a message that has no room left for this frame (a typed over
++     * with no EOM runs on for minutes) is closed, and the frame starts a
++     * new one in its place instead of being cut off at JTTY_MSG_MAX. */
++    if (s->m.frames > 0 &&
++        strlen(s->m.text) + (missed ? 4 : 0) + strlen(d->atom.text) +
++        (d->atom.kind == JTTY_ATOM_TEXT5 ? 0 : 1) > JTTY_MSG_MAX) {
++        close_slot(rx, s);
++        memset(s, 0, sizeof(*s));
++        s->open = true;
++        s->m.id = ++rx->next_id;
++        s->m.start = start;
++        s->m.freq = d->freq;
++    }
++
+     if (missed) {
+         size_t len = strlen(s->m.text);
+ 

@@ -189,8 +189,8 @@ to change). Every page follows: the CW macros' `[CALL]`, FT8 / FT4, JS8,
 RTTY, SSTV and packet all use the on-air call, the callsign fields are
 read-only for everyone but an admin, and the strip names the call
 (`SEAT yours · F/K1FM`, `SEAT op2 (F/K1FM)`). The server's own users of the
-callsign move with it: the RADE end-of-over callsign, the FreeDV and PSK
-reporters. A change of the on-air call is one `onair` line in the audit
+callsign move with it: the station ID of the digital voice modes, the FreeDV,
+hamdv and PSK reporters. A change of the on-air call is one `onair` line in the audit
 log. The station call in the settings file never changes because of it:
 an admin editing MY CALL while a guest has the seat edits the station
 call, and the guest stays on theirs.
@@ -391,9 +391,9 @@ TAKE IT / CLEAR in the **NOW** tab act on a seat someone else holds.
 | Level | May |
 |-------|-----|
 | `listen` | hear the receiver, see the scope and meters, decode locally (CW, FT8, RTTY, SSTV): the FT8 panel opens to decode and leaves the radio alone |
-| `control` | take the seat; tune, change mode, filters, gains (RF power, the mic level and COMP among them), scope, recall memories, switch FreeDV and the packet modem on and set their mode |
+| `control` | take the seat; tune, change mode, filters, gains (RF power, the mic level and COMP among them), scope, recall memories, switch FreeDV and the packet modem on and set their mode, choose the receiver of RADE V2 |
 | `operate` | key the rig: PTT, mic, CW, FT8/JS8/RTTY/SSTV/packet transmit, the tuner; log QSOs, change the ones they logged |
-| `admin` | everything, plus accounts, the policy, the connection list, the station callsign, CW macros, memories, rig power, LAN connect, the FreeDV / PSK reporters, the unattended APRS beacon; any QSO in the log, clearing it, importing into it |
+| `admin` | everything, plus accounts, the policy, the connection list, the station callsign, CW macros, memories, rig power, LAN connect, the FreeDV / hamdv / PSK reporters, the unattended APRS beacon; any QSO in the log, clearing it, importing into it |
 
 A visitor admitted at `control` can therefore take the seat and tune. A
 command the server has no level for is `admin`.

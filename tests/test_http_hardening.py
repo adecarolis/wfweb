@@ -112,12 +112,15 @@ def _wait_closed(socks, limit_s):
     return closed
 
 
-def _ws_upgrade(web_port, origin, host=None):
+def _ws_upgrade(web_port, origin, host=None, split_at=None, extra=()):
     """A raw RFC 6455 opening handshake over TLS; returns the server's
-    response head. origin None sends no Origin header, as a script does."""
+    response head. origin None sends no Origin header, as a script does.
+    split_at sends the head as two TLS writes, cut at those byte offsets
+    with a pause between them; extra are more header lines, after Host."""
     lines = [
         "GET / HTTP/1.1",
         f"Host: {host or f'127.0.0.1:{web_port}'}",
+        *extra,
         "Upgrade: websocket",
         "Connection: Upgrade",
         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
@@ -125,9 +128,15 @@ def _ws_upgrade(web_port, origin, host=None):
     ]
     if origin is not None:
         lines.append(f"Origin: {origin}")
+    head = ("\r\n".join(lines) + "\r\n\r\n").encode()
     s = _tls_connect(web_port)
     try:
-        s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        if split_at is None:
+            s.sendall(head)
+        else:
+            s.sendall(head[:split_at])
+            time.sleep(0.2)
+            s.sendall(head[split_at:])
         return _read_head(s, timeout=5.0)
     finally:
         s.close()
@@ -261,6 +270,40 @@ def test_cross_site_websocket_refused(wfweb_instance):
 
     # Same host in another case and without the port: still the same site.
     head = _ws_upgrade(web_port, origin="https://localhost", host=f"LocalHost:{web_port}")
+    assert head.startswith(b"HTTP/1.1 101"), head[:200]
+
+
+def test_websocket_upgrade_in_pieces(wfweb_instance):
+    """An upgrade whose header block arrives in more than one piece is still
+    an upgrade. cloudflared writes through a 4 KB buffer, and behind
+    Cloudflare Access the cookie and the JWT make the head longer than
+    that: the first piece was read as an HTTP request and the rest, with
+    the Upgrade line, handed to the WebSocket server alone, which closed it
+    without a word (every WebSocket refused behind Cloudflare Access,
+    2026-12-09). The Origin check still sees the whole block, and header
+    names are matched in any case, as Go's client spells them."""
+    _, web_port = wfweb_instance
+    padding = ["Cookie: CF_Authorization=" + "x" * 3000]
+
+    # Cut after the request line, and in the middle of the Upgrade line.
+    for cut in (20, 3072):
+        head = _ws_upgrade(web_port, origin=f"https://127.0.0.1:{web_port}",
+                           split_at=cut, extra=padding)
+        assert head.startswith(b"HTTP/1.1 101"), (cut, head[:200])
+
+    # Origin in the first piece, Upgrade in the second: still cross-site.
+    head = _ws_upgrade(web_port, origin="https://evil.example", split_at=20, extra=padding)
+    assert head.startswith(b"HTTP/1.1 403"), head[:200]
+
+    # Header names in lower case (an HTTP/2 hop writes them so).
+    s = _tls_connect(web_port)
+    try:
+        s.sendall((f"GET / HTTP/1.1\r\nhost: 127.0.0.1:{web_port}\r\nupgrade: websocket\r\n"
+                   "connection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                   "sec-websocket-version: 13\r\n\r\n").encode())
+        head = _read_head(s, timeout=5.0)
+    finally:
+        s.close()
     assert head.startswith(b"HTTP/1.1 101"), head[:200]
 
 

@@ -20,6 +20,8 @@ class QNetworkReply;
 // every 500 ms; the first JSON answer with a "version" field fixes the URL
 // and the scheme (the first candidate answering means HTTPS on the web
 // port), after which the same URL is polled every 2 s for the rig state.
+// A Shared Station that refuses visitors answers 401 instead: that fixes
+// the URL just the same, and loginRequired() stands in for status().
 class StatusPoller : public QObject
 {
     Q_OBJECT
@@ -39,6 +41,7 @@ public:
 signals:
     void listening(bool https);
     void status(const QJsonObject &info);
+    void loginRequired();
     void timedOut();
 
 private:

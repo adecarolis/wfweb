@@ -2174,7 +2174,8 @@ body.digi-open #bottomBar { grid-row: 5; }
     .digi-settings-close { min-height: 28px; }
     .mem-action-btn { min-height: 28px; padding: 5px 12px; }
     #fullscreenBtn { min-width: 26px; padding: 0 4px; }
-    /* Top bar at 360px: with FreeDV on the mode badge reads "USB | RADE";
+    /* Top bar at 360px: with digital voice on the mode badge reads "USB | RADE"
+       (the mode's short name, dvNarrowTile);
        tighter gap + padding keep the whole bar inside the viewport, the
        TUNE tag included (shown on every rig with a tuner, #156). */
     #topBar { gap: 4px; padding: 0 4px; }
@@ -2214,7 +2215,7 @@ body.digi-open #bottomBar { grid-row: 5; }
 }
 .splash-feats {
     display: grid;
-    grid-template-columns: repeat(8, 1fr);
+    grid-template-columns: repeat(9, 1fr);
     gap: 8px;
     margin: 0 auto 18px;
 }
@@ -2291,7 +2292,7 @@ body.digi-open #bottomBar { grid-row: 5; }
     margin-top: 26px; padding-top: 20px; border-top: 1px solid #262636;
 }
 @media (max-width: 540px) {
-    .splash-feats { grid-template-columns: repeat(4, 1fr); }
+    .splash-feats { grid-template-columns: repeat(3, 1fr); }
     .splash-hero { font-size: 14px; }
 }
 /* ============ TOUCH OPERATING CONTROLS (#144) ============
@@ -2430,6 +2431,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <!-- RTTY bar styles — resources/web-shared/rtty-panel.css, both builds. -->
 <link rel="stylesheet" href="rtty-panel.css">
 <link rel="stylesheet" href="sstv-panel.css">
+<link rel="stylesheet" href="jtty-panel.css">
 <link rel="stylesheet" href="contest-panel.css">
 </head>
 <body>
@@ -2447,7 +2449,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
         <div id="splashStandaloneIntro" style="display:none;">
             <p class="splash-hero">
                 Plug in your Icom over USB and operate it from this page:
-                scope and waterfall, eight modes with their decoders,
+                scope and waterfall, nine modes with their decoders,
                 a logbook and a recorder. It all runs in the browser,
                 with nothing to install.
             </p>
@@ -2475,6 +2477,13 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
                         <path d="M2 16h4V8h4v8h4V8h4v8h4"/>
                     </svg>
                     <span>RTTY</span>
+                </div>
+                <div class="splash-feat">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="2" y="6" width="20" height="12" rx="2"/>
+                        <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>
+                    </svg>
+                    <span>JTTY</span>
                 </div>
                 <div class="splash-feat">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -2554,7 +2563,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
             <p class="splash-server-pitch">
                 LAN-attached rig, Kenwood / Yaesu, or 24/7 deployment?
                 The full <a href="https://github.com/adecarolis/wfweb/releases" target="_blank" rel="noopener"
-                   title="Native Linux / macOS / Windows builds. Also published as k1fm/wfweb on Docker Hub. Adds: LAN-attached rigs, Kenwood/Yaesu CI-V, FreeDV 700D/700E/1600, FreeDV Reporter, unattended deployments.">wfweb server</a> runs natively or in Docker.
+                   title="Native Linux / macOS / Windows builds. Also published as k1fm/wfweb on Docker Hub. Adds: LAN-attached rigs, Kenwood/Yaesu CI-V, PSK Reporter and FreeDV Reporter, unattended deployments.">wfweb server</a> runs natively or in Docker.
             </p>
             <div class="start-about">Free and open source, by K1FM. If you like it, spread the word.</div>
             <div class="start-links">
@@ -2987,6 +2996,14 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
             </div>
             <div class="digi-settings-field" style="margin-top:6px">
                 <label style="display:flex;align-items:center;gap:6px;color:#8cf;font-size:12px;cursor:pointer">
+                    <input type="checkbox" id="digiHamdvReporterEnable">
+                    <span>hamdv.rfcake.com map (Mondrian, NORA)</span>
+                </label>
+                <span id="digiHamdvReporterStatus" style="font-size:10px;color:#556;margin-left:8px"></span>
+                <div style="font-size:10px;color:#778;margin:2px 0 0 22px">A public map: it shows your callsign, locator and frequency, and the stations you hear.</div>
+            </div>
+            <div class="digi-settings-field" style="margin-top:6px">
+                <label style="display:flex;align-items:center;gap:6px;color:#8cf;font-size:12px;cursor:pointer">
                     <input type="checkbox" id="digiPskReporterEnable">
                     <span>pskreporter.info Reporter (FT8/FT4)</span>
                 </label>
@@ -3239,6 +3256,8 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <script src="transport/rig-transport.js"></script>
 <script src="civ/rig-caps.js"></script>
 <script src="civ/icom.js"></script>
+<script src="dv-modes.js"></script>
+<script src="transport/dv-session.js"></script>
 <script src="transport/serial-transport.js"></script>
 <script src="airbus.js"></script>
 <script src="transport/virtual-transport.js"></script>
@@ -3396,18 +3415,24 @@ var audioAvailable = false;
 var audioWasEnabled = false;
 var audioSampleRate = 48000;
 
-// FreeDV state. The standalone build only has the RADE WASM modem;
-// classic codec2 modes (700D/700E/1600) need the C++ server.
+// Digital voice (DV) state.  The modes are those of dv-modes.js; the
+// transport says which of them its modem offers.
 var freedvEnabled = false;
-var freedvModeName = 'RADE';
-var freedvModes    = ['RADE'];
+var freedvModeName = 'RADEV2';
+var freedvModes    = ['RADEV2'];
+var dvReceiver        = WfDvModes.receivers[0].id;     // the receiver RADE V2 is heard with (WfDvModes.receivers)
+var dvReceiverPending = '';             // chosen, not in use yet
 var freedvSync = false;
 var freedvSNR = 0.0;
 var freedvFreqOffset = 0.0;
-var freedvTxGain = 0.25;       // FreeDV mic gain multiplier (same ALC logic as FT8)
+var freedvMistune = 0;         // +1 / -1: a signal is there, too high / too low to lock on
+var freedvIdSent = true;       // false: our callsign does not fit the mode's station ID
 var reporterEnabled = false;
 var reporterState = '';
-var radeRxCallsign = '';
+var hamdvReporterEnabled = false;   // hamdv.rfcake.com, the map of Mondrian and NORA stations
+var hamdvReporterState = '';
+var radeRxCallsign = '';      // station the DV receiver is hearing
+var radeRxGrid = '';
 
 var micEnabled = false;
 var txAudioAvailable = false;
@@ -3643,6 +3668,11 @@ function restoreVfoSnapshot() {
     send({ cmd: 'setFrequency', value: s.freq });
     send({ cmd: 'setMode', value: s.mode, filter: s.filter });
 }
+// A panel closed because the operator went elsewhere (another mode, another
+// panel): there is nothing to put back. Under a hand-over the panel opening
+// inherits the snapshot, so it stays.
+function dropVfoSnapshot() { if (!vfoSnapshotHandoff) vfoSnapshot = null; }
+window.dropVfoSnapshot = dropVfoSnapshot;
 window.saveVfoSnapshot = saveVfoSnapshot;
 window.restoreVfoSnapshot = restoreVfoSnapshot;
 var DIGI_MOD_LEVEL = 192;      // USB Mod Level during DIGI mode (~75%)
@@ -3868,6 +3898,7 @@ function handleMessage(msg) {
             if (msg.name !== undefined) rigTagName = msg.name || '';
             updateRigTag();
             if (msg.freedvModes) freedvModes = msg.freedvModes;
+            if (msg.dvReceiver) { dvReceiver = msg.dvReceiver; dvReceiverPending = ''; }
             if (msg.isLan !== undefined || msg.lanConnected !== undefined) {
                 updateLanStatus(!!msg.isLan, msg.lanConnected !== undefined ? !!msg.lanConnected : lanConnected);
             }
@@ -3935,6 +3966,7 @@ function handleMessage(msg) {
             if (msg.memGroups !== undefined) setupMemoryGroups(msg.memGroups, msg.memStart || 0);
             if (msg.hasPowerControl) document.getElementById('powerBtn').style.display = 'flex';
             if (msg.freedvModes) freedvModes = msg.freedvModes;
+            if (msg.dvReceiver) { dvReceiver = msg.dvReceiver; dvReceiverPending = ''; }
             updateWarningVisibility();
             applyUrlTune();
             // After rig identification, request a full status refresh so
@@ -4002,6 +4034,8 @@ function handleMessage(msg) {
             if (msg.freedv !== undefined) updateFreeDVStatus(msg);
             if (msg.reporterEnabled !== undefined) { reporterEnabled = msg.reporterEnabled; var rcb = document.getElementById('digiReporterEnable'); if (rcb) rcb.checked = reporterEnabled; }
             if (msg.reporterState !== undefined) reporterState = msg.reporterState;
+            if (msg.hamdvReporterEnabled !== undefined)
+                updateHamdvReporterStatus({ enabled: msg.hamdvReporterEnabled, state: msg.hamdvReporterState });
             break;
         case 'lanStatus':
             updateLanStatus(!!msg.isLan, !!msg.lanConnected);
@@ -4060,23 +4094,13 @@ function handleMessage(msg) {
             if (msg.vdMeter !== undefined) updateVdMeter(msg.vdMeter);
             if (msg.idMeter !== undefined) updateIdMeter(msg.idMeter);
             if (msg.freedvSync !== undefined || msg.freedvSNR !== undefined) {
-                // Update stats values directly — avoid full updateFreeDVStatus
-                // which re-renders overlays and interferes with button clicks
+                // The values only: a full updateFreeDVStatus rebuilds the
+                // indicator and eats presses on its buttons.
                 if (msg.freedvSync !== undefined) freedvSync = msg.freedvSync;
                 if (msg.freedvSNR !== undefined) freedvSNR = msg.freedvSNR;
                 if (msg.freedvFreqOffset !== undefined) freedvFreqOffset = msg.freedvFreqOffset;
-                // Redraw just the spectrum indicator
-                if (freedvEnabled) {
-                    var sc = freedvSync ? '#00ff88' : '#ff4444';
-                    var syncEl = document.getElementById('freedvSyncEl');
-                    var snrEl = document.getElementById('freedvSnrEl');
-                    if (syncEl) { syncEl.style.color = sc; syncEl.textContent = freedvSync ? 'SYNC' : 'NO SYNC'; }
-                    if (snrEl) snrEl.textContent = 'SNR ' + freedvSNR.toFixed(1);
-                    if (freedvModeName === 'RADE') {
-                        var foEl = document.getElementById('freedvFoEl');
-                        if (foEl) foEl.textContent = 'FO ' + freedvFreqOffset.toFixed(1);
-                    }
-                }
+                if (msg.freedvMistune !== undefined) freedvMistune = msg.freedvMistune;
+                freedvRefreshStats();
             }
             break;
         case 'memoryChannel':
@@ -4088,6 +4112,9 @@ function handleMessage(msg) {
         case 'memoryError':
             handleMemoryError(msg);
             break;
+        case 'dvReceiver':
+            onDvReceiver(msg);
+            break;
         case 'freedvStatus':
             updateFreeDVStatus(msg);
             break;
@@ -4097,31 +4124,21 @@ function handleMessage(msg) {
         case 'pskReporterStatus':
             updatePskReporterStatus(msg);
             break;
+        case 'hamdvReporterStatus':
+            updateHamdvReporterStatus(msg);
+            break;
         case 'radeCallsign':
             radeRxCallsign = msg.callsign || '';
+            radeRxGrid = msg.grid || '';
             updateFreeDVStatus({});
             break;
-        case 'radeStats':
-            // RADE WASM stats — fold into the freedv* indicator surface so
-            // the existing renderer in updateFreeDVStatus picks them up.
+        case 'dvStats':
+            // The modem in this page reports as the server's status does.
             if (typeof msg.sync === 'boolean') freedvSync = msg.sync;
-            if (typeof msg.snr === 'number')   freedvSNR  = msg.snr;
+            if (typeof msg.snr === 'number') freedvSNR = msg.snr;
             if (typeof msg.freqOffset === 'number') freedvFreqOffset = msg.freqOffset;
-            if (freedvEnabled) {
-                var rsc = freedvSync ? '#00ff88' : '#ff4444';
-                var syncEl2 = document.getElementById('freedvSyncEl');
-                var snrEl2  = document.getElementById('freedvSnrEl');
-                var foEl2   = document.getElementById('freedvFoEl');
-                if (syncEl2) { syncEl2.style.color = rsc; syncEl2.textContent = freedvSync ? 'SYNC' : 'NO SYNC'; }
-                if (snrEl2)  snrEl2.textContent = 'SNR ' + freedvSNR.toFixed(1);
-                if (foEl2)   foEl2.textContent  = 'FO '  + freedvFreqOffset.toFixed(1);
-            }
-            break;
-        case 'radeStatus':
-            // Authoritative on/off from the transport (e.g., on close).
-            freedvEnabled = !!msg.enabled;
-            if (freedvEnabled) freedvModeName = 'RADE';
-            updateFreeDVStatus({});
+            if (typeof msg.mistune === 'number') freedvMistune = msg.mistune;
+            freedvRefreshStats();
             break;
         case 'error':
             console.error('Server error:', msg.message);
@@ -4270,11 +4287,19 @@ function applyVfoFreqMessage(msg) {
     }
 }
 
+var dvNarrowTile = window.matchMedia('(max-width: 480px)');
+if (dvNarrowTile.addEventListener) dvNarrowTile.addEventListener('change', function() { updateModeBtnLabel(); });
 function updateModeBtnLabel() {
     var label = currentMode;
     // The RTTY bar doing AFSK has the rig on a sideband: say so, and why.
     if (window.RttyPanel && RttyPanel.afsk()) label = 'RTTY - ' + currentMode;
-    if (freedvEnabled) label += ' | ' + freedvModeName;
+    // (On a phone the tile has no room for both: the longer label pushed the
+    // top bar 32 px past a 390 px screen.)
+    else if (window.JttyPanel && JttyPanel.open()) {
+        label = (window.matchMedia && window.matchMedia('(max-width: 600px)').matches) ? 'JTTY' : 'JTTY - ' + currentMode;
+    }
+    // A phone's top bar has room for four characters of DV mode.
+    if (freedvEnabled) label += ' | ' + (dvNarrowTile.matches ? WfDvModes.short(freedvModeName) : WfDvModes.label(freedvModeName));
     document.getElementById('modeBtn').textContent = label;
 }
 function updateMode(mode) {
@@ -4305,6 +4330,8 @@ function updateMode(mode) {
     }
     // The RTTY bar opens on RTTY / RTTY-R the same way (rtty-panel.js).
     if (window.RttyPanel) RttyPanel.onModeChange(mode, prevMode);
+    // The JTTY bar lives on USB and closes when the rig leaves it (jtty-panel.mjs).
+    if (window.JttyPanel) JttyPanel.onModeChange(mode);
 
     renderBottomBar(); // Update PTT/KEY button
 }
@@ -5258,31 +5285,18 @@ function drawTxMeterScale(ctx, barX, barW, tickY, numY, fs, tickH, face) {
 function updateALCMeter(val) {
     alcVal = val;
     if (isTransmitting) drawMeter();
-    // Smooth proportional ALC control — keeps power stable
-    var alcActive = (digiTxActive || digiTuneActive || (freedvEnabled && micEnabled)) && isTransmitting;
+    // Smooth proportional ALC control — keeps power stable.  The DV modems
+    // are not in it: they go out at a fixed level (txGain of the mode
+    // table), and a loop with asymmetric up / down steps on a signal of
+    // constant level only ratchets the gain down from over to over.
+    var alcActive = (digiTxActive || digiTuneActive) && isTransmitting;
     if (alcActive) {
         ALC_SMOOTHED = ALC_SMOOTHED * (1 - ALC_EMA_ALPHA) + alcVal * ALC_EMA_ALPHA;
         var error = ALC_SMOOTHED - ALC_TARGET;
-        if (digiTxActive || digiTuneActive) {
-            if (error > ALC_DEAD_ZONE)
-                digiTxGain = Math.max(ALC_MIN_GAIN, digiTxGain * (1 - ALC_GAIN_DOWN * error));
-            else if (error < -ALC_DEAD_ZONE && digiTxGain < 0.5)
-                digiTxGain = Math.min(0.5, digiTxGain * (1 + ALC_GAIN_UP));
-        }
-        // RADE is a full-duty constant-envelope modem: backend already applies
-        // a fixed scale (RADE_TX_SCALE in radeprocessor.cpp) that leaves safe
-        // ALC headroom. An auto-ALC loop on top of that is a one-way ratchet —
-        // the asymmetric up/down gains drive freedvTxGain toward ALC_MIN_GAIN
-        // over successive transmissions. Skip the loop for RADE.
-        if (freedvEnabled && micEnabled && freedvModeName !== "RADE") {
-            var prevGain = freedvTxGain;
-            if (error > ALC_DEAD_ZONE)
-                freedvTxGain = Math.max(ALC_MIN_GAIN, freedvTxGain * (1 - ALC_GAIN_DOWN * error));
-            else if (error < -ALC_DEAD_ZONE && freedvTxGain < 0.5)
-                freedvTxGain = Math.min(0.5, freedvTxGain * (1 + ALC_GAIN_UP));
-            if (Math.abs(freedvTxGain - prevGain) > 0.001)
-                send({ cmd: 'setFreeDVTxGain', value: freedvTxGain });
-        }
+        if (error > ALC_DEAD_ZONE)
+            digiTxGain = Math.max(ALC_MIN_GAIN, digiTxGain * (1 - ALC_GAIN_DOWN * error));
+        else if (error < -ALC_DEAD_ZONE && digiTxGain < 0.5)
+            digiTxGain = Math.min(0.5, digiTxGain * (1 + ALC_GAIN_UP));
     }
 }
 
@@ -5562,9 +5576,11 @@ function setPanel(name) {
         }
         if (window.RttyPanel) RttyPanel.resume();
         if (window.SstvPanel) SstvPanel.resume();
+        if (window.JttyPanel) JttyPanel.resume();
     } else {
         if (window.RttyPanel) RttyPanel.suspend();
         if (window.SstvPanel) SstvPanel.suspend();
+        if (window.JttyPanel) JttyPanel.suspend();
         var _cwBar = document.getElementById('cwBar');
         if (!_cwBar.classList.contains('hidden')) {
             _cwBar.classList.add('hidden');
@@ -5770,9 +5786,54 @@ function getBottomButtons() {
 
 // --- Overlay renderers ---
 
+var dvPickerOpen = false;        // the MODE grid shows the DV modes
+var dvPickerGroup = '';          // ... those of this group (WfDvModes.groups)
+// The modes of a group: '' = those that have none.
+function dvModesOf(group) {
+    return freedvModes.filter(function(id) { return ((WfDvModes.find(id) || {}).group || '') === group; });
+}
+function renderDvPicker(grid) {
+    var add = function(label, state, active, press) {
+        var b = document.createElement('button');
+        b.className = 'ov-btn' + (active ? ' active' : '');
+        b.innerHTML = state === null ? escapeHtml(label)
+            : '<span class="btn-label">' + escapeHtml(label) + '</span><span class="btn-state">' + escapeHtml(state) + '</span>';
+        b.onclick = press;
+        grid.appendChild(b);
+    };
+    dvModesOf(dvPickerGroup).forEach(function(id) {
+        add(WfDvModes.label(id), null, freedvEnabled && freedvModeName === id,
+            function() { dvPickerOpen = false; dvStart(id); setPanel('default'); });
+    });
+    // One button for a group; it opens the group's modes.
+    if (!dvPickerGroup) Object.keys(WfDvModes.groups).forEach(function(g) {
+        var ids = dvModesOf(g);
+        if (!ids.length) return;
+        var on = freedvEnabled && ids.indexOf(freedvModeName) >= 0;
+        add(WfDvModes.groups[g], on ? WfDvModes.label(freedvModeName) : 'OFF', on,
+            function() { dvPickerGroup = g; renderModeOverlay(); });
+    });
+    if (freedvEnabled) add('OFF', null, false, function() { dvPickerOpen = false; dvStop(); setPanel('default'); });
+    var back = document.createElement('button');
+    back.className = 'ov-btn back-btn';
+    back.innerHTML = '&#x21A9;';
+    back.onclick = function() {
+        if (dvPickerGroup) dvPickerGroup = '';
+        else dvPickerOpen = false;
+        renderModeOverlay();
+    };
+    grid.appendChild(back);
+}
 function renderModeOverlay() {
     var grid = document.getElementById('modeGrid');
     grid.innerHTML = '';
+    if (dvPickerOpen && freedvModes.length > 1) {
+        renderDvPicker(grid);
+        document.getElementById('modeOverlay').classList.add('visible');
+        return;
+    }
+    dvPickerOpen = false;
+    dvPickerGroup = '';
     // A reverse mode (CW-R, RTTY-R) folds into its base button: the first
     // press selects the base, a press while in that family flips the variant.
     // The grid closes on the press, so the top-bar mode tile is the readout;
@@ -5820,6 +5881,15 @@ function renderModeOverlay() {
         if (typeof window.toggleSstvBar === 'function') window.toggleSstvBar();
     };
     grid.appendChild(sstvBtn);
+    // JTTY bar: the WSJT-X keyboard mode, docked like the CW and RTTY bars
+    var jttyBtn = document.createElement('button');
+    jttyBtn.className = 'ov-btn' + (window.JttyPanel && window.JttyPanel.open() ? ' active' : '');
+    jttyBtn.textContent = 'JTTY';
+    jttyBtn.onclick = function() {
+        setPanel('default');
+        if (typeof window.toggleJttyBar === 'function') window.toggleJttyBar();
+    };
+    grid.appendChild(jttyBtn);
     // Packet (Dire Wolf AX.25 / APRS) panel toggle
     if (window.Packet) {
         var pktBtn = document.createElement('button');
@@ -5828,12 +5898,19 @@ function renderModeOverlay() {
         pktBtn.onclick = function() { setPanel('default'); window.Packet.toggle(); };
         grid.appendChild(pktBtn);
     }
-    // FreeDV — overlay mode (works on top of LSB/USB/AM/FM)
+    // Digital voice: a modem over the rig's voice mode (LSB/USB/AM/FM).  Not
+    // called DV on the button: that is the D-STAR mode of some rigs' own list.
+    // One mode offered: the button switches it on and off.  Several: it
+    // opens the list of them.
     if (freedvModes.length > 0) {
         var fdvBtn = document.createElement('button');
         fdvBtn.className = 'ov-btn' + (freedvEnabled ? ' active' : '');
-        fdvBtn.innerHTML = '<span class="btn-label">FreeDV</span><span class="btn-state">' + (freedvEnabled ? freedvModeName : 'OFF') + '</span>';
-        fdvBtn.onclick = function() { toggleFreeDV(); renderModeOverlay(); };
+        fdvBtn.innerHTML = '<span class="btn-label">DIGI VOICE</span><span class="btn-state">' + (freedvEnabled ? escapeHtml(WfDvModes.label(freedvModeName)) : 'OFF') + '</span>';
+        fdvBtn.onclick = function() {
+            if (freedvModes.length > 1) { dvPickerOpen = true; dvPickerGroup = ''; }
+            else toggleFreeDV();
+            renderModeOverlay();
+        };
         grid.appendChild(fdvBtn);
     }
     // Back button
@@ -7228,6 +7305,7 @@ function freqInputKeydown(e) {
 function typingModePanelOpen() {
     return !document.getElementById('cwBar').classList.contains('hidden')
         || !!(window.RttyPanel && RttyPanel.visible())
+        || !!(window.JttyPanel && JttyPanel.visible())
         || digiBarVisible
         || !!(window.Packet && window.Packet.state && window.Packet.state.visible)
         || (typeof window.js8MessengerVisible === 'function' && window.js8MessengerVisible());
@@ -7463,7 +7541,7 @@ document.addEventListener('visibilitychange', function() { if (document.hidden) 
 // the FT8 / JS8 / packet panels, which drive their own TX, get the four soft
 // keys alone (CW keeps its KEY key). The desktop keeps PTT in every mode.
 function digitalPanelOpen() {
-    return !!document.querySelector('#scopeArea .digi-bar:not(.hidden), #scopeArea .js8-bar:not(.hidden), #scopeArea .packet-bar:not(.hidden), #scopeArea .rtty-bar:not(.hidden), #scopeArea .sstv-bar:not(.hidden)');
+    return !!document.querySelector('#scopeArea .digi-bar:not(.hidden), #scopeArea .js8-bar:not(.hidden), #scopeArea .packet-bar:not(.hidden), #scopeArea .rtty-bar:not(.hidden), #scopeArea .sstv-bar:not(.hidden), #scopeArea .jtty-bar:not(.hidden)');
 }
 function pttApplicable() {
     if (!touchUi) return true;
@@ -7792,7 +7870,7 @@ function toggleLanConnection() {
 function closeOtherModes(except) {
     // FT8 <-> JS8: the panel being closed must not restore the VFO, the one
     // opening inherits its snapshot instead (see saveVfoSnapshot).
-    vfoSnapshotHandoff = (except === 'digi' || except === 'js8' || except === 'sstv');
+    vfoSnapshotHandoff = (except === 'digi' || except === 'js8' || except === 'sstv' || except === 'jtty');
     try { closeOtherModesInner(except); } finally { vfoSnapshotHandoff = false; }
 }
 function closeOtherModesInner(except) {
@@ -7819,6 +7897,9 @@ function closeOtherModesInner(except) {
     }
     if (except !== 'sstv' && window.SstvPanel && (SstvPanel.visible() || SstvPanel.state.suspended)) {
         SstvPanel.hide();
+    }
+    if (except !== 'jtty' && window.JttyPanel && JttyPanel.open()) {
+        JttyPanel.hide({ restore: false });   // the panel opening owns the VFO now (or inherits the snapshot)
     }
     // Docked in the CW or the RTTY bar, the contest rows are that bar's and stay with it.
     var contestInCw = ((except === 'cw' || except === 'rtty') && typeof window.contestKeyerDocked === 'function' && window.contestKeyerDocked());
@@ -7851,58 +7932,156 @@ function freedvRestoreModLevel() {
     freedvSavedModLevel = -1;
 }
 
-function toggleFreeDV() {
-    if (freedvModes.length === 0) return;
-    if (freedvEnabled) {
-        send({ cmd: 'setRadeMode', value: false });
-        freedvEnabled = false;
+// DV needs a voice passband.  On a mode without one (CW, RTTY...) take the
+// band's usual sideband; LSB / USB / AM / FM are left alone, DV on FM is
+// the operator's choice.  The modem lives in this page: hand it the ID.
+function dvPrepareRig() {
+    if (['LSB', 'USB', 'AM', 'FM'].indexOf(currentMode) < 0)
+        setMode((currentFreq >= 10000000) ? 'USB' : 'LSB');
+    dvPushId();
+}
+function dvPushId() {
+    var cs = (window.App && window.App.callsign && window.App.callsign.get()) || '';
+    send({ cmd: 'setDvId', call: cs, grid: getMyGrid() });
+}
+
+// Which way to tune while the receiver hears a signal it cannot lock on
+// (RADE V2 corrects +/-31 Hz by itself and reports the direction beyond).
+// +1 = the signal is too high in the audio: the dial goes up on USB, down
+// on LSB.
+function dvMistuneText() {
+    if (freedvSync || !freedvMistune) return '';
+    var up = (freedvMistune > 0) !== (currentMode === 'LSB');
+    return up ? 'TUNE UP \u25B2' : 'TUNE DOWN \u25BC';
+}
+
+// The DV indicator's live fields, without rebuilding it: a rebuild under
+// the pointer eats presses on its buttons.
+function freedvRefreshStats() {
+    if (!freedvEnabled) return;
+    var mode = WfDvModes.find(freedvModeName);
+    var syncEl = document.getElementById('freedvSyncEl');
+    var snrEl = document.getElementById('freedvSnrEl');
+    var foEl = document.getElementById('freedvFoEl');
+    if (syncEl) {
+        syncEl.style.color = freedvSync ? '#00ff88' : '#ff4444';
+        syncEl.textContent = freedvSync ? 'SYNC' : 'NO SYNC';
+    }
+    if (snrEl) snrEl.textContent = 'SNR ' + freedvSNR.toFixed(1);
+    if (foEl) {
+        var tune = dvMistuneText();
+        foEl.style.color = tune ? '#fa0' : '';
+        foEl.textContent = tune || ((mode && mode.hasFreqOffset) ? 'FO ' + freedvFreqOffset.toFixed(1) : '');
+    }
+}
+
+// RADE V2 can be heard with two receivers; the signal and what we send are
+// the same with either.  On the server the modem, and so the choice, is one
+// for every browser.
+function dvHasReceivers(id) {
+    var m = WfDvModes.find(id);
+    return !!(m && m.hasReceivers);
+}
+// The one that is not in use, or not on its way.
+function dvOtherReceiver() {
+    var now = dvReceiverPending || dvReceiver;
+    return WfDvModes.receivers.filter(function(r) { return r.id !== now; })[0];
+}
+function onDvReceiver(msg) {
+    if (msg.dvReceiver) dvReceiver = msg.dvReceiver;
+    dvReceiverPending = msg.pending || '';
+    if (msg.error) dvNotice(msg.error + ' (still on ' + (WfDvModes.receiver(dvReceiver) || {}).label + ')');
+    else if (dvReceiverPending) dvNotice('');
+    updateFreeDVStatus({});
+}
+function dvReceiverHtml() {
+    if (!dvHasReceivers(freedvModeName)) return '';
+    var r = WfDvModes.receiver(dvReceiver);
+    if (!r) return '';
+    var other = dvOtherReceiver();
+    return '<span id="freedvRxEl" title="' + escapeHtml('Receiver: ' + r.label + '. Press for ' + other.label + '. What we send is the same.') + '">'
+        + (dvReceiverPending ? 'LOADING' : escapeHtml(r.label)) + '</span>';
+}
+
+// The mode a press on DV starts: the one used last, if it is still offered.
+function dvPreferred() {
+    var id = '';
+    try { id = localStorage.getItem('wfDvMode') || ''; } catch (e) {}
+    id = WfDvModes.canonical(id);
+    return freedvModes.indexOf(id) >= 0 ? id : freedvModes[0];
+}
+
+function dvStart(id) {
+    id = WfDvModes.canonical(id);
+    if (freedvModes.indexOf(id) < 0) return;
+    if (freedvEnabled && freedvModeName === id) return;
+    closeOtherModes('freedv');
+    dvPrepareRig();
+    if (send({ cmd: 'setFreeDV', enabled: true, mode: id }) === false) return;
+    // From one mode straight to another: what the old one heard is not the
+    // new one's to show.
+    if (freedvEnabled) { freedvSync = false; freedvMistune = 0; radeRxCallsign = ''; radeRxGrid = ''; }
+    freedvModeName = id;
+    try { localStorage.setItem('wfDvMode', id); } catch (e) {}
+    freedvHoldModLevel();
+    // Until the answer comes the indicator says so: the Standalone modem is
+    // megabytes to fetch the first time.
+    dvSetStarting(id);
+}
+
+// A start in progress, and a start that failed, are told in the indicator's
+// place: it only exists while digital voice is on.
+var dvStarting = '';
+var dvStartingTimer = null;
+var dvNoticeText = '';
+var dvNoticeTimer = null;
+function dvSetStarting(id) {
+    dvStarting = id || '';
+    clearTimeout(dvStartingTimer);
+    // No answer at all (a refused command): do not say STARTING for ever.
+    if (dvStarting) dvStartingTimer = setTimeout(function () {
+        dvStarting = '';
+        if (!freedvEnabled) { freedvRestoreModLevel(); updateFreeDVStatus({}); }
+    }, 60000);
+    if (dvStarting) updateFreeDVStatus({});
+}
+var dvStartFailed = false;
+function dvNotice(text, ms) {
+    dvNoticeText = text || '';
+    clearTimeout(dvNoticeTimer);
+    if (dvNoticeText) dvNoticeTimer = setTimeout(function () { dvNoticeText = ''; updateFreeDVStatus({}); }, ms || 8000);
+}
+
+function dvStop() {
+    // A start still on its way is called off as well.
+    if (dvStarting && !freedvEnabled) {
+        dvSetStarting('');
+        send({ cmd: 'setFreeDV', enabled: false });
         freedvRestoreModLevel();
         updateFreeDVStatus({});
         return;
     }
-    closeOtherModes('freedv');
-    // RADE/FreeDV needs a voice-mode passband.  If the radio is on a
-    // digital mode (CW, RTTY, etc.), switch to the conventional SSB side
-    // for the band (USB at/above 10 MHz, LSB below).  Already-voice
-    // modes (LSB/USB/AM/FM) are left alone — the user may be running
-    // RADE deliberately on AM/FM.
-    var FREEDV_VOICE_MODES = ['LSB', 'USB', 'AM', 'FM'];
-    if (FREEDV_VOICE_MODES.indexOf(currentMode) < 0) {
-        setMode((currentFreq >= 10000000) ? 'USB' : 'LSB');
-    }
-    freedvModeName = freedvModes[0];
-    freedvTxGain = 0.25;
-    ALC_SMOOTHED = 0;
-    // Push the shared station callsign so EOO carries it.
-    var cs = window.App && window.App.callsign && window.App.callsign.get();
-    if (cs) send({ cmd: 'setRadeCallsign', value: cs });
-    send({ cmd: 'setRadeMode', value: true });
-    freedvEnabled = true;
-    freedvHoldModLevel();
-    updateFreeDVStatus({});
+    if (!freedvEnabled) return;
+    if (send({ cmd: 'setFreeDV', enabled: false }) === false) return;
+    // Here and not only on the answer: a panel opening over DV saves the
+    // mod level it finds, in this same task.
+    freedvRestoreModLevel();
 }
 
-// Re-push the callsign to the RADE modem whenever the user edits it in
-// the gear dialog. The modem keeps it in C-side state and re-encodes on
-// the next TX over.
+function toggleFreeDV() {
+    if (freedvModes.length === 0) return;
+    if (freedvEnabled || dvStarting) dvStop();
+    else dvStart(dvPreferred());
+}
+
+// The DV modem takes its station ID again whenever the callsign is edited
+// in the gear dialog; it goes out from the next over.
 window.addEventListener('appCallsignChanged', function (ev) {
-    if (freedvEnabled && freedvModeName === 'RADE' && ev && ev.detail) {
-        send({ cmd: 'setRadeCallsign', value: ev.detail });
-    }
+    if (freedvEnabled) dvPushId();
     // Re-render the FreeDV indicator so the "(set callsign)" chip
     // disappears as soon as a call is set.
     if (freedvEnabled) updateFreeDVStatus({});
 });
-
-function cycleFreeDVMode() {
-    if (!freedvEnabled) return;
-    var idx = freedvModes.indexOf(freedvModeName);
-    freedvModeName = freedvModes[(idx + 1) % freedvModes.length];
-    freedvTxGain = 0.25;
-    ALC_SMOOTHED = 0;
-    send({ cmd: 'setFreeDV', enabled: true, mode: freedvModeName });
-    send({ cmd: 'setFreeDVTxGain', value: freedvTxGain });
-}
 
 function updateFreeDVStatus(msg) {
     var freedvWasEnabled = freedvEnabled;
@@ -7914,14 +8093,25 @@ function updateFreeDVStatus(msg) {
     if (msg.freedvSync !== undefined) freedvSync = msg.freedvSync;
     if (msg.freedvSNR !== undefined) freedvSNR = msg.freedvSNR;
     if (msg.freedvFreqOffset !== undefined) freedvFreqOffset = msg.freedvFreqOffset;
+    if (msg.freedvMistune !== undefined) freedvMistune = msg.freedvMistune;
+    if (msg.freedvIdSent !== undefined) freedvIdSent = !!msg.freedvIdSent;
+    if (msg.radeCallsign !== undefined) { radeRxCallsign = msg.radeCallsign || ''; radeRxGrid = msg.radeGrid || ''; }
+    if (!freedvEnabled) { freedvSync = false; freedvMistune = 0; radeRxCallsign = ''; radeRxGrid = ''; }
     // Also handle direct freedvStatus messages (which use short field names)
     if (msg.type === 'freedvStatus') {
+        // The answer to a start.  One that came to nothing gives back the
+        // mod level held for it and says why.
+        dvSetStarting('');
+        if (!freedvEnabled) freedvRestoreModLevel();
+        // The receiver may be what did not start: its switch comes along.
+        dvStartFailed = !!msg.error && !freedvEnabled;
+        dvNotice(msg.error ? 'DIGI VOICE: ' + msg.error : '', dvStartFailed ? 20000 : 8000);
         if (msg.mode !== undefined && msg.mode) freedvModeName = msg.mode;
         if (msg.sync !== undefined) freedvSync = msg.sync;
         if (msg.snr !== undefined) freedvSNR = msg.snr;
     }
 
-    // Update the FreeDV indicator on the spectrum area
+    // The DV indicator over the spectrum
     var indicator = document.getElementById('freedvIndicator');
     if (!indicator) {
         indicator = document.createElement('div');
@@ -7933,42 +8123,59 @@ function updateFreeDVStatus(msg) {
     }
 
     if (freedvEnabled) {
+        var dvMode = WfDvModes.find(freedvModeName);
         var syncColor = freedvSync ? '#00ff88' : '#ff4444';
         var snrText = freedvSNR.toFixed(1);
-        var foHtml = '<span id="freedvFoEl" style="width:72px; display:inline-block; text-align:right;">'
-            + (freedvModeName === 'RADE' ? ('FO ' + freedvFreqOffset.toFixed(1)) : '') + '</span>';
+        // Frequency offset while locked, the way to tune while not.
+        var tuneText = dvMistuneText();
+        var foHtml = '<span id="freedvFoEl" style="width:92px; display:inline-block; text-align:right;' + (tuneText ? ' color:#fa0;' : '') + '">'
+            + (tuneText || ((dvMode && dvMode.hasFreqOffset) ? ('FO ' + freedvFreqOffset.toFixed(1)) : '')) + '</span>';
+        // The dot is the reporter of this mode's own service.
         var rptDot = '';
-        if (reporterEnabled) {
-            var rc = reporterState === 'connected' ? '#0c6' : reporterState === 'error' ? '#f44' : '#fa0';
-            rptDot = '<span style="width:6px;height:6px;border-radius:50%;background:' + rc + ';display:inline-block" title="Reporter: ' + (reporterState || 'off') + '"></span>';
+        var rpt = dvReporterOfMode(dvMode);
+        if (rpt.enabled) {
+            var rc = rpt.state === 'connected' ? '#0c6' : rpt.state === 'error' ? '#f44' : '#fa0';
+            rptDot = '<span style="width:6px;height:6px;border-radius:50%;background:' + rc + ';display:inline-block" title="' + rpt.name + ': ' + (rpt.state || 'off') + '"></span>';
         }
-        var csHtml = (freedvModeName === 'RADE' && radeRxCallsign)
-            ? '<span id="freedvCallsign" style="color:#0ff; min-width:60px; display:inline-block; text-align:center;">' + escapeHtml(radeRxCallsign) + '</span>'
+        // The station being heard: its ID comes during the over and stays
+        // for as long as the signal does.
+        var csHtml = radeRxCallsign
+            ? '<span id="freedvCallsign" style="color:#0ff; min-width:60px; display:inline-block; text-align:center;">' + escapeHtml(radeRxCallsign) + (radeRxGrid ? ' ' + escapeHtml(radeRxGrid) : '') + '</span>'
             : '';
-        // RADE encodes the user's callsign into the EOO frame on PTT-off.
-        // If the user hasn't set one, show a clickable warning that opens
-        // the shared station-callsign dialog.
+        // Our own ID goes out with every over.  No callsign set: a chip
+        // that opens the station settings.  A callsign the mode's ID
+        // cannot carry: say so, the over still goes out.
         var ownCall = window.App && window.App.callsign && window.App.callsign.get();
-        var noCallHtml = (freedvModeName === 'RADE' && !ownCall)
+        var noCallHtml = !ownCall
             ? '<span id="freedvNoCallWarn" title="Click to set your station callsign" style="cursor:pointer; color:#f66; border:1px dashed #a33; border-radius:2px; padding:1px 6px; font-size:10px; font-style:italic;">(set callsign)</span>'
-            : '';
-        indicator.innerHTML = '<span id="freedvModeLink" style="cursor:pointer; text-decoration:underline; min-width:72px; display:inline-block;">FreeDV ' + freedvModeName + '</span>'
+            : (!freedvIdSent
+                ? '<span id="freedvNoIdWarn" title="' + escapeHtml(WfDvModes.label(freedvModeName) + ' cannot carry the callsign ' + ownCall + ': the over goes out without a station ID') + '" style="color:#fa0; border:1px dashed #a70; border-radius:2px; padding:1px 6px; font-size:10px;">ID NOT SENT</span>'
+                : '');
+        var pick = freedvModes.length > 1;
+        indicator.innerHTML = '<span id="freedvModeLink" style="' + (pick ? 'cursor:pointer; text-decoration:underline; ' : '') + 'min-width:56px; display:inline-block;">' + escapeHtml(WfDvModes.label(freedvModeName)) + '</span>'
+            + dvReceiverHtml()
+            + (dvNoticeText ? '<span id="freedvNotice" style="color:#fa0; white-space:normal;">' + escapeHtml(dvNoticeText) + '</span>' : '')
             + noCallHtml
             + '<span id="freedvSyncEl" style="color:' + syncColor + '; width:52px; display:inline-block; text-align:center;">' + (freedvSync ? 'SYNC' : 'NO SYNC') + '</span>'
             + '<span id="freedvSnrEl" style="width:62px; display:inline-block; text-align:right;">SNR ' + snrText + '</span>'
             + csHtml
             + foHtml
-            + '<span id="freedvSettingsBtn" style="cursor:pointer; padding:1px 5px; border:1px solid var(--text-faint); border-radius:3px; font-size:10px;" title="FreeDV Settings">RPT</span>'
+            + '<span id="freedvSettingsBtn" style="cursor:pointer; padding:1px 5px; border:1px solid var(--text-faint); border-radius:3px; font-size:10px;" title="Station and reporter settings">RPT</span>'
             + rptDot
-            + '<span id="freedvMonBtn" style="cursor:pointer; padding:1px 5px; border:1px solid var(--text-faint); border-radius:3px; font-size:10px;">MON</span>';
+            + '<span id="freedvMonBtn" style="cursor:pointer; padding:1px 5px; border:1px solid var(--text-faint); border-radius:3px; font-size:10px;" title="Hold to hear the channel itself">MON</span>';
         indicator.style.display = 'flex';
         layoutScopeTags();
-        // Mode cycle on click
+        // The mode's name opens the list of modes, where there is one.
         var modeLink = document.getElementById('freedvModeLink');
-        if (modeLink) modeLink.onclick = function(e) { e.stopPropagation(); cycleFreeDVMode(); };
-        // (set callsign) chip: open the same Station Settings modal that
-        // the RPT button opens — that's the canonical surface for the
-        // FreeDV reporter callsign / grid that RADE EOO encoding uses.
+        var openPicker = function(e) {
+            e.stopPropagation();
+            dvPickerOpen = true;
+            dvPickerGroup = (dvMode && dvMode.group) || '';
+            if (currentPanel === 'mode') renderModeOverlay(); else setPanel('mode');
+        };
+        if (modeLink && pick) modeLink.onclick = openPicker;
+        // (set callsign) chip: the Station Settings modal the RPT button
+        // opens, where the callsign and grid of the station ID are set.
         var noCallWarn = document.getElementById('freedvNoCallWarn');
         if (noCallWarn) noCallWarn.onclick = function(e) {
             e.stopPropagation();
@@ -7981,7 +8188,7 @@ function updateFreeDVStatus(msg) {
             e.stopPropagation();
             document.getElementById('digiSettingsModal').classList.add('visible');
         };
-        // Monitor: bypass FreeDV decoding while pressed
+        // Monitor: the channel itself, not the decoded speech, while pressed
         var monBtn = document.getElementById('freedvMonBtn');
         if (monBtn) {
             monBtn.onmousedown = monBtn.ontouchstart = function(e) {
@@ -7995,12 +8202,24 @@ function updateFreeDVStatus(msg) {
                 monBtn.style.background = ''; monBtn.style.color = '';
             };
         }
+    } else if (dvNoticeText || dvStarting) {
+        indicator.innerHTML = dvNoticeText
+            ? '<span id="freedvNotice" style="color:#fa0; white-space:normal;">' + escapeHtml(dvNoticeText) + '</span>' + (dvStartFailed ? dvReceiverHtml() : '')
+            : '<span>' + escapeHtml(WfDvModes.label(dvStarting)) + '</span><span id="freedvStarting" style="color:#fa0;">STARTING</span>';
+        indicator.style.display = 'flex';
+        layoutScopeTags();
     } else {
         indicator.style.display = 'none';
         layoutScopeTags();
     }
 
-    // Update mode button and mode overlay to reflect FreeDV state
+    var rxEl = document.getElementById('freedvRxEl');
+    if (rxEl) rxEl.onclick = function(e) {
+        e.stopPropagation();
+        send({ cmd: 'setDvReceiver', value: dvOtherReceiver().id });
+    };
+
+    // The mode tile and the MODE grid say whether DV is on
     updateModeBtnLabel();
     if (currentPanel === 'mode') renderModeOverlay();
 
@@ -8464,6 +8683,7 @@ function handleAudioData(buffer) {
     Recorder.feedRx(pcmData, audioSampleRate);
     if (window.RttyPanel) RttyPanel.feedRx(pcmData);
     if (window.SstvPanel) SstvPanel.feedRx(pcmData);
+    if (window.JttyPanel) JttyPanel.feedRx(pcmData);
 
     if (audioUseWorklet && audioWorkletNode) audioWorkletNode.port.postMessage(floatData, [floatData.buffer]);
     else if (audioJb) audioJb.push(floatData);
@@ -8778,7 +8998,7 @@ function resizeCanvases() {
     // always keeps at least the top 35%.
     var availH = areaRect.height;
     // (The RTTY bar and the contest keyer dock the same way.)
-    ['cwBar', 'rttyBar', 'contestBar'].forEach(function (id) {
+    ['cwBar', 'rttyBar', 'jttyBar', 'contestBar'].forEach(function (id) {
         var dockedBar = document.getElementById(id);
         if (dockedBar && dockedBar.classList.contains('docked')) return;   // inside the CW bar, counted with it
         if (dockedBar && !dockedBar.classList.contains('hidden')) {
@@ -9300,6 +9520,8 @@ function scopeTuneStep() {
     if (currentMode === 'CW' || currentMode === 'CW-R') return 1;
     if (currentMode === 'RTTY' || currentMode === 'RTTY-R') return 1;
     if (window.RttyPanel && RttyPanel.visible()) return 1;
+    // 10 Hz in digital voice: the receivers lock within a few tens of Hz.
+    if (freedvEnabled) return 10;
     return 100;
 }
 
@@ -10477,13 +10699,34 @@ function sendReporterConfig() {
     if (!window.WfwebReporters || !window.WfwebReporters.available) return;
     var fdvCb = document.getElementById('digiReporterEnable');
     var pskCb = document.getElementById('digiPskReporterEnable');
+    var hamdvCb = document.getElementById('digiHamdvReporterEnable');
     send({
         cmd: 'setReporter',
         freedvEnabled: !!(fdvCb && fdvCb.checked),
+        hamdvEnabled: !!(hamdvCb && hamdvCb.checked),
         pskEnabled: !!(pskCb && pskCb.checked),
         callsign: getMyCall(),
         grid: getMyGrid()
     });
+}
+// Which reporter a digital voice mode is told to, and how it stands.
+function dvReporterOfMode(mode) {
+    if (mode && mode.reporter === 'hamdv')
+        return { name: 'hamdv.rfcake.com', enabled: hamdvReporterEnabled, state: hamdvReporterState };
+    return { name: 'FreeDV Reporter', enabled: reporterEnabled, state: reporterState };
+}
+function updateHamdvReporterStatus(msg) {
+    if (msg.enabled !== undefined) hamdvReporterEnabled = msg.enabled;
+    if (msg.state !== undefined) hamdvReporterState = msg.state;
+    var cb = document.getElementById('digiHamdvReporterEnable');
+    var st = document.getElementById('digiHamdvReporterStatus');
+    if (cb && msg.enabled !== undefined) cb.checked = msg.enabled;
+    if (st && msg.state !== undefined) {
+        st.textContent = msg.state === 'waiting' ? 'waiting for Mondrian or NORA'
+                       : msg.refused ? 'not on the map: ' + msg.refused : msg.state;
+        st.style.color = reporterStateColor(msg.refused ? 'error' : msg.state);
+    }
+    if (freedvEnabled) updateFreeDVStatus({});
 }
 function reporterStateColor(state) {
     if (state === 'connected') return '#0c6';
@@ -10564,6 +10807,16 @@ function initReporter() {
         try { cb.checked = localStorage.getItem('digiReporterEnabled') === '1'; } catch(e) {}
         cb.addEventListener('change', function() {
             try { localStorage.setItem('digiReporterEnabled', this.checked ? '1' : '0'); } catch(e) {}
+            sendReporterConfig();
+        });
+    }
+    // Off until switched on here: the FreeDV Reporter being on is not the
+    // operator's word for this map.
+    var hamdvCb = document.getElementById('digiHamdvReporterEnable');
+    if (hamdvCb) {
+        try { hamdvCb.checked = localStorage.getItem('digiHamdvReporterEnabled') === '1'; } catch(e) {}
+        hamdvCb.addEventListener('change', function() {
+            try { localStorage.setItem('digiHamdvReporterEnabled', this.checked ? '1' : '0'); } catch(e) {}
             sendReporterConfig();
         });
     }
@@ -13150,8 +13403,9 @@ function defaultLogMode() {
     if (digiBarVisible) return digiMode;
     if (window.RttyPanel && RttyPanel.visible()) return 'RTTY';   // the rig sits on LSB while AFSK runs
     if (window.SstvPanel && SstvPanel.visible()) return 'SSTV';
+    if (window.JttyPanel && JttyPanel.open()) return 'JTTY';     // the rig sits on USB
     if (typeof window.js8MessengerVisible === 'function' && window.js8MessengerVisible()) return 'JS8';
-    if (freedvEnabled) return 'FREEDV';
+    if (freedvEnabled) { var dv = WfDvModes.find(freedvModeName); return dv ? dv.logMode : 'DIGITALVOICE'; }
     return (currentMode && currentMode !== '---') ? currentMode : 'SSB';
 }
 
@@ -13469,6 +13723,9 @@ function initDigiHandlers() {
             try { localStorage.setItem('digiGrid', this.value); } catch(e) {}
             updateDigiMsgRows();
             sendReporterConfig();
+            // The digital voice modes that carry a grid send it with the
+            // callsign: the modem in this page has to hear of a new one.
+            if (freedvEnabled) dvPushId();
         });
     }
 
@@ -14096,6 +14353,9 @@ window.dispatchEvent(new Event('ft8tsReady'));
 <script src="rtty.js"></script>
 <script src="rtty-panel.js"></script>
 <script src="sstv-panel.js"></script>
+<!-- JTTY: the bar (jtty-panel.mjs) over the modem bridge jtty.mjs; the decoder
+     runs in jtty-worker.js. -->
+<script type="module" src="jtty-panel.mjs"></script>
 <script src="ctcss.js"></script>
 <script src="dxcc.js"></script>
 <script src="packet.js"></script>

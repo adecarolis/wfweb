@@ -107,6 +107,17 @@ LogEvent classify(const QString &message)
         || s.startsWith("Web: Failed to start USB audio output"))
         return event(LogEvent::AudioWarning, s);
 
+    // Shared Station (src/webserver.cpp): the code that makes the first
+    // admin, or resets one after --shared-reset-admin.
+    {
+        const QString code = capture(s, "^Shared: (?:ADMIN RECOVERY|no admin account yet) - .*enter setup code (\\S+)");
+        if (!code.isEmpty()) {
+            LogEvent e = event(LogEvent::SetupCode, code);
+            e.recovery = s.startsWith("Shared: ADMIN RECOVERY");
+            return e;
+        }
+    }
+
     if (s.contains("overridden via CLI") || s.startsWith("Loading settings from"))
         return event(LogEvent::Note, s);
 

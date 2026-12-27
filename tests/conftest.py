@@ -29,6 +29,13 @@ from mock_serial_radio import SerialMockRadio
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 WFWEB_BIN = PROJECT_ROOT / "wfweb"
 
+# No server a test starts may reach a live spotting map (the FreeDV Reporter,
+# hamdv.rfcake.com): a test station there is on show to everybody.  Port 9
+# refuses the connection; a test that wants a service names its own
+# (tests/mock_reporter.py).
+for _var in ("WFWEB_HAMDV_URL", "WFWEB_FREEDV_REPORTER_URL"):
+    os.environ.setdefault(_var, "ws://127.0.0.1:9/socket.io/?EIO=4&transport=websocket")
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -92,7 +99,7 @@ def _wait_for_connected(url: str, timeout: float = 15.0) -> bool:
                 info = data.get("info", data)
                 if info.get("connected", False):
                     return True
-        except (requests.ConnectionError, requests.JSONDecodeError):
+        except (requests.ConnectionError, requests.Timeout, requests.JSONDecodeError):
             pass
         time.sleep(0.3)
     return False
@@ -228,7 +235,7 @@ def _wait_for_cache(status_url: str, timeout: float = 30.0) -> bool:
                         and isinstance(data.get("mode"), str)
                         and data["mode"]):
                     return True
-        except (requests.ConnectionError, requests.JSONDecodeError):
+        except (requests.ConnectionError, requests.Timeout, requests.JSONDecodeError):
             pass
         time.sleep(0.3)
     return False

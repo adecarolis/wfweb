@@ -7,8 +7,16 @@ over from rig A with real speech as the mic and checks, at rig B:
 
   1. B on plain SSB: the modem signal arrives whole, no quiet 20 ms window
      in the voice part of the over, and as long as the over was;
-  2. B in RADE: the callsign of the end-of-over frame is decoded, so the
-     frame went out complete before the key dropped.
+  2. B in RADE V2: A's callsign is decoded.  It is streamed all over long
+     (a block takes about 4.5 s), so it shows the over's frames arrived in
+     order with none missing.
+
+--mode takes any digital voice mode of the server (RADEV2, MONDRIAN,
+MONDRIANLITE, NORAV1, NORAV2).  The modes of N4IP carry a grid with the
+callsign, and B must show both; NORA V2 sends them in pauses of the voice
+and as the over ends.  --rx-mode puts B in another mode than A (MONDRIAN
+and MONDRIANLITE are one signal).  --receiver original has B hear RADE V2
+with the receiver of rade_c instead of RADE2-RX, the default.
 
 The virtual rig takes TX audio in any shape, so this cannot show what a
 real IC-705 does with a burst; it shows the paced audio is intact and in
@@ -17,10 +25,20 @@ session ("LAN modem TX - 15.0 s sent in 751 slices, encoder ran dry 0
 time(s)").
 
     scripts/testrig.sh up 2
-    uv run --with websockets --with numpy tests/rade_lan_bench.py
+    uv run --with websockets --with numpy tests/rade_lan_bench.py [--mode NORAV1]
     scripts/testrig.sh down
 
-Speech and not a tone: RADE's modem syncs poorly on synthetic audio.
+--reporter PORT also checks what the two stations tell their spotting
+service (the FreeDV Reporter for RADE V2, hamdv.rfcake.com for the others):
+A's keying, and at B what is heard, first without a callsign and then with
+A's.  It serves a stand-in for the service on PORT, never the live map, so
+the bench servers must have been started pointing at it:
+
+    U="ws://127.0.0.1:9199/socket.io/?EIO=4&transport=websocket"
+    WFWEB_HAMDV_URL=$U WFWEB_FREEDV_REPORTER_URL=$U scripts/testrig.sh up 2
+    uv run --with websockets --with numpy tests/rade_lan_bench.py --mode NORAV2 --reporter 9199
+
+Speech and not a tone: the encoder is a speech model.
 """
 import argparse, json, math, os, ssl, struct, sys, threading, time
 import numpy as np
@@ -34,8 +52,23 @@ ap.add_argument('--a', type=int, default=9080, help='web port of the transmittin
 ap.add_argument('--b', type=int, default=9090, help='web port of the receiving rig')
 ap.add_argument('--seconds', type=float, default=12.0)
 ap.add_argument('--call', default='W1AAA')
-ap.add_argument('--wav', default=os.path.join(HERE, '..', 'resources', 'radae_nopy', 'wav', 'peter.wav'))
+ap.add_argument('--grid', default='FN42')
+ap.add_argument('--mode', default='RADEV2', help='digital voice mode of the transmitting rig')
+ap.add_argument('--rx-mode', default='', help='mode of the receiving rig (default: the same)')
+ap.add_argument('--receiver', default='rade2rx', choices=['original', 'rade2rx'],
+                help='what the receiving rig hears RADE V2 with')
+ap.add_argument('--reporter', type=int, default=0,
+                help='serve a stand-in spotting service on this port and check the reports')
+ap.add_argument('--wav', default=os.path.join(HERE, '..', 'resources', 'rade_c', 'wav', 'peter.wav'))
 args = ap.parse_args()
+RX_MODE = args.rx_mode or args.mode
+# RADE V2's ID is the callsign alone.
+GRID = '' if args.mode == 'RADEV2' else args.grid[:4].upper()
+# The mode's spotting service and its name there (include/dvmodes.h).
+HAMDV = {'MONDRIAN': 'MONDRIAN1', 'MONDRIANLITE': 'MONDRIAN1', 'NORAV1': 'NORAV1', 'NORAV2': 'NORAV2'}
+SERVICE = 'hamdv' if args.mode in HAMDV else 'freedv'
+SPOT_MODE = HAMDV.get(args.mode, args.mode)
+B_CALL, B_GRID = 'W1BBB', 'FN43'
 
 
 def tls():
@@ -70,7 +103,8 @@ class Rig:
     def __init__(self, port):
         self.ws = connect(f"wss://127.0.0.1:{port}", ssl=tls(), open_timeout=10, max_size=None)
         self.audio = []          # (monotonic time, int16 array) of 0x02 frames
-        self.calls = []          # RADE callsigns decoded
+        self.calls = []          # station IDs decoded: (callsign, grid)
+        self.status = {}         # the last freedvStatus
         self.stop = threading.Event()
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -91,7 +125,9 @@ class Rig:
                 except ValueError:
                     continue
                 if j.get('type') == 'radeCallsign' and j.get('callsign'):
-                    self.calls.append(j['callsign'])
+                    self.calls.append((j['callsign'], j.get('grid', '')))
+                if j.get('type') == 'freedvStatus':
+                    self.status = j
 
     def send(self, **cmd):
         self.ws.send(json.dumps(cmd))
@@ -134,12 +170,24 @@ def check(ok, msg):
         fails += 1
 
 
+spots = None
+if args.reporter:
+    sys.path.insert(0, HERE)
+    from mock_reporter import MockMap
+    spots = MockMap(args.reporter)
+
 a, b = Rig(args.a), Rig(args.b)
-a.send(cmd='setStationCallsign', callsign=args.call, grid='FN42')
-a.send(cmd='setFreeDV', enabled=True, mode='RADE')
+a.send(cmd='setStationCallsign', callsign=args.call, grid=args.grid)
+if spots:
+    b.send(cmd='setStationCallsign', callsign=B_CALL, grid=B_GRID)
+    for rig in (a, b):
+        rig.send(cmd='setReporter', freedvEnabled=SERVICE == 'freedv', hamdvEnabled=SERVICE == 'hamdv')
+a.send(cmd='setFreeDV', enabled=True, mode=args.mode)
 b.send(cmd='setFreeDV', enabled=False)
 b.send(cmd='enableAudio', value=True)
 time.sleep(2.0)
+check(a.status.get('enabled') is True and a.status.get('freedvMode') == args.mode,
+      f"A is in {args.mode}: {json.dumps({k: a.status.get(k) for k in ('enabled', 'freedvMode', 'freedvIdSent', 'error')})}")
 
 # ---- 1. the modem signal as B's receiver hears it
 b.audio.clear()
@@ -165,8 +213,7 @@ check(len(loud) > 0, "B hears A's over")
 if len(loud):
     first = k0 + int(loud[0])
     last = k0 + int(loud[-1])
-    # The voice part only: the end-of-over frame after the release has a
-    # quiet stretch of its own (pilots, data slots, pilots).
+    # The voice part only, not the end-of-over frame after the release.
     voice = rms[first:k1 + 1]
     quiet = int(np.sum(voice <= thr))
     check(quiet == 0, f"no quiet 20 ms window in {len(voice) * 0.02:.1f} s of modem signal "
@@ -175,18 +222,64 @@ if len(loud):
     check(abs(heard - (t_unkey - t_key)) < 1.0,
           f"over heard for {heard:.2f} s, keyed for {t_unkey - t_key:.2f} s")
 
-# ---- 2. the end-of-over callsign, B in RADE
-b.send(cmd='setFreeDV', enabled=True, mode='RADE')
+# ---- 2. the station ID sent with the over, B in the mode
+b.send(cmd='setDvReceiver', value=args.receiver)
+b.send(cmd='setFreeDV', enabled=True, mode=RX_MODE)
 time.sleep(2.0)
+check(b.status.get('enabled') is True and b.status.get('freedvMode') == RX_MODE, f"B is in {RX_MODE}")
 got = False
 for attempt in range(3):
     b.calls.clear()
-    one_over(a, args.seconds)
+    t_key2, t_unkey2 = one_over(a, args.seconds)
     time.sleep(1.5)
-    if args.call in b.calls:
+    if (args.call, GRID) in b.calls:
         got = True
         break
-check(got, f"B decoded the end-of-over callsign {args.call} (attempt {attempt + 1} of 3)")
+check(got, f"B decoded the station ID {args.call} {GRID} (attempt {attempt + 1} of 3; heard {sorted(set(b.calls))})")
+
+# ---- 3. what the two stations told their spotting service
+if spots:
+    time.sleep(2.5)             # B's last reports, and the ID that comes as the over ends
+    role = 'report_wo' if SERVICE == 'hamdv' else 'report'
+    with spots.lock:
+        conns = [c for c in spots.conns if c['signon']]
+        ca = [c for c in conns if c['signon']['callsign'] == args.call]
+        cb = [c for c in conns if c['signon']['callsign'] == B_CALL]
+        ev = lambda cs, name: [(t, d) for c in cs for (n, d), t in zip(c['events'], c['times']) if n == name]
+        a_tx, a_rx, b_rx, b_tx = ev(ca, 'tx_report'), ev(ca, 'rx_report'), ev(cb, 'rx_report'), ev(cb, 'tx_report')
+        roles = sorted({c['signon']['role'] for c in conns})
+        grids = sorted({c['signon']['grid_square'] for c in cb})
+    check(bool(ca) and bool(cb), f"both stations signed on ({len(ca)} connection(s) as {args.call}, {len(cb)} as {B_CALL})")
+    check(roles == [role], f"signed on as {role}, the role of {SERVICE} (got {roles})")
+    check(grids == [B_GRID], f"B gave its locator {B_GRID} (got {grids})")
+    told = sorted({d['mode'] for _, d in a_tx + a_rx + b_rx + b_tx})
+    check(told == [SPOT_MODE], f"every report names the mode {SPOT_MODE} (got {told})")
+    # The last over, as A told it: keyed, then unkeyed.
+    keys = [d['transmitting'] for t, d in a_tx if t >= t_key2 - 0.5]
+    check(keys == [True, False], f"A reported its key down and up ({keys})")
+    heard = [(t, d) for t, d in b_rx if t >= t_key2]
+    named = [d for _, d in heard if d['callsign'] == args.call]
+    check(len(heard) > 0 and heard[0][1]['callsign'] == '',
+          f"B reported a signal before it knew whose ({len(heard)} report(s), the first for '{heard[0][1]['callsign'] if heard else None}')")
+    check(len(named) > 0, f"B reported hearing {args.call} ({len(named)} of {len(heard)} report(s))")
+    check(all(d['callsign'] in ('', args.call) for _, d in heard),
+          f"B reported nobody else ({sorted({d['callsign'] for _, d in heard})})")
+    snrs = [d['snr'] for _, d in heard]
+    if SERVICE == 'hamdv':
+        check(all(isinstance(x, (int, float)) and abs(x * 10 - round(x * 10)) < 1e-6 for x in snrs),
+              f"SNR in tenths of a dB ({snrs[:6]})")
+        per_s = len(heard) / max(1.0, t_unkey2 - t_key2)
+        check(0.5 <= per_s <= 1.6, f"about one report a second while receiving ({len(heard)} in {t_unkey2 - t_key2:.1f} s)")
+    else:
+        check(all(isinstance(x, int) for x in snrs), f"SNR in whole dB ({snrs[:6]})")
+    late = [t - t_unkey2 for t, _ in heard if t > t_unkey2 + 4.0]
+    check(not late, f"nothing reported once the signal was gone ({[round(x, 1) for x in late]} s after the unkey)")
+    mine = [round(t - t_key2, 1) for t, _ in a_rx if t_key2 <= t <= t_unkey2 + 2.0]
+    check(not mine, f"A reported nothing heard while it transmitted or for 2 s after ({mine})")
+    for rig in (a, b):
+        rig.send(cmd='setReporter', freedvEnabled=False, hamdvEnabled=False)
+    time.sleep(1.0)
+    check(not any(c['open'] for c in conns), "both stations left the map when the reporting was switched off")
 
 a.send(cmd='setFreeDV', enabled=False)
 b.send(cmd='setFreeDV', enabled=False)

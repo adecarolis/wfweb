@@ -42,10 +42,10 @@
 
 #include "cachingqueue.h"
 #include "audioconverter.h"
-#include "freedvprocessor.h"
 #include "freedvreporter.h"
 #include "pskreporter.h"
-#include "radeprocessor.h"
+#include "dvmodem.h"
+#include "dvmodes.h"
 #include "direwolfprocessor.h"
 #include "ax25linkprocessor.h"
 #include "aprsprocessor.h"
@@ -69,6 +69,11 @@ protected:
             if (chain.size() > 1) socket->setLocalCertificateChain(chain);
             else socket->setLocalCertificate(cert);
             socket->setPrivateKey(key);
+            // Qt's default for a server socket is QueryPeer, which asks the
+            // browser for a client certificate; Chrome then shows a "Select a
+            // certificate" dialog on any PC that has one installed. We never
+            // use one.
+            socket->setPeerVerifyMode(QSslSocket::VerifyNone);
             socket->startServerEncryption();
             addPendingConnection(socket);
         } else {
@@ -123,12 +128,10 @@ signals:
                           quint8 opusComplexity, quint8 resampleQuality);
     void sendToTxConverter(audioPacket audio);
     void haveTxAudioData(audioPacket audio);
-    void setupFreeDV(int mode, quint32 radioSampleRate);
-    void sendToFreeDVRx(audioPacket audio);
-    void sendToFreeDVTx(audioPacket audio);
-    void setupRade(quint32 radioSampleRate);
-    void sendToRadeRx(audioPacket audio);
-    void sendToRadeTx(audioPacket audio);
+    // Digital voice modem (DvModem, its own thread)
+    void setupDv(const QString &mode, quint32 radioSampleRate);
+    void sendToDvRx(audioPacket audio);
+    void sendToDvTx(audioPacket audio);
     void setupPacket(quint32 radioSampleRate);
     void sendToPacketRx(audioPacket audio);
 
@@ -203,22 +206,20 @@ private slots:
     // own state machine — fires when Qt's internal queue actually underruns.
     void onUsbAudioOutputStateChanged(QAudio::State state);
 
-    // FreeDV codec2
-    void onFreeDVRxReady(audioPacket audio);
-    void onFreeDVTxReady(audioPacket audio);
-    void onFreeDVStats(float snr, bool sync);
-    void onFreeDVRxCallsign(const QString &callsign);
+    // Digital voice modem
+    void onDvRxReady(audioPacket audio);
+    void onDvTxReady(audioPacket audio);
+    void onDvStats(float snr, bool sync, float freqOffset, int mistune);
+    void onDvRxCallsign(const QString &callsign, const QString &grid);
+    void onDvTxIdStatus(bool sent);
+    void onDvReceiverStatus(const QString &receiver, const QString &error);
+    void onDvInitFailed(const QString &mode, const QString &error);
     void onReporterStateChanged(int state);
     void onPskReporterStateChanged(int state);
+    void onHamdvReporterStateChanged(int state);
     void drainFreeDVTxBuffer();
     void modemLanTxDrain();
     void usbTxPump();
-
-    // RADE V1
-    void onRadeRxReady(audioPacket audio);
-    void onRadeTxReady(audioPacket audio);
-    void onRadeStats(float snr, bool sync, float freqOffset);
-    void onRadeRxCallsign(const QString &callsign);
 
     // Dire Wolf packet (AX.25 / APRS)
     void onPacketRxDecoded(int chan, QJsonObject frame);
@@ -499,12 +500,13 @@ private:
     // state distinguishes "waiting" (checkbox on but the matching mode isn't
     // active) from "connecting" (actually trying to reach the server).
     void notifyFreedvReporterStatus();
+    void notifyHamdvReporterStatus();
     void notifyPskReporterStatus();
     void sendBinaryToAll(const QByteArray &data);
     void sendBinaryToAudioClients(const QByteArray &data);
     // Common TX-audio writer.  Takes mono int16 LE PCM, expands to stereo
-    // if the device requires it, optionally applies freedvTxGain (ALC-
-    // controlled), and writes to usbAudioOutputDevice.  Called from
+    // if the device requires it, optionally applies the packet modem's
+    // fixed gain (PACKET_USB_TX_GAIN), and writes to usbAudioOutputDevice.  Called from
     // usbTxPump (mic / FT8 / voice — applyGain=false) and
     // drainPacketUsbTxBuffer (PKT — applyGain=true).  Same writer for
     // both, which is the structural unification of TX audio plumbing.
@@ -888,10 +890,9 @@ private:
     void modemLanTxReset();
     int modemLanTxPendingMs() const;
 
-    // FreeDV processing
-    FreeDVProcessor *freedvProcessor = nullptr;
-    QThread *freedvThread = nullptr;
+    // Spot reporters
     FreeDVReporter *freedvReporter = nullptr;
+    FreeDVReporter *hamdvReporter = nullptr;    // hamdv.rfcake.com: Mondrian and NORA
     PskReporter *pskReporter = nullptr;
     QString reporterCallsign;
     QString reporterGrid;
@@ -934,29 +935,58 @@ private:
     QString contestActive_;             // session id, empty = the station log
     mutable QHash<QString, QSharedPointer<Logbook>> contestLogs_;   // opened on first use
     bool reporterEnabled = false;       // FreeDV Reporter toggle
+    bool hamdvReporterEnabled = false;  // hamdv.rfcake.com toggle: its own consent, never implied by the other
     bool pskReporterEnabled = false;    // pskreporter.info toggle (FT8/FT4)
     bool digiActive = false;            // browser DIGI panel open (FT8/FT4)
     QString digiMode = QStringLiteral("FT8");
+    // Digital voice.  The names say "freedv" because the WebSocket messages
+    // do (setFreeDV, freedvStatus); they cover every mode of dvmodes.h.
+    DvModem *dvModem = nullptr;
+    QThread *dvThread = nullptr;
+    void createDvModem();           // once, when the audio path is up
+    void addDvStatus(QJsonObject &o) const;     // the receiver's state, for status messages
+    QJsonObject dvStatusJson() const;           // a whole freedvStatus message
+    // The receiver RADE V2 is heard with (Dv::isReceiver).  The modem is one
+    // for all browsers, so the choice is the station's: kept in the settings
+    // file, told to every page (dvReceiver).
+    QString dvReceiver_ = QString::fromLatin1(Dv::kReceiverDefault);
+    QString dvReceiverPending_;                 // asked for with RADE V2 on, the modem has not answered yet
+    int dvReceiverAsked_ = 0;                   // setReceiver calls the modem has not answered
+    void loadDvReceiver();
+    void setDvReceiver(const QString &receiver);
+    void adoptDvReceiver(const QString &receiver);
+    QJsonObject dvReceiverJson(const QString &error = QString()) const;
+    const DvMode *dvMode() const { return Dv::find(freedvModeName); }
+    QString dvReporterMode() const;             // the mode's name at its spotting service
+    // Digital voice is on in a mode the FreeDV Reporter knows.  A mode is
+    // reported to its own service and never to another (DvMode::reporter):
+    // the reporter connects, and is told anything, only while this is true.
+    bool dvOnFreedvReporter() const;
+    bool dvOnHamdv() const;                     // a Mondrian / NORA mode is on and a rig is connected
+    FreeDVReporter *dvReporter() const;         // the reporter of the mode that is on, or nullptr
+    bool dvMayReportRx() const;
+    void seedDvReporter(FreeDVReporter *r);     // station, frequency and sideband as they are now
+    void hamdvFollowMode();
+    bool rigTransmitting = false;               // the rig's own TX state, as last read
+    QElapsedTimer dvUnkeyed;                    // since the last unkey
+    void setDvRxStation(const QString &callsign, const QString &grid);
+    void dvKeepStationAWhile();                 // the station shown goes in 10 s
+    QTimer *dvCallsignClearTimer = nullptr;     // clears the station a while after its over
     bool freedvEnabled = false;
-    int freedvMode = 0;
-    QString freedvModeName = QStringLiteral("RADE");
+    QString freedvModeName = Dv::defaultId();
     float freedvSNR = 0.0f;
     bool freedvSync = false;
+    float freedvFreqOffset = 0.0f;
+    int freedvMistune = 0;          // which way to tune while not locked
+    bool freedvIdSent = true;       // false: this mode cannot carry our callsign
+    QString dvRxCallsign;           // station heard, held while the signal lasts
+    QString dvRxGrid;
     QTimer *reporterSnrTimer = nullptr;    // periodic SNR updates to FreeDV Reporter
     QString lastReportedCallsign;          // callsign to include in periodic reports
     QByteArray freedvTxBuffer;
     QTimer *freedvTxDrainTimer = nullptr;
-    bool freedvTxActive = false;  // true once ALSA restarted for FreeDV TX
-    float freedvTxGain = 0.25f;   // ALC-controlled gain applied to modem output
-    bool freedvMonitor = false;   // bypass FreeDV RX to hear raw SSB
-
-    // RADE V1 processing
-    RadeProcessor *radeProcessor = nullptr;
-    QThread *radeThread = nullptr;
-    float freedvFreqOffset = 0.0f;  // RADE frequency offset estimate
-    QString radeRxCallsign;          // last decoded callsign from EOO
-    bool radeEooDraining = false;    // true while draining EOO frame to ALSA
-    QTimer *radeCallsignClearTimer = nullptr;  // delayed UI clear after decode
+    bool freedvTxActive = false;  // true once ALSA restarted for DV TX
+    bool freedvMonitor = false;   // bypass the DV receiver to hear raw SSB
 
     // Dire Wolf packet (AX.25 / APRS)
     DireWolfProcessor *dwProc = nullptr;

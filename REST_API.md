@@ -35,7 +35,7 @@ When SSL is not available on the host system, port 8080 is plain HTTP and port 8
 > (made once from a logged-in browser: `POST /api/v1/auth/tokens`). Logins themselves are
 > refused on this port — a password must not travel in clear.
 
-> **Hamlib rigctld** (server build only): TCP, default port 4532, bound to `127.0.0.1`. Disabled by default — enable with `--rigctld-port 4532` or `RigCtldEnabled=true` in settings. Pass `--rigctld-bind-all` to listen on all interfaces (the Hamlib protocol is unauthenticated, so binding to a network interface hands PTT to anyone on the LAN). PTT requests route through the same path the WebSocket `setPTT` command uses, so RADE EOO synthesis and packet TX coordination stay intact. Use any Hamlib client (`rigctl`, fldigi, WSJT-X, POTACAT, gpredict) with `-m 2 -r 127.0.0.1:4532`.
+> **Hamlib rigctld** (server build only): TCP, default port 4532, bound to `127.0.0.1`. Disabled by default — enable with `--rigctld-port 4532` or `RigCtldEnabled=true` in settings. Pass `--rigctld-bind-all` to listen on all interfaces (the Hamlib protocol is unauthenticated, so binding to a network interface hands PTT to anyone on the LAN). PTT requests route through the same path the WebSocket `setPTT` command uses, so the digital voice end-of-over and packet TX coordination stay intact. Use any Hamlib client (`rigctl`, fldigi, WSJT-X, POTACAT, gpredict) with `-m 2 -r 127.0.0.1:4532`.
 
 ---
 
@@ -554,7 +554,8 @@ off and its level), `txBandwidth` (the SSB transmit filter, 0 WIDE / 1 MID /
 `micGain` and `micInput` (`USB` or `LAN`: which of the rig's modulation
 inputs the mic level belongs to), `alcMeter`, `monitor`, `antenna`,
 `duplex` and the tone keys, `pbtInner` / `pbtOuter`, `scopeMode`, the
-`freedv*` and reporter state. Likewise `info` says what the rig has:
+`freedv*`, `dvReceiver` and reporter state (the digital voice modes; the
+names kept their FreeDV spelling). Likewise `info` says what the rig has:
 `hasCompressor`, `hasCompLevel`, `hasTxBandwidth`, `hasBreakIn`,
 `hasTuner`, `hasDuplex`, and each band's stacking register `bsr`.
 
@@ -695,8 +696,8 @@ curl -s -X PUT http://localhost:8081/api/v1/radio/ptt \
   -d '{"transmitting": false}' | jq .
 ```
 
-The key takes the same path as the page's PTT and rigctld's: in RADE the
-unkey sends the end-of-over frame first. With `--shared` this route only
+The key takes the same path as the page's PTT and rigctld's: in digital
+voice the modem's end-of-over frame goes out before the rig is unkeyed. With `--shared` this route only
 reads: the `PUT` answers `403`.
 
 ---

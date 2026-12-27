@@ -27,6 +27,8 @@ tools/virtualrig/virtualrig
 launcher/*_resource.rc
 # Generated on every build (buildid.pri, tools/build-id.sh).
 wfweb_build.h
+# Patched copies of the vocoders' sources (wfweb.pro, MSVC only).
+/vocoder-msvc/
 .testrig/
 /dist/
 # Emscripten Opus + RADE build cache (rebuilt by build-rade-wasm.sh).

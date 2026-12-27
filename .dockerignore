@@ -14,7 +14,7 @@ release/
 debug/
 
 # RADE submodule build (rebuilt inside container)
-resources/radae_nopy/build/
+resources/rade_c/build/
 
 # Git and CI
 .git

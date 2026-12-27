@@ -39,11 +39,13 @@ struct LogEvent {
         LanLoginFailed,
         LanFailed,          // detail = reason
         AudioWarning,       // detail = message
+        SetupCode,          // Shared Station: detail = the code; recovery says which kind
         Note                // detail = message (CLI override, settings path)
     };
     Kind kind = Plain;
     QString detail;
     bool https = false;
+    bool recovery = false;
 };
 
 namespace LogParser {

@@ -7,6 +7,9 @@
 #include "../launcher/src/portowner.h"
 
 #include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QSettings>
 #include <cstdlib>
 
 namespace {
@@ -112,6 +115,162 @@ int main()
         require(args.last() == "127.0.0.1:2237", "extra arguments come last");
     }
 
+    // Server options: nothing set, nothing added.
+    {
+        LaunchConfig c;
+        require(c.problems().isEmpty(), "the defaults can be started");
+        require(c.optionSummary().isEmpty(), "the defaults have no option summary");
+    }
+
+    // -d never swallows a path: it sits ahead of -l.
+    {
+        LaunchConfig c;
+        c.debugLog = true;
+        const QStringList args = c.toArguments(log);
+        const int d = indexOfFlag(args, "-d");
+        require(d >= 0 && args.value(d + 1) == "-l", "-d is followed by -l, not by a file name");
+        require(valueOf(args, "-l") == log, "-l still carries the log file with -d");
+    }
+
+    // rigctld: left to the settings, on with a port, off.
+    {
+        LaunchConfig c;
+        c.rigCtlBindAll = true;
+        QStringList args = c.toArguments(log);
+        require(indexOfFlag(args, "--rigctld-port") < 0 && indexOfFlag(args, "--no-rigctld") < 0,
+                "rigctld left to the settings adds neither flag");
+        require(indexOfFlag(args, "--rigctld-bind-all") >= 0, "bind-all goes with the settings' rigctld");
+
+        c.rigCtl = LaunchConfig::On;
+        c.rigCtlPort = 4533;
+        args = c.toArguments(log);
+        require(valueOf(args, "--rigctld-port") == "4533", "--rigctld-port carries the port");
+        require(c.optionSummary().join(',').contains("rigctld on 4533"), "summary names the rigctld port");
+
+        c.rigCtl = LaunchConfig::Off;
+        args = c.toArguments(log);
+        require(indexOfFlag(args, "--no-rigctld") >= 0, "--no-rigctld when off");
+        require(indexOfFlag(args, "--rigctld-port") < 0, "no port when off");
+        require(indexOfFlag(args, "--rigctld-bind-all") < 0, "no bind-all when off");
+
+        c.rigCtl = LaunchConfig::On;
+        c.rigCtlPort = 8081;
+        require(!c.problems().isEmpty(), "rigctld on the REST port is refused");
+        c.rigCtlPort = 8080;
+        require(!c.problems().isEmpty(), "rigctld on the web port is refused");
+    }
+
+    // Remote logger.
+    {
+        LaunchConfig c;
+        c.remoteLogDecodes = true;
+        require(indexOfFlag(c.toArguments(log), "--remote-log-decodes") < 0,
+                "decodes are not forwarded unless remote logging is on from here");
+        c.remoteLog = LaunchConfig::On;
+        require(!c.problems().isEmpty(), "remote logging on without an address is refused");
+        c.remoteLogTarget = " 127.0.0.1:2237 ";
+        require(c.problems().isEmpty(), "with an address it can start");
+        QStringList args = c.toArguments(log);
+        require(valueOf(args, "--remote-log") == "127.0.0.1:2237", "--remote-log carries the trimmed target");
+        require(indexOfFlag(args, "--remote-log-decodes") >= 0, "--remote-log-decodes with it");
+        c.remoteLog = LaunchConfig::Off;
+        args = c.toArguments(log);
+        require(indexOfFlag(args, "--no-remote-log") >= 0 && indexOfFlag(args, "--remote-log") < 0,
+                "--no-remote-log alone when off");
+    }
+
+    // Certificate: both files or neither.
+    {
+        LaunchConfig c;
+        c.certFile = "C:/certs/shack.pem";
+        require(!c.problems().isEmpty(), "a certificate without its key is refused");
+        require(indexOfFlag(c.toArguments(log), "--cert") < 0, "half a pair adds no flag");
+        c.keyFile = "C:/certs/shack.key";
+        require(c.problems().isEmpty(), "the pair can start");
+        const QStringList args = c.toArguments(log);
+        require(valueOf(args, "--cert") == "C:/certs/shack.pem" && valueOf(args, "--key") == "C:/certs/shack.key",
+                "--cert and --key carry the files");
+    }
+
+    // Data locations and the audio system.
+    {
+        LaunchConfig c;
+        c.logbookFile = "D:/ham/log.adi";
+        c.sstvDir = "D:/ham/sstv pictures";
+        c.contestDir = "D:/ham/contests";
+        c.audioSystem = 2;
+        const QStringList args = c.toArguments(log);
+        require(valueOf(args, "--logbook") == "D:/ham/log.adi", "--logbook");
+        require(valueOf(args, "--sstv-dir") == "D:/ham/sstv pictures", "--sstv-dir stays one argument");
+        require(valueOf(args, "--contest-dir") == "D:/ham/contests", "--contest-dir");
+        require(valueOf(args, "--audio-system") == "2", "--audio-system");
+        require(LaunchConfig::displayLine(args).contains("\"D:/ham/sstv pictures\""),
+                "a path with a space is quoted in the shown command line");
+    }
+
+    // LAN ports only for a LAN rig, only when set.
+    {
+        LaunchConfig c;
+        c.lanControlPort = 50011;
+        c.lanAudioPort = 50013;
+        require(indexOfFlag(c.toArguments(log), "--lan-control") < 0, "no LAN ports for a USB rig");
+        c.transport = LaunchConfig::Lan;
+        c.lanHost = "192.168.1.50";
+        const QStringList args = c.toArguments(log);
+        require(valueOf(args, "--lan-control") == "50011", "--lan-control");
+        require(indexOfFlag(args, "--lan-serial") < 0, "an unset LAN port adds nothing");
+        require(valueOf(args, "--lan-audio") == "50013", "--lan-audio");
+    }
+
+    // Shared Station; the admin reset is one start's and never saved.
+    {
+        LaunchConfig c;
+        c.sharedDir = "D:/club/shared";
+        c.trustProxy = "10.0.0.2";
+        c.sharedResetAdminOnce = true;
+        QStringList args = c.toArguments(log);
+        require(indexOfFlag(args, "--shared-dir") < 0 && indexOfFlag(args, "--trust-proxy") < 0
+                    && indexOfFlag(args, "--shared-reset-admin") < 0,
+                "Shared Station's options add nothing while it is off");
+        c.shared = true;
+        args = c.toArguments(log);
+        require(indexOfFlag(args, "--shared") >= 0, "--shared");
+        require(valueOf(args, "--shared-dir") == "D:/club/shared", "--shared-dir");
+        require(valueOf(args, "--trust-proxy") == "10.0.0.2", "--trust-proxy");
+        require(indexOfFlag(args, "--shared-reset-admin") >= 0, "--shared-reset-admin for this start");
+
+        const QString ini = QDir::temp().filePath("wfweb_launcher_test.ini");
+        QFile::remove(ini);
+        {
+            QSettings out(ini, QSettings::IniFormat);
+            c.rigCtl = LaunchConfig::On;
+            c.rigCtlPort = 4540;
+            c.remoteLog = LaunchConfig::Off;
+            c.debugLog = true;
+            c.save(out);
+        }
+        LaunchConfig back;
+        {
+            QSettings in(ini, QSettings::IniFormat);
+            back.load(in);
+        }
+        QFile::remove(ini);
+        require(back.shared && back.sharedDir == "D:/club/shared" && back.trustProxy == "10.0.0.2",
+                "Shared Station survives save and load");
+        require(back.rigCtl == LaunchConfig::On && back.rigCtlPort == 4540, "rigctld survives save and load");
+        require(back.remoteLog == LaunchConfig::Off && back.debugLog, "remote log and debug survive save and load");
+        require(!back.sharedResetAdminOnce, "the admin reset is not saved");
+
+        back.resetServerOptions();
+        require(back.optionSummary().isEmpty() && !back.shared, "reset puts the server options back");
+    }
+
+    // The LAN password is masked wherever a command line is shown.
+    {
+        const QString shown = LaunchConfig::displayLine({"--lan", "192.168.1.5", "--lan-pass", "top secret", "-p", "8090"});
+        require(!shown.contains("secret") && shown.contains("--lan-pass **** -p"), "displayLine masks the password");
+    }
+
     // Probe URLs and browser URL.
     {
         LaunchConfig c;
@@ -187,6 +346,11 @@ int main()
         require(e.kind == LogEvent::AudioWarning, "audio warning (web capture)");
         e = classified("No local audio devices found for \"IC-7300\" - skipping local audio setup (LAN audio unaffected)");
         require(e.kind == LogEvent::AudioWarning, "audio warning (no local devices)");
+
+        e = classified("Shared: no admin account yet - open the web page and enter setup code K7QF-M2XP");
+        require(e.kind == LogEvent::SetupCode && e.detail == "K7QF-M2XP" && !e.recovery, "first-admin setup code");
+        e = classified("Shared: ADMIN RECOVERY - open the web page and enter setup code K7QF-M2XP with the account to reset (or a new admin name)");
+        require(e.kind == LogEvent::SetupCode && e.detail == "K7QF-M2XP" && e.recovery, "admin recovery setup code");
 
         e = classified("Serial port overridden via CLI: \"COM4\"");
         require(e.kind == LogEvent::Note, "CLI override note");

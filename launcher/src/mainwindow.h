@@ -69,7 +69,8 @@ private:
     void quitAfterStop();
     void openBrowser();
     void copyUrl();
-    void browseSettingsFile();
+    void openOptions();
+    void updateOptionSummary();
     void openLogFolder();
     bool portInUse(int port) const;
     // The port is taken: say by whom and, for another wfweb, offer to stop
@@ -127,9 +128,8 @@ private:
     QGroupBox *m_serverGroup = nullptr;
     QSpinBox *m_portSpin = nullptr;
     QLineEdit *m_nameEdit = nullptr;
-    QLineEdit *m_settingsEdit = nullptr;
-    QPushButton *m_browseButton = nullptr;
-    QLineEdit *m_extraEdit = nullptr;
+    QLabel *m_optionSummaryLabel = nullptr;
+    QPushButton *m_optionsButton = nullptr;
     QCheckBox *m_startOnOpenCheck = nullptr;
     QCheckBox *m_openBrowserCheck = nullptr;
     QCheckBox *m_autostartCheck = nullptr;

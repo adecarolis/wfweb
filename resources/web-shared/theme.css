@@ -112,6 +112,14 @@
     --field-text:      #efc;
     --panel-bg:        #0b1206;
 }
+.mode-jtty {                            /* keyboard coral: not the RTTY bar's green, not JS8's amber */
+    --mode-accent:     #f86;
+    --mode-accent-dim: #a53;
+    --mode-accent-bg:  #1c0d07;
+    --on-accent:       #000;
+    --field-text:      #fdc;
+    --panel-bg:        #120a06;
+}
 .mode-freedv {                          /* FreeDV cyan */
     --mode-accent:     #0ff;
     --mode-accent-dim: #0aa;
@@ -548,3 +556,8 @@
     #startupOverlay, #startBtn { transition: none; }
     #startupOverlay .start-card, #startBtn { animation: none; }
 }
+
+/* The receiver of RADE V2, next to the mode's name in the digital voice
+   indicator: a word to press, not a button. */
+#freedvRxEl { cursor: pointer; font-size: 9px; font-weight: normal; letter-spacing: 0; color: var(--text-dim); padding: 4px 2px; }
+@media (hover: hover) { #freedvRxEl:hover { color: var(--text); } }

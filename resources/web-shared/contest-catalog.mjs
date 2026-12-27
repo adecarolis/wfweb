@@ -242,7 +242,7 @@ export function sentExchangeLogged(contest, sent, serial) {
 export function modeFamily(mode) {
     const m = String(mode || '').toUpperCase();
     if (m.indexOf('CW') === 0) return 'CW';
-    if (/^(RTTY|PSK|FT8|FT4|JS8|DIGI|DATA|PKT)/.test(m)) return 'DG';
+    if (/^(RTTY|JTTY|PSK|FT8|FT4|JS8|DIGI|DATA|PKT)/.test(m)) return 'DG';
     return 'PH';
 }
 export function dupeKey(contest, call, band, mode) {

@@ -49,8 +49,9 @@ for f in cw-decoder.js cw-decoder-stft.js cw-decoder-utils.js cw-decoder-worker.
          ctcss.js dxcc.js recorder.js needle-meter.js rx-jitter.js cw-keyer.js macro-lines.js \
          cw-paddle.js midi.js paddle-panel.js \
          theme.css js8-panel.css js8-panel.mjs js8.mjs \
-         digi-msg.js rtty.js rtty-panel.js rtty-panel.css rtty-decoder-worker.js \
+         digi-msg.js dv-modes.js rtty.js rtty-panel.js rtty-panel.css rtty-decoder-worker.js \
          sstv-panel.js sstv-panel.css sstv-worker.js \
+         jtty.mjs jtty-worker.js jtty-panel.mjs jtty-panel.css \
          contest-keyer.mjs contest-clips.mjs clip-bench.mjs contest-catalog.mjs contest-export.mjs contest-store.mjs \
          contest-panel.mjs contest-log.mjs contest-panel.css voice-tts.mjs; do
     cp "$SHARED/$f" "$DIST/"
@@ -92,16 +93,48 @@ fi
 if ls "$SRC"/wasm/*.html >/dev/null 2>&1; then
     cp "$SRC"/wasm/*.html  "$DIST/wasm/"
 fi
-if ls "$SRC"/wasm/*-modem.js >/dev/null 2>&1; then
-    cp "$SRC"/wasm/*-modem.js "$DIST/wasm/"
+# The modems' JS hosts and workers (direwolf-modem.js, dv-modem.js,
+# dv-modem-worker.js).
+if ls "$SRC"/wasm/*.js >/dev/null 2>&1; then
+    cp "$SRC"/wasm/*.js "$DIST/wasm/"
 fi
 # RADE emits a separate .wasm payload (not SINGLE_FILE) so the browser can
-# cache the 10 MB modem binary independently from the loader.
+# cache the modem binary independently from the loader.
 if ls "$SRC"/wasm/*.wasm >/dev/null 2>&1; then
     cp "$SRC"/wasm/*.wasm "$DIST/wasm/"
 fi
 # MIT notice of the sstv crate compiled into sstv.wasm.
 cp "$SRC"/wasm/sstv-LICENSE "$DIST/wasm/"
+
+# Digital voice: the networks of Mondrian, Mondrian Lite, NORA V1 and NORA V2
+# (N4IP, MIT), straight from the two submodules.  wasm/vocoder.wasm is code
+# only; wasm/dv-modem-worker.js fetches the one file a mode needs when it is
+# first switched on and checks its SHA-256.  Without the submodules the
+# bundle is built without them and those modes say why they cannot start.
+MONDRIAN_DIR="$REPO_ROOT/resources/mondrian-vocoder"
+NORA_DIR="$REPO_ROOT/resources/nora-vocoder"
+if [ -f "$MONDRIAN_DIR/weights/mondrian.bin" ] && [ -f "$NORA_DIR/v2/weights/nora2.bin" ]; then
+    cp "$MONDRIAN_DIR/weights/mondrian.bin" "$MONDRIAN_DIR/weights/mondrian_lite.bin" "$DIST/models/"
+    cp "$NORA_DIR/weights/nora.bin" "$NORA_DIR/v2/weights/nora2.bin" "$DIST/models/"
+    cp "$MONDRIAN_DIR/LICENSE" "$DIST/models/mondrian-LICENSE"
+    cp "$NORA_DIR/LICENSE" "$DIST/models/nora-LICENSE"
+else
+    echo "WARNING: resources/mondrian-vocoder or resources/nora-vocoder is not checked out:" >&2
+    echo "  the bundle has no weights for Mondrian and NORA.  Run:" >&2
+    echo "  git submodule update --init resources/mondrian-vocoder resources/nora-vocoder" >&2
+fi
+
+# The weights of RADE2-RX (N4IP, BSD-2-Clause), the second receiver of RADE
+# V2, in the same way: its code is in wasm/rade.wasm, the file is fetched by
+# those who choose it.
+RADE2RX_DIR="$REPO_ROOT/resources/rade2-rx"
+if [ -f "$RADE2RX_DIR/voice.bin" ]; then
+    cp "$RADE2RX_DIR/voice.bin" "$DIST/models/rade2rx.bin"
+    cp "$RADE2RX_DIR/LICENSE"   "$DIST/models/rade2rx-LICENSE"
+else
+    echo "WARNING: resources/rade2-rx is not checked out: the bundle has no weights for" >&2
+    echo "  the RADE2-RX receiver.  Run: git submodule update --init resources/rade2-rx" >&2
+fi
 
 # FT8/FT4 module + sourcemap (the index.html imports it from /ft8ts.mjs)
 cp "$FT8/ft8ts.mjs"     "$DIST/"
@@ -163,12 +196,11 @@ Opera, Brave, Arc). Firefox / Safari users can't use this build.
 - RTTY decode (DeepRTTY neural decoder, same runtime, classic FSK fallback) and AFSK keying
 - AX.25 packet — 300 / 1200 / 9600 baud — including APRS heard-stations,
   beacon scheduler, connected-mode terminal, and YAPP file transfer
-- RADE V1 digital voice (browser-side WebAssembly modem)
+- FreeDV RADE V2 digital voice (browser-side WebAssembly modem)
 
 ## Use the Server build for
 
 - LAN-attached rigs (IC-7300 Mk2, IC-9700, IC-7610 LAN, …)
-- Classic FreeDV — 700D, 700E, 1600
 - PSK Reporter / FreeDV Reporter spotting
 - Multi-user, headless, or unattended deployments
 - Non-Chromium browsers (Firefox, Safari, …)

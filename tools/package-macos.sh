@@ -4,7 +4,7 @@
 #
 #   tools/package-macos.sh [out-dir]      (default: wfweb-macos-arm64)
 #
-# The plain binary links Qt, OpenSSL, portaudio, opus and codec2 by their
+# The plain binary links Qt, OpenSSL, portaudio and opus by their
 # Homebrew paths (/opt/homebrew/opt/...), so it only starts where the very
 # same kegs are installed: a runner whose `openssl` was openssl@4 gave a zip
 # that fails with "Library not loaded: .../openssl@4/lib/libssl.4.dylib" on a

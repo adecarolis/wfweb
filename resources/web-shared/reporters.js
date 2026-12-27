@@ -1,8 +1,9 @@
 // Reporter availability helper, shared by both the server and the
 // standalone builds.
 //
-// FreeDV Reporter (qso.freedv.org) and PSK Reporter (pskreporter.info)
-// both require a backend that can hold a long-lived connection to a
+// FreeDV Reporter (qso.freedv.org), the map of Mondrian and NORA stations
+// (hamdv.rfcake.com) and PSK Reporter (pskreporter.info)
+// all require a backend that can hold a long-lived connection to a
 // non-CORS-friendly service.  In the server build the C++ wfweb daemon
 // owns that connection; in the standalone (browser-only) build there
 // is no daemon, and a direct WebSocket from the page is blocked by CORS
@@ -48,6 +49,7 @@
                    + 'Not available in the standalone browser build yet — '
                    + 'a CORS proxy on the serving site is planned.';
         disable(document.getElementById('digiReporterEnable'),    reason);
+        disable(document.getElementById('digiHamdvReporterEnable'), reason);
         disable(document.getElementById('digiPskReporterEnable'), reason);
     }
 

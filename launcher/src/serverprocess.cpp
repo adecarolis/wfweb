@@ -1,5 +1,7 @@
 #include "serverprocess.h"
 
+#include "launchconfig.h"
+
 #include <QDir>
 #include <QFileInfo>
 
@@ -76,16 +78,8 @@ void ServerProcess::stop()
 
 QString ServerProcess::commandLine() const
 {
-    QStringList parts{QDir::toNativeSeparators(m_process.program())};
-    bool password = false;
-    for (const QString &arg : m_process.arguments()) {
-        QString shown = password ? QStringLiteral("****") : arg;
-        if (shown.contains(' '))
-            shown = '"' + shown + '"';
-        parts << shown;
-        password = (arg == "--lan-pass");
-    }
-    return parts.join(' ');
+    return LaunchConfig::displayLine(QStringList{QDir::toNativeSeparators(m_process.program())}
+                                     + m_process.arguments());
 }
 
 void ServerProcess::setState(State state)

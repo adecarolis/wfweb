@@ -40,7 +40,10 @@ done <<< "$files"
 
 [[ $relevant -eq 0 ]] && exit 0
 
-make -q >/dev/null 2>&1
+# -o wfweb_build.h: the build id header depends on FORCE (buildid.pri), so a
+# plain `make -q` says "stale" even right after a successful make.  Taking
+# it as up to date checks everything else.
+make -q -o wfweb_build.h >/dev/null 2>&1
 status=$?
 
 if [[ $status -eq 1 ]]; then

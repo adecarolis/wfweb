@@ -2,7 +2,7 @@
 
 **Control your Icom radio from any browser — phone, tablet, or desktop.**
 
-wfweb turns your transceiver into a web-accessible station. Waterfall, SSB, CW decoding, RTTY, SSTV pictures, FT8/FT4, JS8 messaging, a contest keyer for CW, phone and RTTY, FreeDV digital voice, [RADE](https://youtu.be/Rj9E1CAQ9Ls), and AX.25 packet (APRS, connected QSOs, file transfer) — all in the browser, no client software required.
+wfweb turns your transceiver into a web-accessible station. Waterfall, SSB, CW decoding, RTTY, JTTY keyboard QSOs, SSTV pictures, FT8/FT4, JS8 messaging, a contest keyer for CW, phone and RTTY, digital voice ([RADE V2](https://freedv.org/), Mondrian, NORA), and AX.25 packet (APRS, connected QSOs, file transfer) — all in the browser, no client software required.
 
 More than one person at the station? **[Shared Station](#shared-station--accounts-access-levels-and-one-operators-seat)** (`--shared`) adds accounts, access levels, a single operator's seat with a schedule, and an audit log of who transmitted.
 
@@ -24,9 +24,13 @@ This README is the overview. The **[wiki](https://github.com/adecarolis/wfweb/wi
 
 **CW** — built-in decoder and keyer, ten labelled macro keys on F1-F10, break-in, a paddle through a MIDI controller or USB keyboard adapter, and one-click QSO logging.
 
-![RTTY bar — AFSK over in progress, macros and the passband tuning strip](rtty.png)
+![RTTY bar — a station decoded, with the macros and the passband tuning strip](rtty.png)
 
 **RTTY** — a neural decoder with a passband waterfall and one-click auto-tune; type-ahead AFSK transmit through the rig's data input, with macros.
+
+![JTTY bar — a contact under way, our own over going out character by character](jtty.png)
+
+**JTTY** — the keyboard mode of WSJT-X 3.2 and later: every station in the passband decoded at once, type-ahead transmit, macro keys.
 
 ![Contest entry line in the CW bar — CQ WW CW, a caller copied by the decoder and entered](contest.png)
 
@@ -35,6 +39,10 @@ This README is the overview. The **[wiki](https://github.com/adecarolis/wfweb/wi
 ![SSTV panel — a Martin 2 picture received, a Scottie 2 picture with a text overlay ready to send](sstv.png)
 
 **SSTV** — receive and send pictures in 18 modes, with a camera or file as the source, a text overlay, and a gallery every device sees.
+
+![Digital voice — RADE V2 locked on a station, with its callsign, SNR and the receiver in use](voice.png)
+
+**Digital voice** — RADE V2 (FreeDV), Mondrian and NORA: neural speech in an SSB channel, with the other station's callsign sent along.
 
 ![AX.25 packet — connected session with a BBS, YAPP file transfer available](packet.png)
 
@@ -64,14 +72,14 @@ wfweb keeps wfview's radio engine and replaces the desktop GUI with a built-in w
 | Browser TX audio (mic to rig) | — | ✓ |
 | CW decoder (DeepCW neural model in-browser; ggmorse fallback) | — | ✓ |
 | RTTY decoder (DeepRTTY neural model in-browser; classic FSK fallback) + AFSK keying | — | ✓ |
+| JTTY (WSJT-X's keyboard mode in-browser: the whole passband decoded, type-ahead transmit, macros) | — | ✓ |
 | SSTV (18 modes in-browser, picture gallery shared across devices) | — | ✓ |
 | CW paddle input (MIDI controller or USB keyboard adapter) | — | ✓ |
 | MIDI controller (CTR2-MIDI presets, MIDI learn) | — | ✓ |
 | FT8/FT4 DIGI panel (full QSO) | — | ✓ |
 | Contest keyer (N1MM-style entry line for CW, phone and RTTY; a log per contest, Cabrillo export) | — | ✓ |
 | JS8 messenger (chat-style, QSO tabs) | — | ✓ |
-| RADE (Radio Autoencoder) | — | ✓ |
-| FreeDV digital voice (700D/700E/1600) | — | ✓ |
+| Digital voice: FreeDV RADE V2, Mondrian, Mondrian Lite, NORA V1, NORA V2 | — | ✓ |
 | AX.25 packet — 300/1200/9600, APRS, terminal, YAPP | — | ✓ |
 | Server-side ADIF logbook, remote logging (GridTracker, JTAlert, Log4OM…) | — | ✓ |
 | Recording — MP3 audio, or video of the waterfall with frequency and settings | — | ✓ |
@@ -94,11 +102,10 @@ wfweb ships in two flavours. Both run in the browser; they differ in what drives
 | LAN-attached rig | — | ✓ |
 | Browser | Chromium-family only | any |
 | Headless / multi-user / unattended | — | ✓ |
-| FT8/FT4, JS8, CW, RTTY, SSTV, AX.25 packet | ✓ | ✓ |
+| FT8/FT4, JS8, CW, RTTY, JTTY, SSTV, AX.25 packet | ✓ | ✓ |
 | Contest keyer and contest logs | ✓ | ✓ |
-| RADE voice | ✓ | ✓ |
-| Classic FreeDV (700D/700E/1600) | — | ✓ |
-| PSK Reporter / FreeDV Reporter spotting | — | ✓ |
+| Digital voice (RADE V2, Mondrian, NORA) | ✓ | ✓ |
+| PSK Reporter / FreeDV Reporter / hamdv.rfcake.com spotting | — | ✓ |
 | Accounts and access control (Shared Station) | — | ✓ |
 
 ### Standalone — no install, no server
@@ -107,7 +114,7 @@ wfweb ships in two flavours. Both run in the browser; they differ in what drives
 2. Open **[https://wfweb.k1fm.us](https://wfweb.k1fm.us)** in Chrome, Edge, or another Chromium-family browser (Brave, Arc, Opera).
 3. Press **PAIR USB RIG** on the start screen and pick the rig's USB serial port from the browser's picker. wfweb auto-probes baud rates and identifies the rig from its CI-V address.
 
-Frequency, mode, filter, audio, FT8/FT4, JS8, CW, RTTY, SSTV, AX.25 packet, and RADE V1 voice all run in the browser. On later visits the button reads **CLICK TO START** and reconnects to the same port — no picker on return.
+Frequency, mode, filter, audio, FT8/FT4, JS8, CW, RTTY, JTTY, SSTV, the contest keyer, AX.25 packet, and digital voice (RADE V2, Mondrian, NORA) all run in the browser. On later visits the button reads **CLICK TO START** and reconnects to the same port — no picker on return.
 
 If you'd rather not depend on a third-party host, build the static bundle yourself and serve it from any HTTPS site — see [Self-hosting Standalone](#self-hosting-standalone) below.
 
@@ -217,7 +224,7 @@ Pre-built binaries are published on [GitHub Releases](../../releases):
 > Each is built natively on its target distro so the library dependencies match.
 
 > **Not on Debian or Ubuntu?** Use the `.AppImage`: `chmod +x` it and run it. It
-> bundles Qt, RADE, codec2 and everything else above glibc. The host only needs
+> bundles Qt, RADE and everything else above glibc. The host only needs
 > glibc 2.36 or newer, the ALSA library (`libasound2`) and OpenSSL 3 (library
 > plus the `openssl` command, used to create the certificate on first start).
 > If it complains about FUSE, run it with `--appimage-extract-and-run`. To start
@@ -227,7 +234,9 @@ Pre-built binaries are published on [GitHub Releases](../../releases):
 > **Windows:** unzip and run `wfweb-launcher.exe`. It is a small window that
 > picks the serial port or LAN rig, the audio device and the web port, starts
 > `wfweb.exe` with the matching command-line flags, shows its log and opens the
-> browser once the server answers. `wfweb.exe` itself is unchanged: run it
+> browser once the server answers. Its Server options dialog covers the rest
+> (rigctld, Shared Station, remote logging, certificate, data folders), saved
+> and applied on every start. `wfweb.exe` itself is unchanged: run it
 > from a console with the flags below whenever you prefer. Details in
 > [`launcher/README.md`](launcher/README.md).
 
@@ -244,33 +253,53 @@ Pre-built binaries are published on [GitHub Releases](../../releases):
 
 ---
 
-## FreeDV and RADE digital voice
+## Digital voice — RADE V2, Mondrian and NORA
 
-wfweb is the first web-based transceiver interface with built-in [FreeDV](https://freedv.org/) support. Operate FreeDV digital voice modes directly from your browser — no additional software needed on the client side.
+wfweb has [FreeDV](https://freedv.org/) digital voice built in: press **DIGI VOICE** in the MODE grid, key up, and talk — no additional software on the client side. The mode is **RADE V2** (Radio Autoencoder), the mode of FreeDV 3.x: a neural speech codec and modem that puts good-quality voice in an SSB channel. wfweb uses FreeDV's own C library ([rade_c](https://github.com/freedv/rade_c)), so it works FreeDV 3.x stations and they work it.
 
-On the Server build all FreeDV processing happens **server-side**: the server encodes and decodes modem tones in real time, so browser clients send and receive normal speech audio while the radio transmits and receives FreeDV signals over SSB. Standalone runs RADE in the browser (WebAssembly); the classic modes need the server.
-
-### Supported modes
-
-| Mode | Type | Description |
-|------|------|-------------|
-| **RADE** | Radio Autoencoder | Next-generation ML-based codec using neural network inference for high-quality low-bitrate voice over HF |
-| **700D** | Classic FreeDV | Proven HF digital voice, OFDM modem, works well on noisy channels |
-| **700E** | Classic FreeDV | Improved 700D variant with better performance on fast-fading channels |
-| **1600** | Classic FreeDV | Original FreeDV mode, FDM modem, robust on clean channels |
-
-### How it works
+On the Server build the modem runs **server-side**: the server encodes and decodes the modem signal in real time, so browser clients send and receive normal speech audio while the radio transmits and receives RADE over SSB. Standalone runs the same modem in the browser (WebAssembly).
 
 ```
-RX:  Radio (modem tones) → FreeDV/RADE decode → speech audio → browser
-TX:  Browser (speech) → FreeDV/RADE encode → modem tones → radio (SSB)
+RX:  Radio (modem signal) → RADE V2 decode → speech audio → browser
+TX:  Browser (speech) → RADE V2 encode → modem signal → radio (SSB)
 ```
 
-Select the FreeDV mode from the web UI, key up, and talk — wfweb handles the rest. Entering the mode puts the MIC slider at the level the modem is sent at, and leaving it puts your voice level back.
+- **Tuning.** RADE V2 follows a signal that is within about 30 Hz of your dial, further with the RADE2-RX receiver. With the original receiver, while it cannot lock, the indicator says which way to tune (`TUNE UP ▲` / `TUNE DOWN ▼`), and with digital voice on a click or drag on the scope moves in 10 Hz steps.
+- **Receiver.** RADE V2 can be heard with two receivers: **RADE2-RX**, by Pieter Ibelings N4IP ([RADE2-RX](https://github.com/ibelinp/RADE2-RX)), which is the default, locks further off frequency and on weaker signals; **ORIGINAL**, FreeDV's own, takes a third to a fifth of the processor. The indicator shows the one in use after the mode's name, and a press on it goes to the other. It changes while you listen, so you can compare them on the same station (pressed while you transmit, it changes when you let go of the key). It is only a matter of how you hear: what you transmit is the same, and the other station need not know. On the Server build the modem is one for everybody, so the choice is the station's and every browser shows it; Standalone remembers it in the browser and downloads RADE2-RX's 12.6 MB of weights once. If RADE2-RX cannot start, wfweb says why and never changes to the other receiver on its own. With RADE2-RX there is no `TUNE UP` / `TUNE DOWN` hint: it knows the offset only once it has locked.
+- **Callsign.** Your callsign is sent all through the over; the other station's appears a few seconds after the signal locks and stays while it lasts. A callsign may hold letters, digits and `/`; anything else (`K1FM-7`) cannot be carried, the indicator says `ID NOT SENT`, and the over still goes out.
+- **Level.** Entering the mode puts the MIC slider at the level the modem is sent at, and leaving it puts your voice level back.
+- **Keying.** The modem signal is made while wfweb keys the rig (the PTT button, the space bar, rigctld). The rig's own PTT key sends no modem signal.
+- **Audio rate.** The speech is coded at 16 kHz: use a rig audio rate of 16 kHz or more (the default is 48 kHz).
+
+RADE V1 and the classic FreeDV modes (700D, 700E, 1600) are gone, as they are in FreeDV 3.0. RADE V1 and V2 cannot hear each other: a station still on FreeDV 2.x needs to update.
+
+### Mondrian and NORA
+
+Four more neural voice modes, all by Pieter Ibelings (N4IP), sit next to RADE V2 in the same place: **DIGI VOICE** in the MODE grid, then **Mondrian / NORA**, opens the four. While one is on, its name in the indicator opens them again.
+
+| Mode | What it is |
+|---|---|
+| **Mondrian** | Neural voice in an SSB channel, from [mondrian-vocoder](https://github.com/ibelinp/mondrian-vocoder) |
+| **Mondrian Lite** | The same signal on the air with a network a fifth the size: Mondrian and Mondrian Lite stations work each other, and it costs a fifth of the processor |
+| **NORA V1** | From [nora-vocoder](https://github.com/ibelinp/nora-vocoder) |
+| **NORA V2** | A different signal from NORA V1 (the two do not hear each other), with a start frame and an end-of-over frame |
+
+wfweb uses the author's own C libraries and trained weights, unmodified, so it works the stations that run his programs and they work it. None of these modes hears another, or RADE V2: both ends pick the same one (Mondrian and Mondrian Lite count as one).
+
+What differs from RADE V2:
+
+- **Station ID.** These modes send your **grid** (its first four characters) with the callsign, and show the other station's. Their ID packs a callsign the way FT8 does, so it holds a standard callsign only: one with a stroke (`F/K1FM`, `K1FM/P`) or a four-letter suffix cannot be carried, the indicator says `ID NOT SENT`, and the over still goes out. Mondrian and NORA V1 send the ID every 4.8 s; NORA V2 sends it in the pauses of your speech and as the over ends, so the other station's callsign appears when they stop talking.
+- **Tuning.** There is no `TUNE UP` / `TUNE DOWN` hint; the indicator shows the frequency offset while locked.
+- **Spotting.** The FreeDV Reporter is for FreeDV's modes: it is disconnected while one of these is on. Mondrian and NORA stations have a live map of their own, [hamdv.rfcake.com](https://hamdv.rfcake.com), and the Server build can put yours on it: tick **hamdv.rfcake.com map** in the station settings (the `RPT` button of the digital voice indicator). It is off until you do, whatever the FreeDV Reporter is set to. The map is public: it shows your callsign, locator and frequency while one of these modes is on, when you transmit, and the stations you hear. It needs a callsign and a locator; leaving the mode, or unticking the box, takes you off it.
+- **Log.** A QSO logged while one of them is on gets the mode `DIGITALVOICE` (RADE V2: `FREEDV`).
+
+On the Server build the weights files (3 to 15 MB a mode) are inside the binary and are written once to the cache directory (`~/.cache/wfweb/wfweb/dv` on Linux). Standalone downloads the file of the mode you start, once, and keeps it in the browser.
 
 ### Performance
 
-RADE uses real-time neural network inference. Expect roughly **40% CPU usage** on a mid-range laptop (e.g. Intel i5-10310U @ 1.70 GHz). The classic FreeDV modes (700D/700E/1600) are much lighter and run comfortably on a Raspberry Pi.
+RADE V2 runs neural networks in real time. On the server, one receiver or transmitter takes about 2 % of one core of an Apple M4 (9 s of audio in under 0.2 s); expect more on a small machine. That is the original receiver; RADE2-RX, the default, takes more: 13 % of one core of a 2020 laptop (Intel i5-10310U), on the server and in the browser alike, where the original takes 3 % and 5 %. It has not been tried on a Raspberry Pi: if speech breaks up there, switch to ORIGINAL.
+
+The other modes, as a share of one core of a 2020 laptop (Intel i5-10310U), server / Standalone in the browser: Mondrian receive 21 % / 23 %, transmit 7 % / 9 %; Mondrian Lite and NORA V1 receive 4-5 % / 5-6 %, transmit 2 %; NORA V2 receive 9 % / 13 %, transmit 8 % / 9 %. On a small machine (a Raspberry Pi) prefer Mondrian Lite to Mondrian.
 
 ---
 
@@ -300,7 +329,7 @@ On the Server build packet runs entirely server-side using a built-in [Direwolf]
 
 Tune to a packet frequency in a voice mode (LSB/USB/FM/AM), open the **Packet** panel, pick the demodulator, and frames stream into the monitor as they decode. To open a connected QSO type the peer call, optional digipeater path, and press **Connect** — once `CONNECTED` shows you can send messages or push files via YAPP.
 
-The shared station callsign (gear dialog) is reused across CW, RTTY, SSTV, FT8/FT4, JS8, FreeDV reporter, APRS, the AX.25 link and the logbook, so you set it once and every mode uses it. On the Server build it is kept on the server, so every browser sees the same one.
+The shared station callsign (gear dialog) is reused across CW, RTTY, JTTY, SSTV, FT8/FT4, JS8, FreeDV reporter, APRS, the AX.25 link and the logbook, so you set it once and every mode uses it. On the Server build it is kept on the server, so every browser sees the same one.
 
 ---
 
@@ -354,6 +383,23 @@ Put the rig in **RTTY** (MODE › RTTY; press it again for RTTY-R) and the RTTY 
 | **Logging** | CALL / QSO / RST fields and **LOG QSO** into the shared logbook |
 
 Closing the bar puts the rig back in the mode it was in before RTTY. The model (about 6 MB) loads on first use and stays in the browser's cache.
+
+---
+
+## JTTY — keyboard QSOs in WSJT-X's new mode
+
+JTTY is the keyboard-to-keyboard mode that came with WSJT-X 3.2: four tones 125 Hz wide, short frames that start whenever you key, operated like RTTY (type, the other station reads it a word or two behind) with FT8-class error correction. **MODE › JTTY** opens the JTTY bar under the scope, as the CW and RTTY bars do. Everything runs in the browser, in both builds.
+
+| Capability | Details |
+|------------|---------|
+| **Decoder** | Every station in the passband at once, nothing to tune: one row a message, growing as its frames arrive, with time, audio frequency and signal report. Copies down to about -14 dB (2500 Hz) |
+| **Strip** | The passband from 200 to 2900 Hz with the calls heard over their signals. Click a signal, or its row, to put the RX and TX markers on it; **HOLD TX** keeps the transmit frequency where it is; **QSO** shows only the station on the RX marker and your own overs |
+| **Keyboard** | **TX** keys up and sends what you type a word at a time, with filler frames while you think; **TX** again ends the over once everything has gone out. Enter ends a message, Backspace takes back what has not gone out, Escape or **STOP** cuts at once. **SEND** sends one line as one over. After a minute with nothing typed the transmitter drops by itself |
+| **Macros** | Ten keys, each with a label and a message, with `[CALL]`, `[QSO]`, `[RST]` and `[NR]` (a serial number) filled in; edited one key at a time (**EDIT** then a key). The usual contest exchanges take one or two frames: `CQ K1ABC CQ` is one, `K1ABC 599 001` two. A macro ending in `[HOLD]` leaves the transmitter on so you can keep typing |
+| **Bands** | The frequencies WSJT-X lists for JTTY (14.090, 7.078, 3.572 MHz…), USB |
+| **Logging** | CALL / QSO / RST / NR fields and **LOG QSO** into the shared logbook as mode `JTTY`, the name WSJT-X logs it under (ADIF has no entry for it yet, so some logging programs will not know it) |
+
+The bar puts the rig on USB and its close button puts frequency and mode back. A pressed callsign in the text is the station to work. The contest entry line does not key JTTY yet: use the macro keys.
 
 ---
 
@@ -430,7 +476,7 @@ The station licensee stays responsible for what the station transmits. Give `ope
 
 ## Logbook and remote logging
 
-Every QSO logged from FT8/FT4, JS8, CW, RTTY, SSTV or by hand goes into one ADIF logbook. Contest contacts are the exception: each contest keeps a log of its own, copied into this one only when you ask (see [Contesting](#contesting--an-entry-line-for-cw-phone-and-rtty)).
+Every QSO logged from FT8/FT4, JS8, CW, RTTY, JTTY, SSTV or by hand goes into one ADIF logbook. Contest contacts are the exception: each contest keeps a log of its own, copied into this one only when you ask (see [Contesting](#contesting--an-entry-line-for-cw-phone-and-rtty)).
 
 - **Server build:** the log is a file on the server (`logbook.adi` in wfweb's data directory — `~/.local/share/wfweb/wfweb/` on Linux, `/data/wfweb/wfweb/` in Docker; `--logbook <file>` puts it elsewhere), shared by every browser and sized for a lifetime log. The log panel's **Log management** menu downloads the QSOs not yet exported (plain ADIF, ready for LoTW, QRZ, Club Log…), downloads the full logbook, or imports an ADIF file with duplicates skipped. Each QSO carries your station callsign (`STATION_CALLSIGN`); under [Shared Station](#shared-station--accounts-access-levels-and-one-operators-seat) also the operator who made it (`OPERATOR`), and each account sees the club log plus its own QSOs.
 - **Standalone:** the log is kept in the browser.
@@ -445,15 +491,16 @@ The logbook is also reachable over REST (paged listing, ADIF import/export, stat
 
 The **REC** button in the top bar records what you hear, in either build. Pick a type from its menu; tap the button again to stop, and the file downloads to the device you are operating from.
 
-- **Audio** — an MP3 of the received audio, with your own transmit audio (mic, CW sidetone, FT8/FT4, JS8, RTTY, SSTV, packet) in its place while you transmit.
+- **Audio** — an MP3 of the received audio, with your own transmit audio (mic, CW sidetone, FT8/FT4, JS8, RTTY, JTTY, SSTV, packet) in its place while you transmit.
 - **Video** — the same audio under a 1280×720 picture: frequency, mode, filter bandwidth, VFO, RX/TX state, meter, rig name, callsign and UTC time above the live spectrum and waterfall. Saved as MP4 where the browser can write it, WebM otherwise (Firefox).
   - **CW:** with the decoder on (or once you have keyed something), a panel under the waterfall shows the decoder's tone waterfall and the contact as a conversation — what you copied and what you sent, turn by turn.
   - **RTTY:** with the RTTY bar open, the decoder's tuning strip and the contact as a conversation, the copy and your own overs.
+  - **JTTY:** with the JTTY bar open, its passband strip with the RX marker and the messages, yours and theirs, a row each.
   - **SSTV:** with the SSTV panel open, the picture being received as it fills in and the picture being sent, with a line sweeping down it as it goes out.
   - **FT8/FT4:** with the DIGI panel open, the picture becomes the FT8 audio waterfall with its callsign labels, the band activity list, and your own QSO (messages to you, your transmissions, logged contacts).
   - **JS8:** with the JS8 panel open, the JS8 audio waterfall, the stations heard, and the message feed — messages to you and your own messages highlighted, with their send progress.
   - **Packet:** with the packet panel open, the modem spectrogram, the frame monitor, and either the terminal session as a conversation or the APRS stations heard, whichever tab you have selected.
-  - **FreeDV / RADE:** a panel under the waterfall with sync state, SNR, a one-minute timeline of received overs and your own transmissions, and the callsigns heard during the recording.
+  - **Digital voice:** a panel under the waterfall with sync state, SNR, a one-minute timeline of received overs and your own transmissions, and the callsigns heard during the recording.
 
 Recording happens entirely in the browser, so it stops if the tab is closed or the device sleeps, and the video frame rate drops while the tab is in the background. A video stops and saves itself after 30 minutes, an audio recording after 6 hours.
 
@@ -556,7 +603,7 @@ The Server build can expose a Hamlib `rigctld` TCP interface so external tools �
 wfweb --rigctld-port 4532
 ```
 
-Point your Hamlib client at "Hamlib NET rigctl" (`rigctl -m 2 -r 127.0.0.1:4532`). PTT requests route through the same path the web UI uses, so RADE EOO synthesis and packet TX coordination stay intact. The listener binds to `127.0.0.1` only — the Hamlib protocol is unauthenticated, so `--rigctld-bind-all` (which exposes PTT to your whole LAN) is opt-in. `set_powerstat` switches the rig on and off as the page's power button does, `set_clock` / `get_clock` set and read the rig's clock, and while the rig is off a command that would set it is refused (`RPRT -20`) instead of being queued for when it comes back. See [REST_API.md](REST_API.md) for details. Standalone has no rigctld (browsers can't open TCP listeners).
+Point your Hamlib client at "Hamlib NET rigctl" (`rigctl -m 2 -r 127.0.0.1:4532`). PTT requests route through the same path the web UI uses, so the digital voice modem and packet TX coordination stay intact. The listener binds to `127.0.0.1` only — the Hamlib protocol is unauthenticated, so `--rigctld-bind-all` (which exposes PTT to your whole LAN) is opt-in. `set_powerstat` switches the rig on and off as the page's power button does, `set_clock` / `get_clock` set and read the rig's clock, and while the rig is off a command that would set it is refused (`RPRT -20`) instead of being queued for when it comes back. See [REST_API.md](REST_API.md) for details. Standalone has no rigctld (browsers can't open TCP listeners).
 
 ---
 
@@ -570,7 +617,7 @@ https://your-server:8080/?f=7024.5&m=CW
 ```
 
 - `f` — frequency in **kHz** (decimals allowed, DX-cluster convention)
-- `m` — either a rig mode (`USB`, `LSB`, `CW`, `CW-R`, `AM`, `FM`, `RTTY`, …, case-insensitive, matched against the modes your rig supports) or an app mode: `FT8`, `FT4`, `JS8`, `RADE`, `PKT`, or `CONTEST` (the contest entry line, when a contest is selected) — which opens that panel just like tapping its button, including switching the rig to the mode the app needs
+- `m` — either a rig mode (`USB`, `LSB`, `CW`, `CW-R`, `AM`, `FM`, `RTTY`, …, case-insensitive, matched against the modes your rig supports) or an app mode: `FT8`, `FT4`, `JS8`, `JTTY`, `RADEV2` (digital voice; `RADE` means the same; also `MONDRIAN`, `MONDRIANLITE`, `NORAV1`, `NORAV2`), `PKT`, or `CONTEST` (the contest entry line, when a contest is selected) — which opens that panel just like tapping its button, including switching the rig to the mode the app needs
 
 Both parameters are optional and work on the Server and Standalone builds alike (Standalone tunes after you connect the rig). The jump happens once per page load — reconnects don't re-tune the radio. App panels open after your first click on the page (browsers require a gesture before audio can start).
 
@@ -631,7 +678,7 @@ tools/serve-static.py
 
 `serve-static.py` takes no arguments — it always serves the repo's `dist/` directory on port 8000 with `Cache-Control: no-store`. Localhost is treated as a secure context, so Web Serial works without HTTPS during local testing. Public hosting requires HTTPS — Web Serial refuses to operate on plain HTTP.
 
-The pre-built RADE, Direwolf, JS8 and SSTV WebAssembly modules are committed under `resources/web-standalone/wasm/`, so `build-static.sh` produces a working bundle out of the box. Rebuilding them from source (only needed when that source changes) is a separate step: Emscripten for the C/C++ modems (`tools/build-direwolf-wasm.sh`, `tools/build-rade-wasm.sh`, `tools/build-js8-wasm.sh`), Rust and `wasm-opt` for SSTV (`tools/build-sstv-wasm.sh`).
+The pre-built RADE, Mondrian / NORA, Direwolf, JS8, JTTY and SSTV WebAssembly modules are committed under `resources/web-standalone/wasm/`, so `build-static.sh` produces a working bundle out of the box (the weights files of Mondrian, NORA and the RADE2-RX receiver are copied from their submodules, so check those out). Rebuilding the modules from source (only needed when that source changes) is a separate step: Emscripten for the C/C++ modems (`tools/build-direwolf-wasm.sh`, `tools/build-rade-wasm.sh`, `tools/build-vocoder-wasm.sh`, `tools/build-js8-wasm.sh`, `tools/build-jtty-wasm.sh`), Rust and `wasm-opt` for SSTV (`tools/build-sstv-wasm.sh`).
 
 ---
 
@@ -705,7 +752,7 @@ See **[BUILDING.md](BUILDING.md)** for platform-specific prerequisites and build
 
 **Squelch makes no difference to what I hear.** The GAIN panel's **SQL** slider sets the radio's squelch, and an **SQL n%** tile on the spectrum shows it whenever it is above 0. The radio squelches its own speaker, but the audio it sends over USB, which is what wfweb plays in the browser, is squelched only if the radio is set up for it: on the IC-7300 that is **MENU › SET › Connectors › ACC/USB AF SQL** ON (other Icoms have a similar USB AF SQL setting). It ships OFF (OPEN).
 
-**COMP goes off while I transmit FT8 (or JS8, RTTY, SSTV, FreeDV…).** That is on purpose. wfweb's digital modes (FT8/FT4, JS8, RTTY, SSTV, TUNE, FreeDV / RADE, packet) transmit in plain USB / LSB, where the radio keeps the speech compressor in the path and distorts the signal, so wfweb switches COMP off just before it keys for one of them and back on after; the **COMP n** tile on the spectrum disappears for that time. It never switches COMP on if it was off, and pressing FUNC › **COMP** during the transmission takes over. GAIN › **COMP** sets the level (0-10, as on the radio). On the rigs that have an SSB transmit bandwidth setting (FUNC › **TBW**: IC-7300, IC-705, IC-7610, IC-9700 and their relatives), the same transmissions hold it at WIDE and put your setting back after: on MID or NAR a tone near the edge of the passband left the radio with next to no power.
+**COMP goes off while I transmit FT8 (or JS8, RTTY, JTTY, SSTV, FreeDV…).** That is on purpose. wfweb's digital modes (FT8/FT4, JS8, RTTY, JTTY, SSTV, TUNE, FreeDV / RADE, packet) transmit in plain USB / LSB, where the radio keeps the speech compressor in the path and distorts the signal, so wfweb switches COMP off just before it keys for one of them and back on after; the **COMP n** tile on the spectrum disappears for that time. It never switches COMP on if it was off, and pressing FUNC › **COMP** during the transmission takes over. GAIN › **COMP** sets the level (0-10, as on the radio). On the rigs that have an SSB transmit bandwidth setting (FUNC › **TBW**: IC-7300, IC-705, IC-7610, IC-9700 and their relatives), the same transmissions hold it at WIDE and put your setting back after: on MID or NAR a tone near the edge of the passband left the radio with next to no power.
 
 **TUNE in the top bar comes and goes as I change band.** The IC-7300 keeps the antenna tuner on or off per band (SET › Function › Tuner › [TUNER] Switch = Auto, its default), and the **TUNE** tag shows what the radio has for the band you are on: grey off, red on, blinking while it tunes. Tap it to switch the tuner, hold it half a second to tune, as with the radio's own key.
 
@@ -747,8 +794,9 @@ JS8 weak-signal messaging uses a WebAssembly build of [JS8Call-improved](https:/
 The CW decoder runs the [DeepCW](https://github.com/e04/deepcw-engine) neural model by e04 (AGPL-3.0) on [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) in the browser, and falls back to [ggmorse](https://github.com/ggerganov/ggmorse) by Georgi Gerganov where that cannot run (no WebAssembly SIMD, or a browser too slow to keep up).
 
 The RTTY decoder runs the [DeepRTTY](https://github.com/e04/DeepRTTY) neural model by e04 (MIT) on the same runtime, with a classic FSK demodulator as the fallback.
+JTTY uses the modem of the [OpenX6100](https://github.com/OpenX6100/x6100_gui) firmware by Kris SP2KMO (GPL-3.0-or-later), compiled to WebAssembly with one small patch; JTTY itself is the keyboard mode of [WSJT-X](https://wsjt.sourceforge.io/) 3.2 and later.
 SSTV encoding and decoding use the [sstv](https://github.com/unexcellent/sstv) Rust crate (MIT), the engine behind [slowscan.space](https://slowscan.space), compiled to WebAssembly (vendored with two small patches: one re-locks on the sync pulses after a timing jump in the audio, the other makes a mode's line layout public).
-FreeDV digital voice uses [codec2](https://github.com/drowe67/codec2) by David Rowe VK5DGR and contributors, and [radae_nopy](https://github.com/peterbmarks/radae_nopy) by Peter Marks VK5APM (a standalone C implementation of the RADE Radio Autoencoder).
+FreeDV digital voice is [RADE](https://github.com/drowe67/radae), the Radio Autoencoder by David Rowe VK5DGR, in the FreeDV project's C implementation [rade_c](https://github.com/freedv/rade_c) (begun as radae_nopy by Peter Marks VK5APM), with the callsign code of the [FreeDV backend](https://github.com/freedv/freedv-backend) by Mooneer Salem and the neural speech coding of [Opus](https://opus-codec.org). The second RADE V2 receiver is [RADE2-RX](https://github.com/ibelinp/RADE2-RX) by Pieter Ibelings (N4IP), after rade_c's (BSD-2-Clause). Mondrian and NORA, also by Pieter Ibelings: [mondrian-vocoder](https://github.com/ibelinp/mondrian-vocoder), [nora-vocoder](https://github.com/ibelinp/nora-vocoder).
 AX.25 packet — modems, framing, link control, APRS, and YAPP — is powered by [Direwolf](https://github.com/wb2osz/direwolf) by John Langner WB2OSZ.
 The contest keyer's text-to-speech is [Piper](https://github.com/rhasspy/piper) by Michael Hansen (MIT), with [piper-phonemize](https://github.com/rhasspy/piper-phonemize) and [espeak-ng](https://github.com/espeak-ng/espeak-ng) (GPLv3) compiled to WebAssembly, on ONNX Runtime Web; its shipped voice clips were made with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0). Its keys and messages follow [N1MM Logger+](https://n1mmwp.hamdocs.com), with which wfweb is not affiliated.
 MP3 recording uses [lamejs](https://github.com/zhuker/lamejs), a JavaScript port of the [LAME](https://lame.sourceforge.io) encoder (LGPL).
