@@ -11,7 +11,10 @@
 //    PTT and the arrows tuned;
 //  - Tab, modifiers, function keys and Escape leave it up, as do the links
 //    and "Tell a friend", which copies the project's address, never ours;
-//  - once it is gone the keys are the page's again.
+//  - once it is gone the keys are the page's again;
+//  - the skip link to the screen reader page (accessible.html) is the first
+//    stop for the keyboard and for a screen reader, shows only with focus,
+//    and opens that page without starting or sending anything.
 //
 // Needs playwright-core and a Chromium (found like agc_browser.mjs);
 // `--probe` only reports whether they were found. WFWEB_SHOT_DIR=<dir> saves
@@ -179,6 +182,44 @@ try {
   await p.waitForTimeout(800);
   s = await state(p);
   check(!(await up(p)) && audioOn(s), `#startBtn starts (ctx ${s.ctx})`);
+  await p.context().close();
+
+  // ---- the skip link to the screen reader page (ACCESSIBILITY.md) -----------
+  // First in reading order, on screen only with keyboard focus, and the
+  // start card exactly where it is without it.
+  p = await fresh();
+  const cardBox = () => p.evaluate(() => { const r = document.querySelector('#startupOverlay .start-card').getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(','); });
+  const skip = () => p.evaluate(() => {
+    const a = document.getElementById('a11ySkip'), r = a.getBoundingClientRect();
+    return { first: document.body.firstElementChild === a, text: a.textContent, href: a.getAttribute('href'),
+             top: r.top, bottom: r.bottom, left: r.left, right: r.right,
+             onTop: document.elementFromPoint(Math.max(0, r.left) + 4, Math.max(0, r.top) + 4) === a,
+             focused: document.activeElement === a,
+             inCard: !!document.querySelector('#startupOverlay .start-card a[href="accessible.html"]') };
+  });
+  let sk = await skip();
+  const card0 = await cardBox();
+  check(sk.first && sk.href === 'accessible.html' && /screen reader/i.test(sk.text), `the skip link is the first thing in the page (${JSON.stringify({ first: sk.first, href: sk.href, text: sk.text })})`);
+  check(sk.bottom <= 0 && !sk.onTop && !sk.inCard, `it is off screen until it has focus, and the start card has no link of its own (bottom ${sk.bottom})`);
+  await p.keyboard.press('Tab');
+  await p.waitForTimeout(300);
+  sk = await skip();
+  check(sk.focused, 'the first Tab lands on it');
+  check(sk.top >= 0 && sk.left >= 0 && sk.onTop, `with focus it is on screen, over the start sheet (${JSON.stringify({ top: sk.top, left: sk.left, onTop: sk.onTop })})`);
+  check(await up(p) && await cardBox() === card0, `the sheet stays up and the card does not move (${card0} -> ${await cardBox()})`);
+  if (shots) await p.screenshot({ path: path.join(shots, 'start-skip-link.png') });
+  s = await state(p);
+  await Promise.all([p.waitForURL(/\/accessible\.html$/, { timeout: 10000 }), p.keyboard.press('Enter')]);
+  check(!s.started && s.sent.length === 0, `nothing was started or sent on the way (audio ${s.started}, sent ${s.sent.join()})`);
+  check(await p.evaluate(() => !!document.getElementById('a11yPolite') && document.querySelectorAll('h1').length === 1), 'Enter opens the accessible page');
+  await p.context().close();
+  // With the sheet gone the link is still the first stop, and still hidden.
+  p = await fresh();
+  await p.click('#startBtn');
+  await gone(p);
+  await p.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+  sk = await skip();
+  check(sk.bottom <= 0, 'on the running page it is off screen too');
   await p.context().close();
 
   // ---- phone ---------------------------------------------------------------

@@ -2607,13 +2607,15 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <link rel="stylesheet" href="contest-panel.css">
 </head>
 <body>
+<!-- Skip link to the screen reader page (ACCESSIBILITY.md): the first thing in
+     reading order, ahead of the start screen and the Shared Station login
+     sheet, and on screen only while it has keyboard focus (theme.css). -->
+<a id="a11ySkip" class="wf-skip-link" href="accessible.html">Using a screen reader? Open the accessible page</a>
 <!-- Start screen: a translucent sheet over the live page (CSS: #startupOverlay).
      The page is already connected underneath; a click anywhere on the sheet,
      or a key, is the user gesture the browser needs to start RX audio. -->
 <div id="startupOverlay">
     <div class="start-card">
-        <!-- First in reading order, so a screen reader finds it before anything else (ACCESSIBILITY.md). -->
-        <a id="startA11y" href="accessible.html">Using a screen reader? Open the accessible page</a>
         <div class="start-brand"><img src="favicon.svg" alt="" width="44" height="44"><span>wfweb</span></div>
         <div id="splashTagline" class="start-tagline">Remote Control &amp; Web Interface</div>
         <!-- Which station this is (updateStartRig): the top bar is dimmed, and hides its rig tag on a phone. -->
@@ -16245,7 +16247,7 @@ document.addEventListener('keydown', function(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Tab' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt'
         || e.key === 'Meta' || e.key === 'CapsLock' || /^F\d+$/.test(e.key)) return;
-    if (t && t.closest && t.closest('#startupOverlay a, #startShare')) return;   // Enter on a focused link
+    if (t && t.closest && t.closest('#startupOverlay a, #startShare, #a11ySkip')) return;   // Enter on a focused link
     e.preventDefault();
     dismissStartScreen();
 }, true);
