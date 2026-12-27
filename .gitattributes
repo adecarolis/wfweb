@@ -1,0 +1,2 @@
+# Applied by qmake on Windows, where a checkout may convert line ends.
+resources/vocoder-msvc/*.patch -text

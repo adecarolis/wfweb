@@ -337,6 +337,41 @@ VOCODER_SOURCES = \
     $$MONDRIAN_DIR/c/mondrian.c \
     $$NORA_DIR/c/nora.c \
     $$NORA_DIR/v2/c/nora2.c
+# MSVC: their vector dot product is GCC's and Clang's alone, and without one
+# Mondrian's receiver takes twice the CPU.  Compile patched copies, made in
+# the build directory whenever qmake runs (resources/vocoder-msvc/README.md).
+win32-msvc*:contains(QT_ARCH, x86_64) {
+    VOCODER_SOURCES =
+    for(lib, $$list(mondrian nora)) {
+        LIB_SRC = $$PWD/resources/$${lib}-vocoder
+        LIB_DIRS = c
+        LIB_FILES = c/$${lib}.c
+        equals(lib, nora) {
+            LIB_DIRS += v2/c
+            LIB_FILES += v2/c/nora2.c
+        }
+        LIB_TEXT = $$cat($$LIB_SRC/c/$${lib}.c, blob)
+        !contains(LIB_TEXT, ".*_M_X64.*") {
+            LIB_COPY = $$OUT_PWD/vocoder-msvc/$$lib
+            for(dir, LIB_DIRS) {
+                !system(xcopy /I /Y /Q $$shell_quote($$shell_path($$LIB_SRC/$$dir)) $$shell_quote($$shell_path($$LIB_COPY/$$dir)) >NUL): \
+                    error("could not copy $$LIB_SRC/$$dir")
+            }
+            # The ceiling keeps git from finding wfweb's own repository, in
+            # which it would skip these files without a word.  The sources
+            # have CRLF line ends in some checkouts, the patches never do.
+            !system(set "GIT_CEILING_DIRECTORIES=$$OUT_PWD/vocoder-msvc"&& git -C $$shell_quote($$LIB_COPY) apply --ignore-whitespace $$shell_quote($$PWD/resources/vocoder-msvc/$${lib}-vocoder.patch)): \
+                error("resources/vocoder-msvc/$${lib}-vocoder.patch does not apply")
+            LIB_SRC = $$LIB_COPY
+        }
+        for(file, LIB_FILES) {
+            LIB_TEXT = $$cat($$LIB_SRC/$$file, blob)
+            !contains(LIB_TEXT, ".*_M_X64.*"): error("$$LIB_SRC/$$file has no dot product for MSVC")
+            VOCODER_SOURCES += $$LIB_SRC/$$file
+        }
+    }
+    message("Mondrian and NORA for MSVC: $$VOCODER_SOURCES")
+}
 vocoder.name = vocoder
 vocoder.input = VOCODER_SOURCES
 vocoder.dependency_type = TYPE_C
@@ -345,7 +380,6 @@ vocoder.output = ${QMAKE_VAR_OBJECTS_DIR}${QMAKE_FILE_BASE}$${first(QMAKE_EXT_OB
 vocoder.commands = $$QMAKE_CC -c $(CFLAGS) -O3 -ffast-math -std=c99 ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
 # MSVC: C11 mode for `restrict` (a -D would also rewrite the
 # __declspec(restrict) of its own headers); /fp:fast is its -ffast-math.
-# Compiled by CI only.
 win32-msvc*: vocoder.commands = $$QMAKE_CC -c $(CFLAGS) /O2 /fp:fast /std:c11 /Fo${QMAKE_FILE_OUT} ${QMAKE_FILE_IN}
 QMAKE_EXTRA_COMPILERS += vocoder
 message("Mondrian and NORA enabled ($$MONDRIAN_DIR, $$NORA_DIR)")

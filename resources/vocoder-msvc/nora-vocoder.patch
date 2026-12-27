@@ -1,0 +1,86 @@
+From f00402553b6fd068af0a75b669698ded31a2897a Mon Sep 17 00:00:00 2001
+From: Alain De Carolis <alain@alain.it>
+Date: Sat, 26 Dec 2026 19:20:50 -0500
+Subject: [PATCH] Vector dot product for Microsoft's compiler
+
+dot() uses GCC / Clang vector types, so MSVC built the scalar loop. This
+adds the same eight sums of four floats with SSE intrinsics for x64 MSVC.
+GCC and Clang builds are unchanged, other targets keep the scalar loop.
+
+i5-10310U, seconds per second of audio, before -> after:
+NORA V1 tx 0.023 -> 0.016, rx 0.081 -> 0.075;
+NORA V2 tx 0.181 -> 0.129, rx 0.158 -> 0.137.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ c/nora.c     | 21 +++++++++++++++++++++
+ v2/c/nora2.c | 21 +++++++++++++++++++++
+ 2 files changed, 42 insertions(+)
+
+diff --git a/c/nora.c b/c/nora.c
+index 299b440..526751c 100644
+--- a/c/nora.c
++++ b/c/nora.c
+@@ -118,6 +118,27 @@ static float dot(const float *restrict a, const float *restrict b, int n) {
+     for (; i < n; i++) t += a[i] * b[i];
+     return t;
+ }
++#elif defined(_M_X64)
++/* The same eight sums for Microsoft's compiler, which has no vector types
++ * and leaves the plain loop below scalar. */
++#include <xmmintrin.h>
++static float dot(const float *restrict a, const float *restrict b, int n) {
++    __m128 s[8];
++    float v[4], t;
++    int i = 0, k;
++    for (k = 0; k < 8; k++) s[k] = _mm_setzero_ps();
++#define MULADD(k) s[k] = _mm_add_ps(s[k], _mm_mul_ps(_mm_loadu_ps(a + i + 4 * k), _mm_loadu_ps(b + i + 4 * k)))
++    for (; i + 31 < n; i += 32) {
++        MULADD(0); MULADD(1); MULADD(2); MULADD(3);
++        MULADD(4); MULADD(5); MULADD(6); MULADD(7);
++    }
++#undef MULADD
++    for (k = 1; k < 8; k++) s[0] = _mm_add_ps(s[0], s[k]);
++    _mm_storeu_ps(v, s[0]);
++    t = v[0] + v[1] + v[2] + v[3];
++    for (; i < n; i++) t += a[i] * b[i];
++    return t;
++}
+ #else
+ static float dot(const float *restrict a, const float *restrict b, int n) {
+     float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+diff --git a/v2/c/nora2.c b/v2/c/nora2.c
+index 45c387e..20203f2 100644
+--- a/v2/c/nora2.c
++++ b/v2/c/nora2.c
+@@ -118,6 +118,27 @@ static float dot(const float *restrict a, const float *restrict b, int n) {
+     for (; i < n; i++) t += a[i] * b[i];
+     return t;
+ }
++#elif defined(_M_X64)
++/* The same eight sums for Microsoft's compiler, which has no vector types
++ * and leaves the plain loop below scalar. */
++#include <xmmintrin.h>
++static float dot(const float *restrict a, const float *restrict b, int n) {
++    __m128 s[8];
++    float v[4], t;
++    int i = 0, k;
++    for (k = 0; k < 8; k++) s[k] = _mm_setzero_ps();
++#define MULADD(k) s[k] = _mm_add_ps(s[k], _mm_mul_ps(_mm_loadu_ps(a + i + 4 * k), _mm_loadu_ps(b + i + 4 * k)))
++    for (; i + 31 < n; i += 32) {
++        MULADD(0); MULADD(1); MULADD(2); MULADD(3);
++        MULADD(4); MULADD(5); MULADD(6); MULADD(7);
++    }
++#undef MULADD
++    for (k = 1; k < 8; k++) s[0] = _mm_add_ps(s[0], s[k]);
++    _mm_storeu_ps(v, s[0]);
++    t = v[0] + v[1] + v[2] + v[3];
++    for (; i < n; i++) t += a[i] * b[i];
++    return t;
++}
+ #else
+ static float dot(const float *restrict a, const float *restrict b, int n) {
+     float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+-- 
+2.53.0.windows.1
+

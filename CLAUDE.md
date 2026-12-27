@@ -1801,9 +1801,11 @@ builds. Escher, his third family, is left out (the owner's decision).
   `QMAKE_EXTRA_COMPILERS` entry with the author's flags (`-O3 -ffast-math
   -std=c99`) in every configuration; they are several times slower
   without, and `-ffast-math` must not reach the rest of wfweb. The MSVC
-  variant (`/O2 /fp:fast /std:c11`; the libraries have a
-  plain-C fallback for their GCC vector code) has only ever been written,
-  **never compiled**. `tools/build-vocoder-wasm.sh` makes
+  variant (`/O2 /fp:fast /std:c11`) compiles patched copies of the three
+  files, made in `vocoder-msvc/` when qmake runs: their vector `dot()` is
+  GCC's and Clang's alone, and without one Mondrian's receiver takes twice
+  the CPU (`resources/vocoder-msvc/README.md`; goes when both submodule pins
+  have the upstream PRs). `tools/build-vocoder-wasm.sh` makes
   `wasm/vocoder.{mjs,wasm}` (0.3 MB, all four modes, `-msimd128
   -msse4.1`); `rade.wasm` is built with `-DWFWEB_DV_WITHOUT_VOCODERS`.
   `tools/build-rade-wasm.sh` now stamps its Opus cache with the rade_c pin
