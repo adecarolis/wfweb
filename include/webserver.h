@@ -45,6 +45,7 @@
 #include "freedvreporter.h"
 #include "pskreporter.h"
 #include "dvmodem.h"
+#include "levelmeter.h"
 #include "modemtxpacer.h"
 #include "dvmodes.h"
 #include "direwolfprocessor.h"
@@ -211,6 +212,7 @@ private slots:
     void onDvRxReady(audioPacket audio);
     void onDvTxReady(audioPacket audio);
     void onDvStats(float snr, bool sync, float freqOffset, int mistune, float inputDb);
+    void onDvMicStats(float level, float loudest, float gain, bool clipping);
     void onDvRxCallsign(const QString &callsign, const QString &grid);
     void onDvTxIdStatus(bool sent);
     void onDvReceiverStatus(const QString &receiver, const QString &error);
@@ -975,6 +977,12 @@ private:
     QString freedvModeName = Dv::defaultId();
     float freedvSNR = 0.0f;
     float freedvInputDb = -120.0f;      // level of the audio the decoder is given, dBFS
+    LevelMeter dvVoiceMeter;            // the decoded speech
+    float dvMicLevel = LevelMeter::kNothing;    // the microphone in this over (DvModem::micStats)
+    float dvMicLoudest = LevelMeter::kNothing;
+    float dvMicGain = 0.0f;
+    bool dvMicClipping = false;
+    QElapsedTimer dvOverClock;          // since the key went down
     bool dvOverMeters = false;          // an over of ours: keep the meters' peaks
     double dvOverPower = 0.0;
     double dvOverAlc = 0.0;

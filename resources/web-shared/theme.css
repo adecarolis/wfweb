@@ -561,3 +561,22 @@
    indicator: a word to press, not a button. */
 #freedvRxEl { cursor: pointer; font-size: 9px; font-weight: normal; letter-spacing: 0; color: var(--text-dim); padding: 4px 2px; }
 @media (hover: hover) { #freedvRxEl:hover { color: var(--text); } }
+
+/* ============ DIGITAL VOICE GAUGES (dv-gauges.js) ============
+   In the digital voice line over the spectrum: a name, a short bar, a
+   number.  The state gives the colour. */
+.dv-gauge { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; color: var(--text-faint); }
+.dv-g-name { color: var(--text-dim); font-size: var(--fs-xs); }
+.dv-g-bar { width: 44px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.dv-g-bar > span { display: block; height: 100%; width: 0; background: currentColor; border-radius: 3px; transition: width 0.18s linear; }
+.dv-g-text { min-width: 25px; text-align: right; font-variant-numeric: tabular-nums; }
+.dv-ok   { color: #00ff88; }
+.dv-warn { color: #fa0; }
+.dv-bad  { color: #f55; }
+.dv-idle { color: var(--text-faint); }
+@media (max-width: 600px) {
+    .dv-g-bar { width: 22px; }
+    .dv-gauge { gap: 3px; margin-right: 0; }
+    .dv-g-text { min-width: 0; }
+    #freedvSyncEl, #freedvFoEl { width: auto !important; }
+}

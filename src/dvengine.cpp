@@ -60,6 +60,7 @@ bool DvEngine::init(const std::string &mode, int radioRate, std::string *error)
     }
     overActive_ = false;
     micLevel_.setRate(codec_->speechRate());
+    micMeter_.setRate(radioRate_);
     idSent_ = codec_->setTxId(txCall_, txGrid_);
     return true;
 }
@@ -224,6 +225,7 @@ void DvEngine::txBegin()
     // same over: starting the encoder again would put a hole in it.
     if (!codec_ || overActive_) return;
     codec_->txBegin();
+    micMeter_.reset();
     overActive_ = true;
 }
 
@@ -237,6 +239,7 @@ void DvEngine::tx(const int16_t *mic, int count, std::vector<int16_t> &modem)
     // The microphone streams whenever it is enabled; only what is spoken
     // with the key down is an over.
     if (!codec_ || !overActive_ || count <= 0) return;
+    micMeter_.feed(mic, count);
     atCodecRate_.clear();
     resample(txToSpeech_, mic, count, radioRate_, codec_->speechRate(), atCodecRate_);
     if (levelling_) micLevel_.process(atCodecRate_.data(), (int)atCodecRate_.size());

@@ -199,6 +199,14 @@ void DvModem::processTx(audioPacket audio)
     engine_.tx(reinterpret_cast<const int16_t *>(audio.data.constData()),
                audio.data.size() / (int)sizeof(int16_t), scratch_);
     emitTx(audio.seq);
+
+    micSamples_ += audio.data.size() / (int)sizeof(int16_t);
+    if (micSamples_ >= engine_.radioRate() / 10) {
+        micSamples_ = 0;
+        const LevelMeter &m = engine_.micMeter();
+        emit micStats(m.levelDb(), m.loudestDb(),
+                      engine_.micLevelling() ? (float)engine_.micLevel().gainDb() : 0.0f, m.clipping());
+    }
 }
 
 void DvModem::endOver()

@@ -77,6 +77,10 @@ signals:
     // inputDb: the level of the audio the receiver is given, dBFS.
     void statsUpdate(float snr, bool sync, float freqOffset, int mistune, float inputDb);
     void rxCallsign(const QString &call, const QString &grid);
+    // The microphone during an over, ten times a second: its level now and
+    // the loudest since the key went down (dBFS), what the levelling adds
+    // (dB), and whether it is cut flat at full scale.
+    void micStats(float level, float loudest, float gain, bool clipping);
     // Whether this mode can carry the station ID it was given.  false: the
     // overs go out without one.
     void txIdStatus(bool sent);
@@ -97,6 +101,7 @@ private:
     std::vector<int16_t> scratch_;
     bool lastSync_ = false;
     int dropResets_ = 0;
+    int micSamples_ = 0;            // since the last micStats
 };
 
 #endif // DVMODEM_H

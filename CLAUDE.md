@@ -2240,8 +2240,24 @@ role `report` / `report_wo`, SNR in whole dB / tenths). Server build only.
 - `setPTT` — radio TX on/off (CI-V command). The over begins and ends here (`beginOver` / `endOver`), NOT in enableMic
 - These are separate commands: mic stays enabled across PTT cycles
 
+### Digital voice gauges
+- In the indicator, Server page only so far (`resources/web-shared/dv-gauges.js`,
+  CSS at the end of `theme.css`; the Standalone session sends no voice or
+  over data yet). Listening: SNR and VOICE; sending: MIC (bar = level after
+  the levelling, number = what it adds) and TX (`OK` / `GAP` / `DROP` /
+  `NONE`, red for the rest of the over). `IN` shows only outside its good
+  range. Power and ALC stay on the main meter.
+- Status fields at 5 Hz: `freedvVoice` (decoded voice, dBFS, `LevelMeter` in
+  `onDvRxReady`) and `freedvTx` (`null` while listening, else `ms`, `mic`,
+  `heard`, `gain`, `clip`, `out`, `fault`; from `DvModem::micStats` and the
+  pacer's stats). An over is `dvOverMeters`, from the key to `dvOverEnded()`:
+  **every unkey path must reach that call**, else the page stays on MIC / TX.
+- VOICE goes amber under -36 dBFS (the other station's microphone), by the
+  loudest of 3 s and not before 1.5 s of signal. The SNR colours (3 / 8 dB)
+  are rough and the same for every mode. Tests: `tests/test_dv_gauges.py`.
+
 ### Web UI Indicator Bar
-- FreeDV indicator spans use stable IDs (`freedvSyncEl`, `freedvSnrEl`, `freedvCallsign`, `freedvFoEl`, `freedvNoIdWarn`)
+- FreeDV indicator spans use stable IDs (`freedvSyncEl`, `dvGaugeSnr`, `freedvCallsign`, `freedvFoEl`, `freedvNoIdWarn`)
 - The meters fast-path (`freedvRefreshStats`) updates individual spans by ID — do NOT use `nth-child` selectors
   (the callsign span shifts all positions when present/absent)
 

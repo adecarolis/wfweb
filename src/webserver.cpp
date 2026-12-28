@@ -3241,6 +3241,9 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
         if (on && freedvEnabled && dvModem) {
             QMetaObject::invokeMethod(dvModem, "beginOver", Qt::QueuedConnection);
             dvOverMeters = true;
+            dvOverClock.start();
+            dvMicLevel = dvMicLoudest = LevelMeter::kNothing;
+            dvMicClipping = false;
             dvOverPower = dvOverAlc = 0.0;
         }
         // On PTT-off the mode sends its end-of-over signal (RADE's EOO frame,
@@ -3290,7 +3293,10 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             modemTxPacer.overBegins();
         }
         queue->add(priorityImmediate, queueItem(funcTransceiverStatus, QVariant::fromValue<bool>(on), false, uchar(0)));
-        if (!on) releaseCompressorHold();
+        if (!on) {
+            releaseCompressorHold();
+            dvOverEnded();      // an over with no end-of-over signal to wait for
+        }
         // Remember who keyed the rig so onWsDisconnected can unkey it if that
         // browser drops mid-over (a latched touch PTT can hold an over for
         // minutes, #144). nullptr for rigctld, which has its own lifetime.
@@ -7001,6 +7007,7 @@ void webServer::createDvModem()
     connect(dvModem, &DvModem::rxReady, this, &webServer::onDvRxReady);
     connect(dvModem, &DvModem::txReady, this, &webServer::onDvTxReady);
     connect(dvModem, &DvModem::statsUpdate, this, &webServer::onDvStats);
+    connect(dvModem, &DvModem::micStats, this, &webServer::onDvMicStats);
     connect(dvModem, &DvModem::rxCallsign, this, &webServer::onDvRxCallsign);
     connect(dvModem, &DvModem::txIdStatus, this, &webServer::onDvTxIdStatus);
     connect(dvModem, &DvModem::receiverStatus, this, &webServer::onDvReceiverStatus);
@@ -7026,6 +7033,24 @@ void webServer::addDvStatus(QJsonObject &o) const
         o["freedvFreqOffset"] = (double)freedvFreqOffset;
     if (m && m->hasMistune)
         o["freedvMistune"] = freedvMistune;
+    // How loud the voice comes out of the decoder, dBFS.
+    o["freedvVoice"] = qRound(freedvSync ? (double)dvVoiceMeter.levelDb() : -120.0);
+    // Our over, for the page's MIC and TX gauges; null while listening.
+    if (dvOverMeters) {
+        const ModemTxPacer::Stats &st = modemTxPacer.stats();
+        QJsonObject tx;
+        tx["ms"] = (double)dvOverClock.elapsed();
+        tx["mic"] = qRound((double)dvMicLevel);
+        tx["heard"] = qRound((double)dvMicLoudest);
+        tx["gain"] = qRound((double)dvMicGain);
+        tx["clip"] = dvMicClipping;
+        tx["out"] = st.slices > 0;
+        tx["fault"] = st.droppedMs > 0 ? QStringLiteral("dropped")
+                      : (st.dry > 0 || modemTxUsbUnderruns > 0) ? QStringLiteral("gap") : QString();
+        o["freedvTx"] = tx;
+    } else {
+        o["freedvTx"] = QJsonValue::Null;
+    }
 }
 
 QJsonObject webServer::dvStatusJson() const
@@ -7182,8 +7207,18 @@ void webServer::hamdvFollowMode()
     notifyHamdvReporterStatus();
 }
 
+void webServer::onDvMicStats(float level, float loudest, float gain, bool clipping)
+{
+    dvMicLevel = level;
+    dvMicLoudest = loudest;
+    dvMicGain = gain;
+    dvMicClipping = clipping;
+}
+
 void webServer::onDvRxReady(audioPacket audio)
 {
+    dvVoiceMeter.feed(reinterpret_cast<const qint16 *>(audio.data.constData()),
+                      audio.data.size() / (int)sizeof(qint16));
     if (rxConverter) {
         // LAN path: feed into converter
         emit sendToConverter(audio);
@@ -7256,6 +7291,7 @@ void webServer::onDvStats(float snr, bool sync, float freqOffset, int mistune, f
     sendJsonToAll(notify);
 
     if (sync) {
+        dvVoiceMeter.setRate((int)rigSampleRate);
         // A new signal: whoever was shown is not known to be this station.
         if (dvCallsignClearTimer) dvCallsignClearTimer->stop();
         if (!dvRxCallsign.isEmpty()) setDvRxStation(QString(), QString());

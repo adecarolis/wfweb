@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "dvcodec.h"
+#include "levelmeter.h"
 #include "miclevel.h"
 
 typedef struct SpeexResamplerState_ SpeexResamplerState;
@@ -83,6 +84,8 @@ public:
     void setMicLevelling(bool on) { levelling_ = on; }
     bool micLevelling() const { return levelling_; }
     const MicLevel &micLevel() const { return micLevel_; }
+    // The microphone as it comes in, in the over that is on.
+    const LevelMeter &micMeter() const { return micMeter_; }
     // Another microphone, or the same one switched on again.
     void forgetMicLevel() { micLevel_.reset(); }
 
@@ -97,6 +100,7 @@ private:
     bool idSent_ = false;
     bool levelling_ = false;
     MicLevel micLevel_;
+    LevelMeter micMeter_;
     std::string txCall_;
     std::string txGrid_;
     std::string receiver_ = Dv::kReceiverOriginal;
