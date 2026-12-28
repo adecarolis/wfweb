@@ -475,6 +475,12 @@ async function partOpen() {
   await vfoKey('swapBtn', 'swapVFO', /\bSwapped A and B\b/, 'Swap is spoken once the radio shows it');
   await vfoKey('swapBtn', 'swapVFO', /\bSwapped A and B\b/, 'and back');
   await vfoKey('equalBtn', 'equalizeVFO', /\bCopied B to A\b/, 'with B in use, the copy is B to A');
+  // A and B are alike now, so the radio's report can show nothing: no wait.
+  await mark(p);
+  await p.focus('#swapBtn');
+  await p.keyboard.press('Enter');
+  check(await waitSent(p, 'swapVFO') && await said(p, /A and B have the same frequency/, false, 1500),
+        `a swap of two like frequencies is sent and answered at once (said ${JSON.stringify(await saidAll(p))})`);
   await vfoKey('vfoABtn', 'selectVFO', /\bVFO A\b/, 'back to VFO A');
   await goTo('7.04', 7040000, '7.040 MHz');
   check(await waitText(p, 'vfoText', /^VFO A\. VFO B is 7\.100 MHz/), `A tunes and B stays ("${await text(p, 'vfoText')}")`);
@@ -486,7 +492,9 @@ async function partOpen() {
 
   // The same page on a radio whose rig file has no swap and no split.
   const bare = await p.context().newPage();
+  let toBare = null;
   await bare.routeWebSocket(/.*/, ws => {
+    toBare = ws;
     const server = ws.connectToServer();
     server.onMessage(m => {
       if (typeof m === 'string' && /"type":"rig(Info|Connected)"/.test(m)) m = JSON.stringify({ ...JSON.parse(m), hasSplit: false, hasVfoSwap: false });
@@ -497,6 +505,16 @@ async function partOpen() {
   await waitText(bare, 'connText', /^Connected to/, 20000);
   check(await bare.waitForFunction(() => document.getElementById('splitBtn').hidden && document.getElementById('swapBtn').hidden && !document.getElementById('equalBtn').hidden, null, { timeout: 6000 }).then(() => true, () => false),
         'a radio without swap and split is not offered them');
+  // The radio connecting again, as a server from before these fields tells it:
+  // a message that says nothing about a button leaves it as it is. (They came
+  // back here: the server's rigConnected did not carry the fields.)
+  await mark(bare);
+  toBare.send(JSON.stringify({ type: 'rigConnected', model: 'IC-7300' }));
+  check(await said(bare, /Radio connected/, false, 3000) && await hidden(bare, 'splitBtn') && await hidden(bare, 'swapBtn') && !await hidden(bare, 'equalBtn'),
+        'and they stay away when the radio connects again without saying');
+  toBare.send(JSON.stringify({ type: 'rigConnected', model: 'IC-7300', hasSplit: true, hasVfoSwap: true, hasVfoEqual: false }));
+  check(await bare.waitForFunction(() => !document.getElementById('splitBtn').hidden && !document.getElementById('swapBtn').hidden && document.getElementById('equalBtn').hidden, null, { timeout: 3000 }).then(() => true, () => false),
+        'another radio connecting brings its own set');
   await bare.close();
 
   // ---- levels: percent on the page, 0-255 on the wire ------------------------

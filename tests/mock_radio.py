@@ -110,6 +110,10 @@ class MockIcomRadio(CivRadioBase):
         self._ctrl_seq: int = 1
         self._civ_seq: int = 1
 
+        # A radio that is off the network: every packet is dropped while set,
+        # so a test can have wfweb and a page up before the radio connects.
+        self.deaf: bool = False
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -167,7 +171,7 @@ class MockIcomRadio(CivRadioBase):
 
     def _on_packet(self, data: bytes, addr: tuple[str, int],
                    label: str, proto: _MockProtocol) -> None:
-        if len(data) < _HEADER_SIZE:
+        if self.deaf or len(data) < _HEADER_SIZE:
             return
         ptype = struct.unpack_from("<H", data, 4)[0]
         sender_id = struct.unpack_from("<I", data, 8)[0]

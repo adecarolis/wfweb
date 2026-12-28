@@ -648,6 +648,7 @@ void webServer::receiveRigCaps(rigCapabilities *caps)
         obj["spectLenMax"] = rigCaps->spectLenMax;
         obj["spectAmpMax"] = rigCaps->spectAmpMax;
         obj["hasMainSub"] = rigCaps->hasCommand29;
+        addVfoCaps(obj);
         // Antenna tuner: only rigs whose .rig declares the ATU command have
         // something to tune, so the TUNE tile and the FUNC TUNER button
         // follow that capability instead of appearing on every rig.
@@ -4788,9 +4789,7 @@ QJsonObject webServer::buildInfoJson() const
         info["hasPowerControl"] = rigCaps->commands.contains(funcPowerControl);
         info["powerOnNeedsRemoteJack"] = powerOnNeedsRemoteJack(rigCaps);
         info["hasMainSub"] = rigCaps->hasCommand29;
-        info["hasVfoSwap"] = rigCaps->commands.contains(funcVFOSwapAB) || rigCaps->commands.contains(funcVFOSwapMS);
-        info["hasVfoEqual"] = rigCaps->commands.contains(funcVFOEqualAB) || rigCaps->commands.contains(funcVFOEqualMS);
-        info["hasSplit"] = rigCaps->commands.contains(funcSplitStatus);
+        addVfoCaps(info);
         // Repeater duplex: only the rigs whose .rig declares the offset
         // command (IC-705/9700/905/785x) can shift the TX frequency, so the
         // DUP tile follows that capability rather than a model list.
@@ -6454,6 +6453,16 @@ void webServer::agcFollowMode(const cacheItem &item)
     QTimer::singleShot(100, this, [this]() {
         if (queue && hasAgc()) queue->add(priorityImmediate, funcAGC, false, 0);
     });
+}
+
+// What the rig file gives the VFO buttons: swap, copy, split. In rigInfo and
+// in rigConnected alike: a page that hid a button on the first must not be
+// told nothing by the second.
+void webServer::addVfoCaps(QJsonObject &o) const
+{
+    o["hasVfoSwap"] = rigCaps->commands.contains(funcVFOSwapAB) || rigCaps->commands.contains(funcVFOSwapMS);
+    o["hasVfoEqual"] = rigCaps->commands.contains(funcVFOEqualAB) || rigCaps->commands.contains(funcVFOEqualMS);
+    o["hasSplit"] = rigCaps->commands.contains(funcSplitStatus);
 }
 
 void webServer::addAgcCaps(QJsonObject &o) const

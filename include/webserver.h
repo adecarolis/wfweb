@@ -1255,6 +1255,7 @@ private:
     void scheduleToneModeNotify();
     void addToneCaps(QJsonObject &o) const;
     void addAgcCaps(QJsonObject &o) const;
+    void addVfoCaps(QJsonObject &o) const;
     bool hasAgc() const;
     // The rig keeps an AGC setting per mode, so a mode change makes the
     // cached one stale: the last mode seen, to re-read AGC when it changes.

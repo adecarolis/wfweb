@@ -180,10 +180,11 @@
     // Messages from the server (the same cases as index.html handleMessage)
     // ------------------------------------------------------------------
     function applyCaps(msg) {
-        // Only what this radio can do (a server that does not say shows all).
-        $('swapBtn').hidden = msg.hasVfoSwap === false;
-        $('equalBtn').hidden = msg.hasVfoEqual === false;
-        $('splitBtn').hidden = msg.hasSplit === false;
+        // Only what this radio can do. A message that does not say leaves a
+        // button as it is: an older server never says, and shows all.
+        if (msg.hasVfoSwap !== undefined) $('swapBtn').hidden = !msg.hasVfoSwap;
+        if (msg.hasVfoEqual !== undefined) $('equalBtn').hidden = !msg.hasVfoEqual;
+        if (msg.hasSplit !== undefined) $('splitBtn').hidden = !msg.hasSplit;
         if (msg.model) S.model = msg.model;
         if (msg.modes) { S.modes = msg.modes.slice(); renderModes(); }
         if (msg.filters) { S.filters = msg.filters.slice(); renderFilters(); }
@@ -398,21 +399,29 @@
     }
     $('vfoABtn').addEventListener('click', function () { send({ cmd: 'selectVFO', value: 'A' }); });
     $('vfoBBtn').addEventListener('click', function () { send({ cmd: 'selectVFO', value: 'B' }); });
+    // Nothing to wait for when A and B are alike: the radio's report cannot
+    // show a swap or a copy, so it is said at once.
+    function sameAlready(a, b) {
+        if (a !== b) return false;
+        clearInterval(vfoTimer);
+        announce('A and B have the same frequency');
+        return true;
+    }
     $('swapBtn').addEventListener('click', function () {
         var a = S.vfoA, b = S.vfoB;
-        if (!send({ cmd: 'swapVFO' })) return;
-        afterVfoCommand(function () { return a !== b && S.vfoA === b && S.vfoB === a && 'Swapped A and B'; },
-                        a === b ? 'A and B have the same frequency' : 'The radio has not shown a swap');
+        if (!send({ cmd: 'swapVFO' }) || sameAlready(a, b)) return;
+        afterVfoCommand(function () { return S.vfoA === b && S.vfoB === a && 'Swapped A and B'; },
+                        'The radio has not shown a swap');
     });
     $('equalBtn').addEventListener('click', function () {
         // Icom and Kenwood copy the VFO in use to the other, Yaesu always A to
         // B: which one kept its frequency tells.
         var a = S.vfoA, b = S.vfoB;
-        if (!send({ cmd: 'equalizeVFO' })) return;
+        if (!send({ cmd: 'equalizeVFO' }) || sameAlready(a, b)) return;
         afterVfoCommand(function () {
-            if (a === b || S.vfoA !== S.vfoB) return '';
+            if (S.vfoA !== S.vfoB) return '';
             return S.vfoA === a ? 'Copied A to B' : S.vfoB === b ? 'Copied B to A' : '';
-        }, a === b ? 'A and B have the same frequency' : 'The radio has not shown a copy');
+        }, 'The radio has not shown a copy');
     });
     $('splitBtn').addEventListener('click', function () {
         var want = !S.split;

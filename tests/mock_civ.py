@@ -462,7 +462,10 @@ class CivRadioBase:
         cmd = frame[4]
         payload = frame[5:-1]
 
-        if to_addr != self._radio_addr:
+        # A radio answers the ID query sent to address 00 as well: that is
+        # how a server started without --civ finds it.
+        broadcast_id = to_addr == 0x00 and cmd == CMD_TRANSCEIVER_ID
+        if to_addr != self._radio_addr and not broadcast_id:
             return None
 
         return self.dispatch_civ(cmd, payload, from_addr)
