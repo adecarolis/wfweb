@@ -98,21 +98,39 @@ async function tapRx(page) {
     };
   });
 }
-// A: sidetone level through an analyser on the keyer's master gain.
+// A: the sidetone's level, taken inside the audio itself: an AudioWorklet on
+// the keyer's master gain gives the level of every 128-sample block with its
+// audio time.  A timer reading an analyser saw every hiccup of the page as a
+// late element (52-119 ms on a laptop whose tone was right, 2026-12-28).
+// The page rebuilds the tone's context when it takes the audio output for
+// changed (the RX context's latency jumped); the tap would be left on the dead
+// one, so that is held off here and counted.  cw_keyer_sim.mjs tests it.
 async function tapTone(page) {
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     window.__tone = [];
-    window.__tapStart = function () {
-      const st = window.cwSidetone;
-      if (!st || !st.ctx || window.__an) return;
-      const an = st.ctx.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = 0;
-      st.master.connect(an); window.__an = an;
-      const buf = new Float32Array(an.fftSize);
-      setInterval(() => { an.getFloatTimeDomainData(buf); let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
-        window.__tone.push({ t: Date.now(), v: Math.sqrt(s / buf.length) }); }, 4);
-    };
+    window.__rebuilds = [];
+    window.cwAudioOutputChanged = function (why) { window.__rebuilds.push(why); };
+    const st = window.cwSidetone;
+    st._ensureContext();
+    const ctx = st.ctx;
+    if (ctx.state !== 'running') await ctx.resume();
+    const code = 'registerProcessor("tone-tap", class extends AudioWorkletProcessor {' +
+      ' process(inputs) { const c = inputs[0][0]; let s = 0; if (c) for (let i = 0; i < c.length; i++) s += c[i] * c[i];' +
+      ' this.port.postMessage([currentTime, c ? Math.sqrt(s / c.length) : 0]); return true; } });';
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    const node = new AudioWorkletNode(ctx, 'tone-tap', { numberOfOutputs: 1 });
+    // Audio time -> wall clock.  currentTime moves in steps and is read late
+    // or not at all, never early: the largest reading is the true one.
+    let zero = -Infinity;
+    const sync = () => { zero = Math.max(zero, ctx.currentTime * 1000 - Date.now()); };
+    sync(); setInterval(sync, 5);
+    node.port.onmessage = (e) => window.__tone.push({ a: e.data[0] * 1000, get t() { return this.a - zero; }, v: e.data[1] });
+    st.master.connect(node); node.connect(ctx.destination);   // silent output: keeps it running
+    window.__tapped = ctx;
   });
 }
+const toneOf = (page) => page.evaluate(() => window.__tone.map(p => ({ t: p.t, v: p.v })));
 // Tone bursts on a sample-accurate timeline anchored at the first frame.
 function rxBursts(rx, thr) {
   rx = rx.slice().sort((a, b) => a.t - b.t);
@@ -162,7 +180,7 @@ const ngCount = () => { try { return (fs.readFileSync(VR_LOG, 'utf8').match(/CW 
 
   // ---- 1. model vs the rig's keying over ten words --------------------------
   const text = 'CQ CQ CQ DE W1AAA W1AAA W1AAA PSE K';
-  await A.evaluate((t) => { window.sendCWText(t); window.__tapStart(); }, text);
+  await A.evaluate((t) => { window.sendCWText(t); }, text);
   let m = await modelElements(A);
   await sleep(m.end - Date.now() + 2500);
   let rx = await B.evaluate(() => window.__rx);
@@ -177,7 +195,7 @@ const ngCount = () => { try { return (fs.readFileSync(VR_LOG, 'utf8').match(/CW 
   const copy1 = await B.evaluate(() => document.getElementById('cwDecoderTextInner').textContent.trim());
   console.log('B copied: ' + JSON.stringify(copy1));
   check(copy1.includes('W1AAA') && copy1.includes('PSE'), 'B copies the text');
-  const tone1 = toneBursts(await A.evaluate(() => window.__tone), 0.02);
+  const tone1 = toneBursts(await toneOf(A), 0.02);
   check(tone1.length === m.el.length, 'sidetone: one burst per element (' + tone1.length + ' of ' + m.el.length + ')');
   let maxErr = 0; for (let i = 0; i < Math.min(tone1.length, m.el.length); i++) maxErr = Math.max(maxErr, Math.abs(tone1[i].on - m.el[i].on));
   check(maxErr <= 40, 'sidetone within 40 ms of the model (max ' + maxErr.toFixed(0) + ')');
@@ -190,6 +208,8 @@ const ngCount = () => { try { return (fs.readFileSync(VR_LOG, 'utf8').match(/CW 
   for (const ch of typed) { await A.evaluate((c) => window.sendCWText(c), ch); await sleep(25); }   // ~40 chars/s
   m = await modelElements(A);
   await sleep(m.end - Date.now() + 3000);
+  // A busy machine decodes late: give B the time, the text is what counts.
+  await B.waitForFunction(() => { const c = document.getElementById('cwDecoderTextInner').textContent.replace(/\s+/g, ' '); return c.includes('LAZY DOG') && c.includes('W1AAA K'); }, null, { timeout: 15000 }).catch(() => {});
   const copy2 = await B.evaluate(() => document.getElementById('cwDecoderTextInner').textContent.trim().replace(/\s+/g, ' '));
   console.log('B copied: ' + JSON.stringify(copy2));
   check(ngCount() === ng0, 'type-ahead: the rig never rejected a frame (keyer buffer never overflowed)');
@@ -212,12 +232,12 @@ const ngCount = () => { try { return (fs.readFileSync(VR_LOG, 'utf8').match(/CW 
   check(bs.pending === 0 && bs.rewound, 'Backspace drops the pending text and rewinds the model clock');
   const tStopped = Date.now();
   await sleep(300);
-  const tone4a = (await A.evaluate(() => window.__tone)).filter(p => p.t > tStopped + 60);
+  const tone4a = (await toneOf(A)).filter(p => p.t > tStopped + 60);
   check(tone4a.every(p => p.v <= 0.005), 'Backspace cuts the sidetone');
   await A.evaluate(() => { window.__tone = []; window.sendCWText('K'); });
   const tK = Date.now();
   await sleep(600);
-  const tone4b = toneBursts(await A.evaluate(() => window.__tone), 0.02);
+  const tone4b = toneBursts(await toneOf(A), 0.02);
   check(tone4b.length === 3 && tone4b[0].on - tK < 80, 'the next character keys at once, tone and all (K = 3 elements, first after ' + (tone4b.length ? (tone4b[0].on - tK).toFixed(0) : '-') + ' ms)');
   await A.click('#cwStopBtn');
 
@@ -228,7 +248,7 @@ const ngCount = () => { try { return (fs.readFileSync(VR_LOG, 'utf8').match(/CW 
   for (const ch of ' JUMPS') { await A.evaluate((c) => window.sendCWText(c), ch); await sleep(60); }
   m = await modelElements(A);
   await sleep(m.end - Date.now() + 700);
-  const tone5 = toneBursts(await A.evaluate(() => window.__tone), 0.02);
+  const tone5 = toneBursts(await toneOf(A), 0.02);
   check(tone5.length === m.el.length, 'fast typing with spaces and a pause: every element played (' + tone5.length + ' of ' + m.el.length + ')');
   check(await A.evaluate(() => window.cwSidetone.osc === null), 'oscillator parked after the end');
 
@@ -238,8 +258,10 @@ const ngCount = () => { try { return (fs.readFileSync(VR_LOG, 'utf8').match(/CW 
   const tStop = Date.now();
   await A.click('#cwStopBtn');
   await sleep(500);
-  const tone6 = await A.evaluate(() => window.__tone);
+  const tone6 = await toneOf(A);
   check(tone6.some(p => p.t < tStop && p.v > 0.02) && tone6.filter(p => p.t > tStop + 60).every(p => p.v <= 0.005), 'STOP silences the sidetone within 60 ms');
+
+  console.log('audio output changes held off: ' + JSON.stringify(await A.evaluate(() => window.__rebuilds)));
 
   await paddleOnAir(A, B);
   await chrOnAir(A, B);

@@ -6,6 +6,30 @@ a built-in web interface. See https://gitlab.com/eliggett/wfview for the
 upstream wfview history.
 
 
+v0.9.9 (2026-12-28)
+-------------------
+
+Digital voice (#187):
+- To a radio on USB, the server's signal left with small gaps in it and
+  often without its end. The other station heard seconds of garbled
+  speech and stayed in SYNC after the over, NORA V2 most of all. The
+  signal now goes out whole.
+- The microphone is brought to a steady level before it is encoded (both
+  builds). These modes send the loudness as it is, so a quiet microphone
+  came out just as quiet at the other station.
+- The receiver no longer stays in SYNC on a signal that has fallen away,
+  such as an over cut short (both builds).
+- Gauges in the digital voice line (both builds). Listening: SNR, and
+  VOICE, how loud the other station's voice is. Sending: MIC, your voice
+  and what the levelling adds to it, and TX, which says whether your
+  signal reaches the radio whole. IN shows when the level from the radio
+  is out of range.
+- The server log has a line for each over with the power and ALC peaks,
+  and says when audio from a USB radio was lost on its way in.
+- Tried on the air in NORA V2 on the server build, between an IC-7300 on
+  USB and an IC-705 on the network.
+
+
 v0.9.8 (2026-12-27)
 -------------------
 
