@@ -3092,6 +3092,16 @@ child. The contract it relies on, all verified against the server source:
   tested on Linux CI through `tests/test_cpp_units.py`. Dialog-showing paths
   must run inside the event loop (`--start` is deferred with a 0 ms timer).
 
+## Tests: what runs on macOS
+
+The macOS job packages first and then tests **the packaged copy**
+(`WFWEB_BIN`, read by `tests/conftest.py`) with a short list in `build.yml`:
+version, packet self-test, the digital voice interop on files, a serial and a
+LAN rig, the TLS proxy. The whole suite ran there until v0.9.9 and kept
+failing releases on the shared runner's timing, not on wfweb (the owner's
+decision, 2026-12-28). **Add only what is particular to a Mac, and nothing
+that depends on exact timing**; the rest is Linux's.
+
 ## Tests: WebSocket clients are capped at TLS 1.2
 
 Every test that opens a WebSocket with the `websockets` sync client takes its
