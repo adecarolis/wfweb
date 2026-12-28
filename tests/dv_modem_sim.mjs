@@ -413,6 +413,9 @@ async function sessionChecks() {
     // from 1000 into the 300 ms average, so well under the ramp's own -28 dBFS.
     check(typeof stats.input === 'number' && stats.input < -28 && stats.input > -70, 'dvStats carries the level of the decoder\'s input, dBFS', stats.input);
 
+    check(stats.voice === -21 && stats.tx === null, 'dvStats carries the level of the decoded voice, and no over', [stats.voice, stats.tx]);
+    check(globalThis.__dvFakeModule.fake.levelling === true, 'the page\'s modem levels the microphone');
+
     dv.feedRx(ramp(480, 2000));
     await until(() => last('radeCallsign'), 5000, 'radeCallsign');
     check(last('radeCallsign').callsign === 'K1FM' && last('radeCallsign').grid === 'FN30', 'a station ID heard reaches the page', last('radeCallsign'));
@@ -474,14 +477,36 @@ async function sessionChecks() {
     const gain = WfDvModes.find('RADEV2').txGain;
     check(gain > 0 && gain < 1 && out.tx[0][0] === Math.round(-1000 * gain) && out.tx[0][959] === Math.round(-1959 * gain),
         'the modem signal goes out at the mode\'s TX gain', [gain, out.tx[0][0]]);
+    // The over as the page's MIC and TX gauges get it.
+    check(last('dvStats').tx && last('dvStats').tx.fault === '', 'an over is reported from the key on', last('dvStats').tx);
+    dv.feedMic(ramp(4800, 1000));
+    await until(() => last('dvStats').tx.gain === 22, 5000, 'the microphone in dvStats.tx');
+    const over = last('dvStats').tx;
+    check(over.mic === -50 && over.heard === -44 && over.clip === false && over.out === true && over.ms > 0, 'with the microphone, its gain and the signal going out', over);
+    dv.txFault('gap');
+    dv.txFault('dropped');
+    await until(() => last('dvStats').tx.fault === 'gap', 5000, 'the fault');
+    check(true, 'a gap the transport saw stays for the over, the first one named');
+    out.tx.length = 1;
     const wait = await dv.keyUp(160);
+    check(last('dvStats').tx !== null, 'the over is still on while the end of it plays');
     check(wait === 300, 'the unkey waits for the tail behind the playback buffer, 300 ms at least', wait);
     check(fake.resets === resets + 1, 'the receiver is left alone until the key is up', fake.resets - resets);
     await until(() => fake.resets === resets + 2, 2000, 'receiver reset after the unkey');
     check(true, 'the receiver starts afresh once the key is up');
     check(out.tx.length === 2 && out.tx[1].length === 6240 && out.tx[1][0] === Math.round(7 * gain), 'the end-of-over signal is on its way before the wait starts', out.tx.length);
+    await until(() => last('dvStats').tx === null, 2000, 'the end of the over in dvStats');
+    check(true, 'and gone when the key is up');
     dv.keyDown();
+    check(last('dvStats').tx.fault === '' && last('dvStats').tx.out === false, 'the next over starts clean', last('dvStats').tx);
     check((await dv.keyUp(400)) === 530, 'a slow pipeline lengthens the wait');
+    dv.keyDown();
+    dv.abort();
+    await until(() => last('dvStats').tx === null, 2000, 'an aborted over in dvStats');
+    check(true, 'an over cut short ends its report too');
+    dv.forgetMic();
+    await until(() => fake.forgotten === 1, 2000, 'forgetMic');
+    check(true, 'a microphone switched off is forgotten');
 
     // A callsign the mode cannot carry.
     dv.setId('K1FM-7', '');
@@ -510,6 +535,37 @@ async function sessionChecks() {
     dv.disable();
     check((await starting) === false && !dv.active(), 'a start overtaken by a stop does not switch it on');
     check(!out.msgs.slice(n).some((m) => m.type === 'freedvStatus' && m.enabled), '... and announces nothing');
+}
+
+// The playback worklet of the Web Serial transport, run here on its own: a
+// chunk that finds nothing left to play in mid-over is reported as a gap.
+function workletChecks() {
+    console.log('worklet (the modem signal on its way to the rig)');
+    const src = fs.readFileSync(new URL('../resources/web-standalone/transport/serial-transport.js', import.meta.url), 'utf8');
+    const code = /var workletCode =([\s\S]*?);\n\s*var url =/.exec(src);
+    check(!!code, 'found in serial-transport.js');
+    if (!code) return;
+    const said = [];
+    let Cls = null;
+    class Base { constructor() { this.port = { postMessage: (m) => said.push(m.fault) }; } }
+    new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', new Function('return (' + code[1] + ')')())(Base, (n, c) => { Cls = c; }, 48000);
+    const w = new Cls();
+    const chunk = (n, cont) => w.port.onmessage({ data: { pcm: new Float32Array(n).fill(0.5), voice: false, reserve: 9600, cont } });
+    let sound = 0;
+    const play = (n) => { for (let i = 0; i < n; i += 128) { const o = new Float32Array(128); w.process([], [[o]]); for (const v of o) if (v) sound++; } };
+    chunk(4800, false); play(9600);
+    check(sound === 0, 'the first chunk waits out the reserve', sound);
+    chunk(4800, true); play(9600);
+    check(sound === 9600 && said.length === 0, 'chunks that come in time play without a report', [sound, said]);
+    chunk(4800, true);
+    check(said.join() === 'gap', 'one that comes too late is a gap', said);
+    play(19200);
+    chunk(4800, false);
+    check(said.length === 1, 'the first chunk of the next over is not', said);
+    w.port.onmessage({ data: { pcm: new Float32Array(48000), voice: true } });
+    check(said.length === 1, 'other audio reports nothing');
+    chunk(48000 * 10, true);
+    check(said.join() === 'gap,dropped', 'more than the ring holds is dropped audio', said);
 }
 
 // ---- Part 2: the real module ----------------------------------------------
@@ -766,6 +822,7 @@ try {
     await hostChecks();
     await receiverChecks();
     await sessionChecks();
+    workletChecks();
     const at = process.argv.indexOf('--real');
     const m = process.argv.indexOf('--mode');
     if (at > 0) await realChecks(process.argv[at + 1], m > 0 ? process.argv[m + 1] : 'RADEV2',

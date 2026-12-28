@@ -7,7 +7,8 @@
 //   const dv = await DvModem.create('RADEV2', 48000);   // mode id, rig audio rate
 //   dv.addEventListener('rxSpeech',    ev => ev.detail.samples);   // Int16Array, rig rate
 //   dv.addEventListener('txReady',     ev => ev.detail.samples);   // Int16Array, rig rate
-//   dv.addEventListener('statsUpdate', ev => ev.detail);           // {sync, snr, freqOffset, mistune}
+//   dv.addEventListener('statsUpdate', ev => ev.detail);           // {sync, snr, freqOffset, mistune, voice}
+//   dv.addEventListener('micStats',    ev => ev.detail);           // {level, loudest, gain, clipping}, in an over
 //   dv.addEventListener('rxCallsign',  ev => ev.detail);           // {callsign, grid}
 //   dv.addEventListener('txIdStatus',  ev => ev.detail.sent);
 //   dv.setTxId('K1FM', 'FN30');
@@ -16,6 +17,8 @@
 //   dv.processTx(int16Mic);              // encoded only during an over
 //   (RADE V2: DvModem.create('RADEV2', 48000, { receiver: 'rade2rx' }), and
 //    await dv.setReceiver('original') while it runs)
+//   ({ levelling: true } brings the microphone to one level; dv.forgetMic()
+//    when it is switched off)
 //   const tailMs = await dv.endOver();   // the end-of-over signal has gone to txReady
 //   dv.close();
 //
@@ -55,7 +58,7 @@ export class DvModem extends EventTarget {
                 else if (m.type === 'error') fail(m.error || 'digital voice modem failed to start');
             };
             worker.onerror = (ev) => fail((ev && ev.message) || 'digital voice worker failed to load');
-            worker.postMessage({ type: 'init', mode: String(mode || ''), rate: radioRate | 0, receiver: (opts && opts.receiver) || '' });
+            worker.postMessage({ type: 'init', mode: String(mode || ''), rate: radioRate | 0, receiver: (opts && opts.receiver) || '', levelling: !!(opts && opts.levelling) });
         });
     }
 
@@ -69,7 +72,11 @@ export class DvModem extends EventTarget {
             break;
         case 'stats':
             this.dispatchEvent(new CustomEvent('statsUpdate', {
-                detail: { sync: !!m.sync, snr: m.snr, freqOffset: m.freqOffset, mistune: m.mistune | 0 } }));
+                detail: { sync: !!m.sync, snr: m.snr, freqOffset: m.freqOffset, mistune: m.mistune | 0, voice: m.voice } }));
+            break;
+        case 'mic':
+            this.dispatchEvent(new CustomEvent('micStats', {
+                detail: { level: m.level, loudest: m.loudest, gain: m.gain, clipping: !!m.clipping } }));
             break;
         case 'rxId':
             this.dispatchEvent(new CustomEvent('rxCallsign', { detail: { callsign: m.call || '', grid: m.grid || '' } }));
@@ -127,6 +134,9 @@ export class DvModem extends EventTarget {
     }
 
     resetRx() { this._post({ type: 'rxReset' }); }
+
+    // The next microphone may be another one: learn its level afresh.
+    forgetMic() { this._post({ type: 'forgetMic' }); }
 
     get overActive() { return this._over; }
 

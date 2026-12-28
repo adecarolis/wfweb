@@ -3257,6 +3257,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
 <script src="civ/rig-caps.js"></script>
 <script src="civ/icom.js"></script>
 <script src="dv-modes.js"></script>
+<script src="dv-gauges.js"></script>
 <script src="transport/dv-session.js"></script>
 <script src="transport/serial-transport.js"></script>
 <script src="airbus.js"></script>
@@ -3426,6 +3427,8 @@ var freedvSync = false;
 var freedvSNR = 0.0;
 var freedvFreqOffset = 0.0;
 var freedvInputDb = null;       // level of the audio the decoder is given, dBFS
+var freedvVoiceDb;              // how loud the voice comes out of the decoder, dBFS
+var freedvTx = null;            // our over as the server sees it; null while listening
 var freedvMistune = 0;         // +1 / -1: a signal is there, too high / too low to lock on
 var freedvIdSent = true;       // false: our callsign does not fit the mode's station ID
 var reporterEnabled = false;
@@ -4101,6 +4104,8 @@ function handleMessage(msg) {
                 if (msg.freedvSNR !== undefined) freedvSNR = msg.freedvSNR;
                 if (msg.freedvFreqOffset !== undefined) freedvFreqOffset = msg.freedvFreqOffset;
                 if (msg.freedvInput !== undefined) freedvInputDb = msg.freedvInput;
+                if (msg.freedvVoice !== undefined) freedvVoiceDb = msg.freedvVoice;
+                if (msg.freedvTx !== undefined) freedvTx = msg.freedvTx;
                 if (msg.freedvMistune !== undefined) freedvMistune = msg.freedvMistune;
                 freedvRefreshStats();
             }
@@ -4140,6 +4145,8 @@ function handleMessage(msg) {
             if (typeof msg.snr === 'number') freedvSNR = msg.snr;
             if (typeof msg.freqOffset === 'number') freedvFreqOffset = msg.freqOffset;
             if (typeof msg.input === 'number') freedvInputDb = msg.input;
+            if (typeof msg.voice === 'number') freedvVoiceDb = msg.voice;
+            if (msg.tx !== undefined) freedvTx = msg.tx;
             if (typeof msg.mistune === 'number') freedvMistune = msg.mistune;
             freedvRefreshStats();
             break;
@@ -7978,22 +7985,27 @@ function freedvRefreshStats() {
     if (!freedvEnabled) return;
     var mode = WfDvModes.find(freedvModeName);
     var syncEl = document.getElementById('freedvSyncEl');
-    var snrEl = document.getElementById('freedvSnrEl');
     var foEl = document.getElementById('freedvFoEl');
     if (syncEl) {
+        syncEl.style.display = freedvTx ? 'none' : 'inline-block';
         syncEl.style.color = freedvSync ? '#00ff88' : '#ff4444';
         syncEl.textContent = freedvSync ? 'SYNC' : 'NO SYNC';
     }
-    if (snrEl) snrEl.textContent = 'SNR ' + freedvSNR.toFixed(1);
+    WfDvGauges.update({ snr: freedvSNR, sync: freedvSync, voice: freedvVoiceDb, tx: freedvTx });
     var inEl = document.getElementById('freedvInEl');
     if (inEl) {
         var inp = dvInputState();
+        // Only when something is wrong with it, and never while we send.
+        inEl.style.display = (inp.warn && !freedvTx) ? 'inline-block' : 'none';
         inEl.textContent = inp.text;
         inEl.title = inp.title;
         inEl.style.color = inp.warn ? '#fa0' : '';
     }
     if (foEl) {
         var tune = dvMistuneText();
+        foEl.style.display = freedvTx ? 'none' : 'inline-block';
+        var monEl = document.getElementById('freedvMonBtn');    // nothing to monitor while we send
+        if (monEl) monEl.style.display = freedvTx ? 'none' : '';
         foEl.style.color = tune ? '#fa0' : '';
         foEl.textContent = tune || ((mode && mode.hasFreqOffset) ? 'FO ' + freedvFreqOffset.toFixed(1) : '');
     }
@@ -8118,10 +8130,12 @@ function updateFreeDVStatus(msg) {
     if (msg.freedvSNR !== undefined) freedvSNR = msg.freedvSNR;
     if (msg.freedvFreqOffset !== undefined) freedvFreqOffset = msg.freedvFreqOffset;
     if (msg.freedvInput !== undefined) freedvInputDb = msg.freedvInput;
+    if (msg.freedvVoice !== undefined) freedvVoiceDb = msg.freedvVoice;
+    if (msg.freedvTx !== undefined) freedvTx = msg.freedvTx;
     if (msg.freedvMistune !== undefined) freedvMistune = msg.freedvMistune;
     if (msg.freedvIdSent !== undefined) freedvIdSent = !!msg.freedvIdSent;
     if (msg.radeCallsign !== undefined) { radeRxCallsign = msg.radeCallsign || ''; radeRxGrid = msg.radeGrid || ''; }
-    if (!freedvEnabled) { freedvSync = false; freedvMistune = 0; radeRxCallsign = ''; radeRxGrid = ''; }
+    if (!freedvEnabled) { freedvSync = false; freedvTx = null; freedvMistune = 0; radeRxCallsign = ''; radeRxGrid = ''; }
     // Also handle direct freedvStatus messages (which use short field names)
     if (msg.type === 'freedvStatus') {
         // The answer to a start.  One that came to nothing gives back the
@@ -8150,8 +8164,6 @@ function updateFreeDVStatus(msg) {
     if (freedvEnabled) {
         var dvMode = WfDvModes.find(freedvModeName);
         var syncColor = freedvSync ? '#00ff88' : '#ff4444';
-        var snrText = freedvSNR.toFixed(1);
-        var dvIn = dvInputState();
         // Frequency offset while locked, the way to tune while not.
         var tuneText = dvMistuneText();
         var foHtml = '<span id="freedvFoEl" style="width:92px; display:inline-block; text-align:right;' + (tuneText ? ' color:#fa0;' : '') + '">'
@@ -8183,13 +8195,14 @@ function updateFreeDVStatus(msg) {
             + (dvNoticeText ? '<span id="freedvNotice" style="color:#fa0; white-space:normal;">' + escapeHtml(dvNoticeText) + '</span>' : '')
             + noCallHtml
             + '<span id="freedvSyncEl" style="color:' + syncColor + '; width:52px; display:inline-block; text-align:center;">' + (freedvSync ? 'SYNC' : 'NO SYNC') + '</span>'
-            + '<span id="freedvSnrEl" style="width:62px; display:inline-block; text-align:right;">SNR ' + snrText + '</span>'
-            + '<span id="freedvInEl" title="' + escapeHtml(dvIn.title) + '" style="width:66px; display:inline-block; text-align:right;' + (dvIn.warn ? ' color:#fa0;' : '') + '">' + dvIn.text + '</span>'
+            + WfDvGauges.html()
+            + '<span id="freedvInEl" style="white-space:nowrap;"></span>'
             + csHtml
             + foHtml
             + '<span id="freedvSettingsBtn" style="cursor:pointer; padding:1px 5px; border:1px solid var(--text-faint); border-radius:3px; font-size:10px;" title="Station and reporter settings">RPT</span>'
             + rptDot
             + '<span id="freedvMonBtn" style="cursor:pointer; padding:1px 5px; border:1px solid var(--text-faint); border-radius:3px; font-size:10px;" title="Hold to hear the channel itself">MON</span>';
+        freedvRefreshStats();       // the gauges and the live fields
         indicator.style.display = 'flex';
         layoutScopeTags();
         // The mode's name opens the list of modes, where there is one.

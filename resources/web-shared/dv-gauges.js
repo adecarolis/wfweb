@@ -1,5 +1,4 @@
-// The digital voice line's gauges (both pages could use it; the server page
-// does).  Listening: SNR and VOICE, how loud the other station's voice comes
+// The digital voice line's gauges, in both pages.  Listening: SNR and VOICE, how loud the other station's voice comes
 // out of the decoder.  Sending: MIC and TX, whether the signal reaches the
 // radio whole.  The first half turns numbers into what is shown and touches
 // no page (tests/dv_gauges_sim.mjs), the second writes it into the spans.

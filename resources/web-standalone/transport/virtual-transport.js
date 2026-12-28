@@ -179,7 +179,7 @@
                 rate: 48000,
                 message: function (obj) { dvSelf._emit('message', obj); },
                 playRx: function (samples) { dvSelf._dvPlayRx(samples); },
-                sendTx: function (samples) { dvSelf._dvSendTx(samples); },
+                sendTx: function (samples) { return dvSelf._dvSendTx(samples); },
             });
         }
 
@@ -400,7 +400,9 @@
                 case 'enableMic':
                     // Mic capture lives entirely on the SPA side (it grabs
                     // the local laptop mic via getUserMedia and ships 0x03
-                    // frames to sendAudioFrame). Nothing to do here.
+                    // frames to sendAudioFrame). Digital voice learns the
+                    // level of the next one afresh.
+                    if (!obj.value) this._dv.forgetMic();
                     return;
                 case 'setFreeDV':
                     if (obj.enabled) {
@@ -726,13 +728,14 @@
         // The modem signal goes on the air.  The bus takes ownership of the
         // array it is given, and this one is ours alone.
         _dvSendTx(samples) {
-            if (!samples || !samples.length || !this._bus) return;
+            if (!samples || !samples.length || !this._bus) return false;
             for (var i = 0; i < samples.length; i++) {
                 var v = samples[i];
                 if (v < 0) v = -v;
                 if (v > this._txMeterPeak) this._txMeterPeak = v;
             }
             this._bus.tx(samples);
+            return true;
         }
 
         // PTT off during digital voice: the end-of-over signal goes on the
