@@ -180,6 +180,11 @@
     // Messages from the server (the same cases as index.html handleMessage)
     // ------------------------------------------------------------------
     function applyCaps(msg) {
+        // Only what this radio can do. A message that does not say leaves a
+        // button as it is: an older server never says, and shows all.
+        if (msg.hasVfoSwap !== undefined) $('swapBtn').hidden = !msg.hasVfoSwap;
+        if (msg.hasVfoEqual !== undefined) $('equalBtn').hidden = !msg.hasVfoEqual;
+        if (msg.hasSplit !== undefined) $('splitBtn').hidden = !msg.hasSplit;
         if (msg.model) S.model = msg.model;
         if (msg.modes) { S.modes = msg.modes.slice(); renderModes(); }
         if (msg.filters) { S.filters = msg.filters.slice(); renderFilters(); }
@@ -210,6 +215,7 @@
             if (msg.connected) { S.rigUp = true; applyCaps(msg); }
             else if (msg.connected === false) { S.rigUp = false; }
             renderConnection();
+            sayConnectionOnce();
             break;
         case 'rigConnected':
             S.rigUp = true;
@@ -378,12 +384,50 @@
         $('vfoBBtn').setAttribute('aria-pressed', String(S.vfo === 'B'));
         $('splitBtn').setAttribute('aria-pressed', String(S.split));
     }
+    // Say what the radio did, not what it was asked: `happened` looks at the
+    // radio's own report, `late` is said when that has not come in 5 seconds.
+    var vfoTimer = null;
+    function afterVfoCommand(happened, late) {
+        clearInterval(vfoTimer);
+        var end = Date.now() + 5000;
+        vfoTimer = setInterval(function () {
+            var t = happened();
+            if (!t && Date.now() < end) return;
+            clearInterval(vfoTimer);
+            announce(t || late);
+        }, 100);
+    }
     $('vfoABtn').addEventListener('click', function () { send({ cmd: 'selectVFO', value: 'A' }); });
     $('vfoBBtn').addEventListener('click', function () { send({ cmd: 'selectVFO', value: 'B' }); });
-    $('swapBtn').addEventListener('click', function () { if (send({ cmd: 'swapVFO' })) announce('Swapped A and B'); });
-    $('equalBtn').addEventListener('click', function () { if (send({ cmd: 'equalizeVFO' })) announce('Copied A to B'); });
+    // Nothing to wait for when A and B are alike: the radio's report cannot
+    // show a swap or a copy, so it is said at once.
+    function sameAlready(a, b) {
+        if (a !== b) return false;
+        clearInterval(vfoTimer);
+        announce('A and B have the same frequency');
+        return true;
+    }
+    $('swapBtn').addEventListener('click', function () {
+        var a = S.vfoA, b = S.vfoB;
+        if (!send({ cmd: 'swapVFO' }) || sameAlready(a, b)) return;
+        afterVfoCommand(function () { return S.vfoA === b && S.vfoB === a && 'Swapped A and B'; },
+                        'The radio has not shown a swap');
+    });
+    $('equalBtn').addEventListener('click', function () {
+        // Icom and Kenwood copy the VFO in use to the other, Yaesu always A to
+        // B: which one kept its frequency tells.
+        var a = S.vfoA, b = S.vfoB;
+        if (!send({ cmd: 'equalizeVFO' }) || sameAlready(a, b)) return;
+        afterVfoCommand(function () {
+            if (S.vfoA !== S.vfoB) return '';
+            return S.vfoA === a ? 'Copied A to B' : S.vfoB === b ? 'Copied B to A' : '';
+        }, 'The radio has not shown a copy');
+    });
     $('splitBtn').addEventListener('click', function () {
-        if (send({ cmd: 'setSplit', value: !S.split })) announce(S.split ? 'Split off' : 'Split on');
+        var want = !S.split;
+        if (!send({ cmd: 'setSplit', value: want })) return;
+        afterVfoCommand(function () { return S.split === want && (want ? 'Split on' : 'Split off'); },
+                        'The radio has not confirmed split ' + (want ? 'on' : 'off'));
     });
 
     // ------------------------------------------------------------------
@@ -501,7 +545,9 @@
     }
     function stopTxTimer() { if (txTimer) { clearTimeout(txTimer); txTimer = null; } }
 
-    function isCw() { return S.mode === 'CW' || S.mode === 'CW-R'; }
+    // Any CW mode the radio names: Icom CW / CW-R, Yaesu CW-U / CW-L, Kenwood CW-R.
+    function isCwName(m) { return /^CW(-[A-Z]+)?$/.test(m || ''); }
+    function isCw() { return isCwName(S.mode); }
 
     function key() {
         if (S.tx || pttSentHere) return;
@@ -531,11 +577,23 @@
     }
     function togglePtt() { if (S.tx || pttSentHere) unkey(); else key(); }
 
+    // Alt+Shift+X: back to receive from anywhere. It reaches the page from
+    // inside a text box, where a screen reader in focus mode keeps the first
+    // Escape for itself (NVDA, on a real FT-991A: the radio stayed on transmit
+    // until a second Escape). It stops only this page's own transmission, so
+    // it needs no seat. setTx says "Receiving" when the radio reports it.
+    function stopTx() {
+        if (S.tx || pttSentHere) unkey();
+        else announce('Nothing to stop. Receiving.', true);
+    }
+
     function setTx(tx) {
         if (tx === S.tx) return;
         S.tx = tx;
         if (!tx) { stopTxTimer(); pttSentHere = false; }
-        announce(tx ? 'Transmitting' : 'Receiving', true);
+        // In CW the gate lets a key through without audio or a microphone (the
+        // radio's keyer makes the signal), so say why it keyed.
+        announce(tx ? (isCw() ? 'Transmitting, CW' : 'Transmitting') : 'Receiving', true);
         renderTx();
         $('meterText').textContent = meterSentence();
     }
@@ -723,6 +781,17 @@
     // ------------------------------------------------------------------
     // Connection line
     // ------------------------------------------------------------------
+    // Say once, a moment after the first rigInfo, whether the radio is there.
+    // The line under the heading is read only if NVDA's reading of the page
+    // starts at the top, which it often does not (it began at the links below
+    // the line in a run on Windows, 2026-12-20).
+    var connSpoken = false;
+    function sayConnectionOnce() {
+        if (connSpoken) return;
+        connSpoken = true;
+        setTimeout(function () { announce($('connText').textContent); }, 1000);
+    }
+
     function renderConnection() {
         var t;
         // The sign-in form holds the reconnect (scheduleReconnect): nothing
@@ -969,18 +1038,32 @@
     // Keyboard: Alt+Shift chords, and Escape. Plain keys are left alone, so
     // screen reader browse keys and form controls work as everywhere else.
     // ------------------------------------------------------------------
+    // The physical key of a chord. Keys sent by a program (an on-screen
+    // keyboard, a macro tool, SendInput without a scan code) reach Chrome on
+    // Windows with an empty `code`; the legacy keyCode still names the key.
+    function chordKey(e) {
+        if (e.code) return e.code;
+        var c = e.keyCode;
+        if (c >= 65 && c <= 90) return 'Key' + String.fromCharCode(c);
+        if (c >= 48 && c <= 57) return 'Digit' + (c - 48);
+        if (c === 38) return 'ArrowUp';
+        if (c === 40) return 'ArrowDown';
+        return '';
+    }
+
     document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') {
             if (S.tx || pttSentHere) { e.preventDefault(); unkey(); }
             return;
         }
         if (!(e.altKey && e.shiftKey) || e.ctrlKey || e.metaKey) return;
-        var k = e.code;
+        var k = chordKey(e);
         var handled = true;
         if (k === 'KeyF') announce(formatFreq(S.freq) + ', ' + (S.mode || 'mode unknown') + ', ' + (S.vfo === 'MEM' ? 'memory' : 'VFO ' + S.vfo) + (S.split ? ', split' : ''));
         else if (k === 'KeyS') announce(meterSentence());
         else if (k === 'KeyG') $('freqInput').focus();
         else if (k === 'KeyT') togglePtt();
+        else if (k === 'KeyX') stopTx();
         else if (k === 'ArrowUp') tune(1);
         else if (k === 'ArrowDown') tune(-1);
         else handled = false;

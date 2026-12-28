@@ -232,8 +232,10 @@ async function partOpen() {
   check(doc.h2.join('|') === 'Frequency|Mode and filter|Transmit|Audio|Radio levels|Meters|Announcements|Keyboard shortcuts',
         `a heading per section, in order (${doc.h2.join(', ')})`);
   check(doc.hiddenH2.join('|') === 'Sign in|Seat|Account', `the Shared Station sections are not there on an open server (${doc.hiddenH2.join(', ')})`);
+  await said(p, /^Connected to/, false);
+  await sleep(1500);
   const first = await saidAll(p);
-  check(first.length === 0, `nothing is spoken as the page opens (${JSON.stringify(first)})`);
+  check(first.join('|') === 'Connected to IC-7300.', `as the page opens the connection is spoken, once, and nothing else (${JSON.stringify(first)})`);
   await shot(p, 'accessible-dark');
   await axe(p, 'open server, dark');
 
@@ -321,6 +323,11 @@ async function partOpen() {
   check(await focusId(p) === 'freqInput', 'Alt+Shift+G puts focus in the frequency box');
   check((await sent(p)).length === 0, `none of those three sent anything (${JSON.stringify(await sent(p))})`);
 
+  // Keys sent by a program can reach Chrome on Windows with an empty `code`.
+  await mark(p);
+  await p.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', keyCode: 70, code: '', altKey: true, shiftKey: true, bubbles: true, cancelable: true })));
+  check(!!(await said(p, /^14\.074 MHz, [A-Z-]+, VFO A$/, false)), `a chord whose key has no code works too (${JSON.stringify(await saidAll(p))})`);
+
   // ---- plain keys belong to the screen reader and the browser ---------------
   await p.evaluate(() => document.activeElement.blur());
   await mark(p);
@@ -365,8 +372,8 @@ async function partOpen() {
   await p.keyboard.press('Space');
   let k = await waitSent(p, 'setPTT');
   let on = await waitRest('ptt', j => j.transmitting === true);
-  let heard = await said(p, /^Transmitting$/, true);
-  check(k && k.value === true && on.transmitting === true && heard, `Transmit pressed keys the radio and "Transmitting" is an alert (sent ${JSON.stringify(k)}, radio ${on.transmitting}, said ${JSON.stringify(await saidAll(p))})`);
+  let heard = await said(p, /^Transmitting, CW$/, true);
+  check(k && k.value === true && on.transmitting === true && heard, `Transmit pressed keys the radio and "Transmitting, CW" is an alert (sent ${JSON.stringify(k)}, radio ${on.transmitting}, said ${JSON.stringify(await saidAll(p))})`);
   check(await attr(p, 'pttBtn', 'aria-pressed') === 'true' && await text(p, 'txState') === 'Transmitting', 'the button reads pressed and the status line Transmitting');
   check(await waitText(p, 'meterText', /^Transmitting, /), `the meter line turns to power ("${await text(p, 'meterText')}")`);
   await shot(p, 'accessible-transmitting');
@@ -382,12 +389,26 @@ async function partOpen() {
   await mark(p);
   await p.keyboard.press('Alt+Shift+T');
   on = await waitRest('ptt', j => j.transmitting === true);
-  await said(p, /^Transmitting$/, true);
+  await said(p, /^Transmitting, CW$/, true);
   await p.keyboard.press('Alt+Shift+T');
   off = await waitRest('ptt', j => j.transmitting === false);
   const pair = (await sent(p, 'setPTT')).map(m => m.value);
   check(on.transmitting === true && off.transmitting === false && pair.join() === 'true,false', `Alt+Shift+T keys, and again unkeys (sent ${pair.join()})`);
   await said(p, /^Receiving$/, true);
+
+  // Alt+Shift+X, from the frequency box: there a screen reader keeps the first Escape.
+  await p.keyboard.press('Alt+Shift+T');
+  on = await waitRest('ptt', j => j.transmitting === true);
+  await said(p, /^Transmitting, CW$/, true);
+  await p.focus('#freqInput');
+  await mark(p);
+  await p.keyboard.press('Alt+Shift+X');
+  off = await waitRest('ptt', j => j.transmitting === false);
+  heard = await said(p, /^Receiving$/, true);
+  check(on.transmitting === true && off.transmitting === false && heard, `Alt+Shift+X in a text box unkeys, and is spoken (${JSON.stringify(await saidAll(p))})`);
+  await mark(p);
+  await p.keyboard.press('Alt+Shift+X');
+  check(await said(p, /^Nothing to stop\. Receiving\.$/, true) && (await sent(p)).length === 0, 'in receive it says there is nothing to stop, and sends nothing');
 
   // ---- voice: receive audio and the microphone come first --------------------
   await toMode('USB');
@@ -435,34 +456,66 @@ async function partOpen() {
   heard = await said(p, /^Receive audio off$/, false);
   check(c && heard && await attr(p, 'rxAudioBtn', 'aria-pressed') === 'false', 'Receive audio stops, is spoken and reads not pressed');
 
-  // ---- VFO and split ---------------------------------------------------------
+  // ---- VFO, copy, swap, split: what is spoken is what the radio reports -------
+  // (The page joins what it says within a moment: "Copied B to A. 7.100 MHz".)
+  async function vfoKey(id, cmd, re, what) {
+    await mark(p);
+    await p.focus('#' + id);
+    await p.keyboard.press('Enter');
+    const m = await waitSent(p, cmd);
+    const h = await said(p, re, false, 7000);
+    check(m && h, `${what} (sent ${JSON.stringify(m)}, said ${JSON.stringify(await saidAll(p))})`);
+    return m;
+  }
+  await goTo('7.04', 7040000, '7.040 MHz');
+  c = await vfoKey('vfoBBtn', 'selectVFO', /\bVFO B\b/, 'VFO B is sent and spoken');
+  check(c && c.value === 'B' && await attr(p, 'vfoBBtn', 'aria-pressed') === 'true', 'and its button reads pressed');
+  await goTo('7.1', 7100000, '7.100 MHz');
+  check(await waitText(p, 'vfoText', /^VFO B\. VFO A is 7\.040 MHz/), `B tunes and A stays ("${await text(p, 'vfoText')}")`);
+  await vfoKey('swapBtn', 'swapVFO', /\bSwapped A and B\b/, 'Swap is spoken once the radio shows it');
+  await vfoKey('swapBtn', 'swapVFO', /\bSwapped A and B\b/, 'and back');
+  await vfoKey('equalBtn', 'equalizeVFO', /\bCopied B to A\b/, 'with B in use, the copy is B to A');
+  // A and B are alike now, so the radio's report can show nothing: no wait.
   await mark(p);
-  await p.click('#vfoBBtn');
-  c = await waitSent(p, 'selectVFO');
-  check(c && c.value === 'B', `VFO B sends selectVFO B (${JSON.stringify(c)})`);
-  const onB = await waitText(p, 'vfoText', /^VFO B\./);
-  check(onB && await attr(p, 'vfoBBtn', 'aria-pressed') === 'true' && await said(p, /^VFO B$/, false), `the page follows: "${await text(p, 'vfoText')}", spoken`);
-  await mark(p);
-  await p.click('#vfoABtn');
-  check(await waitText(p, 'vfoText', /^VFO A\./) && await attr(p, 'vfoABtn', 'aria-pressed') === 'true' && await said(p, /^VFO A$/, false), `and back to A ("${await text(p, 'vfoText')}")`);
-  await mark(p);
-  await p.click('#equalBtn');
-  c = await waitSent(p, 'equalizeVFO');
-  check(c && await said(p, /^Copied A to B$/, false), `Copy A to B is sent and spoken (sent ${JSON.stringify(c)}, said ${JSON.stringify(await saidAll(p))})`);
-  await mark(p);
-  await p.click('#swapBtn');
-  c = await waitSent(p, 'swapVFO');
-  check(c && await said(p, /^Swapped A and B$/, false), 'Swap is sent and spoken');
-  await mark(p);
-  await p.click('#splitBtn');
-  c = await waitSent(p, 'setSplit');
-  check(c && c.value === true && await said(p, /^Split on$/, false), `Split sends setSplit true and is spoken (${JSON.stringify(c)})`);
-  check(await waitText(p, 'vfoText', /Split is on\./) && await attr(p, 'splitBtn', 'aria-pressed') === 'true', `the page follows: "${await text(p, 'vfoText')}"`);
-  await mark(p);
-  await p.click('#splitBtn');
-  c = await waitSent(p, 'setSplit');
-  check(c && c.value === false && await said(p, /^Split off$/, false), 'and off again');
-  await p.waitForFunction(() => !/Split is on/.test(document.getElementById('vfoText').textContent));
+  await p.focus('#swapBtn');
+  await p.keyboard.press('Enter');
+  check(await waitSent(p, 'swapVFO') && await said(p, /A and B have the same frequency/, false, 1500),
+        `a swap of two like frequencies is sent and answered at once (said ${JSON.stringify(await saidAll(p))})`);
+  await vfoKey('vfoABtn', 'selectVFO', /\bVFO A\b/, 'back to VFO A');
+  await goTo('7.04', 7040000, '7.040 MHz');
+  check(await waitText(p, 'vfoText', /^VFO A\. VFO B is 7\.100 MHz/), `A tunes and B stays ("${await text(p, 'vfoText')}")`);
+  await vfoKey('equalBtn', 'equalizeVFO', /\bCopied A to B\b/, 'with A in use, the copy is A to B');
+  c = await vfoKey('splitBtn', 'setSplit', /\bSplit on\b/, 'Split is sent and spoken');
+  check(c && c.value === true && await waitText(p, 'vfoText', /Split is on\./) && await attr(p, 'splitBtn', 'aria-pressed') === 'true', `the page follows: "${await text(p, 'vfoText')}"`);
+  c = await vfoKey('splitBtn', 'setSplit', /\bSplit off\b/, 'and off again');
+  check(c && c.value === false && await attr(p, 'splitBtn', 'aria-pressed') === 'false', 'its button reads not pressed');
+
+  // The same page on a radio whose rig file has no swap and no split.
+  const bare = await p.context().newPage();
+  let toBare = null;
+  await bare.routeWebSocket(/.*/, ws => {
+    toBare = ws;
+    const server = ws.connectToServer();
+    server.onMessage(m => {
+      if (typeof m === 'string' && /"type":"rig(Info|Connected)"/.test(m)) m = JSON.stringify({ ...JSON.parse(m), hasSplit: false, hasVfoSwap: false });
+      ws.send(m);
+    });
+  });
+  await bare.goto(BASE + 'accessible.html');
+  await waitText(bare, 'connText', /^Connected to/, 20000);
+  check(await bare.waitForFunction(() => document.getElementById('splitBtn').hidden && document.getElementById('swapBtn').hidden && !document.getElementById('equalBtn').hidden, null, { timeout: 6000 }).then(() => true, () => false),
+        'a radio without swap and split is not offered them');
+  // The radio connecting again, as a server from before these fields tells it:
+  // a message that says nothing about a button leaves it as it is. (They came
+  // back here: the server's rigConnected did not carry the fields.)
+  await mark(bare);
+  toBare.send(JSON.stringify({ type: 'rigConnected', model: 'IC-7300' }));
+  check(await said(bare, /Radio connected/, false, 3000) && await hidden(bare, 'splitBtn') && await hidden(bare, 'swapBtn') && !await hidden(bare, 'equalBtn'),
+        'and they stay away when the radio connects again without saying');
+  toBare.send(JSON.stringify({ type: 'rigConnected', model: 'IC-7300', hasSplit: true, hasVfoSwap: true, hasVfoEqual: false }));
+  check(await bare.waitForFunction(() => !document.getElementById('splitBtn').hidden && !document.getElementById('swapBtn').hidden && document.getElementById('equalBtn').hidden, null, { timeout: 3000 }).then(() => true, () => false),
+        'another radio connecting brings its own set');
+  await bare.close();
 
   // ---- levels: percent on the page, 0-255 on the wire ------------------------
   for (const [id, cmd, what] of [['rfPower', 'setRfPower', 'rfPower'], ['afGain', 'setAfGain', 'afGain']]) {
@@ -535,7 +588,7 @@ async function partOpen() {
   await mark(p);
   await p.click('#pttBtn');
   on = await waitRest('ptt', j => j.transmitting === true);
-  await said(p, /^Transmitting$/, true);
+  await said(p, /^Transmitting, CW$/, true);
   await p.clock.fastForward(179000);
   await sleep(600);
   const still = await rest('ptt');
