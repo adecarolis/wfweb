@@ -1,7 +1,7 @@
 """RADE over LAN: the pacer's delay does not grow from over to over (#167).
 
 The page keeps the mic streaming across overs.  With RADE V1 the modem
-encoded all of it, so the LAN pacer (modemLanTxQueue in webserver.cpp) never
+encoded all of it, so the LAN pacer (modemTxQueue in webserver.cpp) never
 ran dry and its clock never restarted: at every PTT-off the end-of-over
 frame went into it on top of the voice and, the drain being real time,
 stayed there.  Each over started a frame later than the one before, and

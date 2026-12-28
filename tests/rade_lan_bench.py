@@ -2,7 +2,7 @@
 """RADE over LAN, on the two-rig bench (issue #158).
 
 The voice modems hand a LAN rig their audio through a pacer (20 ms slices
-in real time, `modemLanTxQueue` in webserver.cpp).  This drives one RADE
+in real time, `modemTxQueue` in webserver.cpp).  This drives one RADE
 over from rig A with real speech as the mic and checks, at rig B:
 
   1. B on plain SSB: the modem signal arrives whole, no quiet 20 ms window

@@ -3577,6 +3577,7 @@ var dvReceiverPending = '';             // chosen, not in use yet
 var freedvSync = false;
 var freedvSNR = 0.0;
 var freedvFreqOffset = 0.0;
+var freedvInputDb = null;       // level of the audio the decoder is given, dBFS
 var freedvMistune = 0;         // +1 / -1: a signal is there, too high / too low to lock on
 var freedvIdSent = true;       // false: our callsign does not fit the mode's station ID
 var reporterEnabled = false;
@@ -5681,6 +5682,7 @@ function handleMessage(msg) {
                 if (msg.freedvSync !== undefined) freedvSync = msg.freedvSync;
                 if (msg.freedvSNR !== undefined) freedvSNR = msg.freedvSNR;
                 if (msg.freedvFreqOffset !== undefined) freedvFreqOffset = msg.freedvFreqOffset;
+                if (msg.freedvInput !== undefined) freedvInputDb = msg.freedvInput;
                 if (msg.freedvMistune !== undefined) freedvMistune = msg.freedvMistune;
                 freedvRefreshStats();
             }
@@ -9606,6 +9608,20 @@ function dvMistuneText() {
 
 // The DV indicator's live fields, without rebuilding it: a rebuild under
 // the pointer eats presses on its buttons.
+// The level of the audio the decoder is given, dBFS.  A decoder works the
+// same from -6 to -55 dBFS, so the number is for finding a fault: outside
+// that range it is the rig's audio output level or the system's own volume
+// for the rig's sound device, and nothing else on the page says so.
+function dvInputState() {
+    var db = freedvInputDb;
+    if (db === null || isNaN(db)) return { text: '', warn: false, title: '' };
+    if (db <= -119) return { text: 'IN NONE', warn: true, title: 'No audio is reaching the decoder' };
+    var text = 'IN ' + Math.round(db) + ' dB';
+    if (db < -55) return { text: text, warn: true, title: 'Audio into the decoder: ' + Math.round(db) + ' dBFS, very low. Check the rig\'s audio output level and the system\'s input volume for its sound device' };
+    if (db > -6) return { text: text, warn: true, title: 'Audio into the decoder: ' + Math.round(db) + ' dBFS, close to clipping. Lower the rig\'s audio output level or the system\'s input volume for its sound device' };
+    return { text: text, warn: false, title: 'Audio into the decoder: ' + Math.round(db) + ' dBFS' };
+}
+
 function freedvRefreshStats() {
     if (!freedvEnabled) return;
     var mode = WfDvModes.find(freedvModeName);
@@ -9617,6 +9633,13 @@ function freedvRefreshStats() {
         syncEl.textContent = freedvSync ? 'SYNC' : 'NO SYNC';
     }
     if (snrEl) snrEl.textContent = 'SNR ' + freedvSNR.toFixed(1);
+    var inEl = document.getElementById('freedvInEl');
+    if (inEl) {
+        var inp = dvInputState();
+        inEl.textContent = inp.text;
+        inEl.title = inp.title;
+        inEl.style.color = inp.warn ? '#fa0' : '';
+    }
     if (foEl) {
         var tune = dvMistuneText();
         foEl.style.color = tune ? '#fa0' : '';
@@ -9733,6 +9756,7 @@ function updateFreeDVStatus(msg) {
     if (msg.freedvSync !== undefined) freedvSync = msg.freedvSync;
     if (msg.freedvSNR !== undefined) freedvSNR = msg.freedvSNR;
     if (msg.freedvFreqOffset !== undefined) freedvFreqOffset = msg.freedvFreqOffset;
+    if (msg.freedvInput !== undefined) freedvInputDb = msg.freedvInput;
     if (msg.freedvMistune !== undefined) freedvMistune = msg.freedvMistune;
     if (msg.freedvIdSent !== undefined) freedvIdSent = !!msg.freedvIdSent;
     if (msg.radeCallsign !== undefined) { radeRxCallsign = msg.radeCallsign || ''; radeRxGrid = msg.radeGrid || ''; }
@@ -9766,6 +9790,7 @@ function updateFreeDVStatus(msg) {
         var dvMode = WfDvModes.find(freedvModeName);
         var syncColor = freedvSync ? '#00ff88' : '#ff4444';
         var snrText = freedvSNR.toFixed(1);
+        var dvIn = dvInputState();
         // Frequency offset while locked, the way to tune while not.
         var tuneText = dvMistuneText();
         var foHtml = '<span id="freedvFoEl" style="width:92px; display:inline-block; text-align:right;' + (tuneText ? ' color:#fa0;' : '') + '">'
@@ -9798,6 +9823,7 @@ function updateFreeDVStatus(msg) {
             + noCallHtml
             + '<span id="freedvSyncEl" style="color:' + syncColor + '; width:52px; display:inline-block; text-align:center;">' + (freedvSync ? 'SYNC' : 'NO SYNC') + '</span>'
             + '<span id="freedvSnrEl" style="width:62px; display:inline-block; text-align:right;">SNR ' + snrText + '</span>'
+            + '<span id="freedvInEl" title="' + escapeHtml(dvIn.title) + '" style="width:66px; display:inline-block; text-align:right;' + (dvIn.warn ? ' color:#fa0;' : '') + '">' + dvIn.text + '</span>'
             + csHtml
             + foHtml
             + '<span id="freedvSettingsBtn" style="cursor:pointer; padding:1px 5px; border:1px solid var(--text-faint); border-radius:3px; font-size:10px;" title="Station and reporter settings">RPT</span>'

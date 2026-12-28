@@ -118,12 +118,18 @@ void DvModem::processRx(audioPacket audio)
 
     // -5 dB when there is no signal to measure, as the meter always showed.
     const DvRxStatus st = engine_.rxStatus();
-    emit statsUpdate(st.sync ? st.snrDb : -5.0f, st.sync, st.freqOffsetHz, st.mistune);
+    const float inputDb = engine_.rxInputDb();
+    emit statsUpdate(st.sync ? st.snrDb : -5.0f, st.sync, st.freqOffsetHz, st.mistune, inputDb);
     if (st.sync != lastSync_) {
         lastSync_ = st.sync;
-        qInfo().noquote() << "DV:" << mode_ << (st.sync ? "locked," : "lost the signal")
-                          << (st.sync ? QStringLiteral("offset %1 Hz").arg(st.freqOffsetHz, 0, 'f', 1)
-                                      : QString());
+        const bool dropped = engine_.rxDropResets() != dropResets_;
+        dropResets_ = engine_.rxDropResets();
+        qInfo().noquote() << "DV:" << mode_
+                          << (st.sync ? QStringLiteral("locked, offset %1 Hz, input %2 dBFS")
+                                            .arg(st.freqOffsetHz, 0, 'f', 1).arg(inputDb, 0, 'f', 0)
+                                      : dropped ? QStringLiteral("let go of the signal: its audio fell away, input %1 dBFS")
+                                                      .arg(inputDb, 0, 'f', 0)
+                                                : QStringLiteral("lost the signal"));
     }
 
     std::string call, grid;
@@ -136,6 +142,16 @@ void DvModem::processRx(audioPacket audio)
 
 void DvModem::resetRx()
 {
+    engine_.rxReset();
+}
+
+void DvModem::keyed(bool down)
+{
+    if (!engine_.isOpen()) return;
+    // Going down, only a receiver in sync: starting RADE V2's second
+    // receiver afresh takes 0.15 s of the thread that is about to make our
+    // signal.
+    if (down && !engine_.rxStatus().sync) return;
     engine_.rxReset();
 }
 

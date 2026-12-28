@@ -50,15 +50,26 @@ static quint64 jsonHz(const QJsonValue &v);   // a Hz field from JSON, bounded; 
 // which sat at this value unless one of them had been on the air.)
 static constexpr float PACKET_USB_TX_GAIN = 0.25f;
 
-// LAN pacer for the voice modems (modemLanTxQueue): how much is held back
-// before the first slice goes out, and how much may pile up behind a stalled
-// mic stream before the oldest audio is dropped.
-static constexpr int MODEM_LAN_CUSHION_MS = 60;
-static constexpr int MODEM_LAN_MAX_MS = 1000;
-// Slices one drain tick may send to catch up with the clock: 120 ms, one
-// RADE frame, which the IC-705 took in one go (2026-11-19).  At two a tick
-// the drain kept up only while the ticks came at most 40 ms apart (#167).
+// The voice modems' pacer (modemTxQueue, ModemTxPacer).  Slices one drain
+// tick may send to catch up with the clock, to a LAN rig: 120 ms, one RADE
+// V1 frame, which the IC-705 took in one go (2026-11-19).  At two a tick the
+// drain kept up only while the ticks came at most 40 ms apart (#167).
 static constexpr int MODEM_LAN_CATCHUP_SLICES = 6;
+// The same 120 ms to the rig's USB codec, in 10 ms writes, and never more
+// than the device has room for.
+static constexpr int MODEM_USB_CATCHUP_SLICES = 12;
+// Silence in the sound device as an over starts, at least: what a late
+// timer tick may take before the device runs out (modemTxPrimeUsb).
+static constexpr int MODEM_USB_PREFILL_MS = 50;
+#ifdef Q_OS_MACOS
+// Qt's CoreAudio output has an 8192 byte buffer unless told otherwise, 85 ms
+// of mono audio, and keeps the size it was first opened with.  A device
+// that takes 43 ms at a time (a loopback device does) leaves that buffer
+// swinging between full and empty under a steady writer: no room for a
+// reserve, and an underrun stops the audio unit (2026-12-28).  Asked for as
+// the device is created; the other platforms keep their backend's buffer.
+static constexpr int MODEM_USB_MAC_BUFFER_MS = 200;
+#endif
 
 // Repeater duplex direction on the wire. The browser and the REST clients
 // speak these three names; the parser only ever caches simplex / DUP- / DUP+,
@@ -196,8 +207,8 @@ webServer::~webServer()
         delete usbAudioInput;
         usbAudioInput = nullptr;
     }
-    if (freedvTxDrainTimer) {
-        freedvTxDrainTimer->stop();
+    if (modemTxTimer) {
+        modemTxTimer->stop();
     }
     // Each of these objects is deleted as its thread finishes (deleteLater
     // on QThread::finished), inside wait(): the pointer goes with it.
@@ -2593,6 +2604,8 @@ void webServer::onWsDisconnected()
                 releaseCompressorHold();
             }
             if (dvModem) QMetaObject::invokeMethod(dvModem, "abortOver", Qt::QueuedConnection);
+            modemTxReset();     // what the pacer holds is not for an unkeyed rig
+            dvOverEnded();
             pttAccounting(false, pClient);
             qInfo() << "Web: PTT released (keying client disconnected)";
         }
@@ -2600,7 +2613,8 @@ void webServer::onWsDisconnected()
             micStatsLog("client disconnected");
             micDeviceLabel.clear();
             usbTxReset();
-            modemLanTxReset();
+            modemTxReset();
+            modemTxPacer.forgetCushion();
             // Restore DATA MOD OFF if this client had mic active
             if (dataOffModSaved && queue) {
                 queue->addUnique(priorityImmediate, queueItem(funcDATAOffMod, QVariant::fromValue<rigInput>(savedDataOffMod), false, 0));
@@ -2618,9 +2632,8 @@ void webServer::onWsDisconnected()
         // dead carrier with packetTxBusy set (2026-11-21).  A packet burst
         // is the server's own and ends by itself, whoever leaves.
         if (freedvTxActive && (wasKeyer || wasMic)) {
-            freedvTxBuffer.clear();
+            modemTxReset();
             freedvTxActive = false;
-            if (freedvTxDrainTimer) freedvTxDrainTimer->stop();
             txAudioActive = false;
             if (usbAudioOutput) {
                 usbAudioOutput->stop();
@@ -2858,10 +2871,8 @@ void webServer::disableFreeDV()
     freedvEnabled = false;
     freedvSync = false;
     freedvSNR = 0.0f;
-    freedvTxBuffer.clear();
     freedvTxActive = false;
-    if (freedvTxDrainTimer) freedvTxDrainTimer->stop();
-    modemLanTxReset();
+    modemTxReset();
     freedvFreqOffset = 0.0f;
     freedvMistune = 0;
     dvRxCallsign.clear();
@@ -3223,8 +3234,11 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             holdCompressorForDigitalTx(freedvEnabled ? "digital voice" : "digital");
         // Digital voice: the modem encodes the microphone only between the
         // key going down and going up.
-        if (on && freedvEnabled && dvModem)
+        if (on && freedvEnabled && dvModem) {
             QMetaObject::invokeMethod(dvModem, "beginOver", Qt::QueuedConnection);
+            dvOverMeters = true;
+            dvOverPower = dvOverAlc = 0.0;
+        }
         // On PTT-off the mode sends its end-of-over signal (RADE's EOO frame,
         // which tells the receiver the over is finished), and the radio's
         // unkey waits until that has played out.  endOver() emits txReady;
@@ -3236,32 +3250,36 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             QMetaObject::invokeMethod(dvModem, "endOver", Qt::BlockingQueuedConnection);
             const int tailMs = dvModem->tailMs();
             if (tailMs > 0) {
-                // USB: the tail behind the 50 ms prefill and the device's
-                // buffer.  LAN: the tail is paced out in real time behind
-                // what the pacer still holds, and the rig buffers what it
-                // gets (150 ms by our TX latency setting).
-                int unkeyMs = qMax(300, tailMs + 160);
-                if (!(usbAudioOutput && txAudioConfigured))
-                    unkeyMs = qMax(300, modemLanTxPendingMs() + MODEM_LAN_CUSHION_MS + tailMs + 150);
+                // The tail goes out in real time behind what the pacer still
+                // holds, and behind what the sound device or the rig has
+                // buffered.  An unkey that comes before the end-of-over
+                // signal is out leaves the other station in sync on noise
+                // for seconds (NORA V2: 4.6 to 6 s).
+                modemTxPacer.overEnds();
+                const int unkeyMs = modemTxUnkeyMs(tailMs);
                 pttClient = nullptr;   // the key is on its way up: nobody's to release any more
                 qInfo() << "Web: digital voice end-of-over queued (" << tailMs << "ms ), unkey in" << unkeyMs << "ms";
-                const int keyDowns = modemLanTxKeyDowns;
+                const int keyDowns = modemTxKeyDowns;
                 QTimer::singleShot(unkeyMs, this, [this, keyDowns]() {
                     queue->add(priorityImmediate, queueItem(funcTransceiverStatus, QVariant::fromValue<bool>(false), false, uchar(0)));
                     queue->del(funcALCMeter, 0);
                     releaseCompressorHold();
                     qInfo() << "Web: digital voice delayed unkey sent";
-                    // The over is out: what the LAN pacer still holds is not
+                    dvOverEnded();
+                    // The over is out: what the pacer still holds is not
                     // sent by an unkeyed rig, and the next over starts a
                     // cushion behind like the first (#167).  Not if the
                     // operator keyed again meanwhile.
-                    if (keyDowns == modemLanTxKeyDowns)
-                        modemLanTxReset();
+                    if (keyDowns == modemTxKeyDowns)
+                        modemTxReset();
                 });
                 return;
             }
         }
-        if (on) modemLanTxKeyDowns++;
+        if (on) {
+            modemTxKeyDowns++;
+            modemTxPacer.overBegins();
+        }
         queue->add(priorityImmediate, queueItem(funcTransceiverStatus, QVariant::fromValue<bool>(on), false, uchar(0)));
         if (!on) releaseCompressorHold();
         // Remember who keyed the rig so onWsDisconnected can unkey it if that
@@ -3634,7 +3652,7 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             // logs afresh.
             micLanTxLogged = false;
             micLanTxBuffer.clear();
-            modemLanTxLogged = false;
+            modemTxLogged = false;
             // Pick the mod input from rig capabilities: LAN when LAN-connected,
             // otherwise USB (shared with the packet TX path).
             rigInput modInput;
@@ -3681,10 +3699,9 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
                 usbTxReset();
                 preTxBuffer.clear();
                 preTxBuffering = true;
-                // Reset FreeDV TX state so onFreeDVTxReady() will restart ALSA
-                freedvTxBuffer.clear();
+                // Digital voice starts the device again for its first over.
                 freedvTxActive = false;
-                if (freedvTxDrainTimer) freedvTxDrainTimer->stop();
+                modemTxReset();
             }
         } else {
             // Restore previous DATA MOD OFF setting
@@ -3698,10 +3715,9 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             micActiveClient = nullptr;
             preTxBuffering = false;
             preTxBuffer.clear();
-            freedvTxBuffer.clear();
             freedvTxActive = false;
-            if (freedvTxDrainTimer) freedvTxDrainTimer->stop();
-            modemLanTxReset();
+            modemTxReset();
+            modemTxPacer.forgetCushion();
             txAudioActive = false;
             micLanTxBuffer.clear();
             usbTxReset();
@@ -5490,12 +5506,14 @@ void webServer::receiveCache(cacheItem item)
         break;
     case funcPowerMeter:
         update["powerMeter"] = item.value.toDouble();
+        if (dvOverMeters) dvOverPower = qMax(dvOverPower, item.value.toDouble());
         break;
     case funcSWRMeter:
         update["swrMeter"] = item.value.toDouble();
         break;
     case funcALCMeter:
         update["alcMeter"] = item.value.toDouble();
+        if (dvOverMeters) dvOverAlc = qMax(dvOverAlc, item.value.toDouble());
         break;
     case funcCompMeter:
         update["compMeter"] = item.value.toDouble();
@@ -5508,6 +5526,12 @@ void webServer::receiveCache(cacheItem item)
         break;
     case funcTransceiverStatus:
         update["transmitting"] = item.value.toBool();
+        // The key went down or up, ours or the rig's own: what the digital
+        // voice receiver was following is not what comes next.  It stayed
+        // in sync through our whole over (the rig's receiver is silent
+        // then) and on into the band after it.
+        if (dvModem && freedvEnabled && item.value.toBool() != rigTransmitting)
+            QMetaObject::invokeMethod(dvModem, "keyed", Qt::QueuedConnection, Q_ARG(bool, item.value.toBool()));
         rigTransmitting = item.value.toBool();
         if (!rigTransmitting) dvUnkeyed.start();
         if (FreeDVReporter *r = dvReporter())
@@ -6983,6 +7007,9 @@ void webServer::addDvStatus(QJsonObject &o) const
 {
     o["freedvSync"] = freedvSync;
     o["freedvSNR"] = (double)freedvSNR;
+    // The level of the audio the decoder is given, dBFS: what the rig's
+    // codec, the system's mixer or the LAN stream delivers.
+    o["freedvInput"] = qRound((double)freedvInputDb);
     const DvMode *m = dvMode();
     if (m && m->hasFreqOffset)
         o["freedvFreqOffset"] = (double)freedvFreqOffset;
@@ -7183,86 +7210,18 @@ void webServer::onDvTxReady(audioPacket audio)
             samples[i] = (qint16)qBound(-32768, qRound(samples[i] * gain), 32767);
     }
 
-    if (usbAudioOutput && txAudioConfigured) {
-        // Expand mono → stereo if needed
-        QByteArray writeData;
-        if (usbOutputChannels == 2) {
-            int numSamples = scaled.size() / 2;
-            writeData.resize(numSamples * 4);
-            const qint16 *src = reinterpret_cast<const qint16 *>(scaled.constData());
-            qint16 *dst = reinterpret_cast<qint16 *>(writeData.data());
-            for (int i = 0; i < numSamples; i++) {
-                dst[i * 2] = src[i];
-                dst[i * 2 + 1] = src[i];
-            }
-        } else {
-            writeData = scaled;
-        }
-
-        // Accumulate modem output; drain timer feeds ALSA at a steady rate
-        freedvTxBuffer.append(writeData);
-
-        // Start ALSA and drain timer on first data
-        if (!freedvTxActive) {
-            freedvTxActive = true;
-            // Stop any existing ALSA session (started by normal mic path)
-            if (usbAudioOutput->state() != QAudio::StoppedState)
-                usbAudioOutput->stop();
-            usbAudioOutputDevice = nullptr;
-            usbTxReset();
-
-            usbAudioOutputDevice = usbAudioOutput->start();
-            if (usbAudioOutputDevice) {
-                txAudioActive = true;
-                preTxBuffering = false;
-                // Pre-fill ALSA with silence for headroom
-                QByteArray prefill(4800 * usbOutputChannels, 0);  // 50ms
-                usbAudioOutputDevice->write(prefill);
-
-                if (!freedvTxDrainTimer) {
-                    freedvTxDrainTimer = new QTimer(this);
-                    freedvTxDrainTimer->setTimerType(Qt::PreciseTimer);
-                    connect(freedvTxDrainTimer, &QTimer::timeout, this, &webServer::drainFreeDVTxBuffer);
-                }
-                freedvTxDrainTimer->start(10);  // 10ms ticks
-                qInfo() << "Web: digital voice TX started, ALSA bufSize=" << usbAudioOutput->bufferSize();
-            } else {
-                qWarning() << "Web: digital voice TX ALSA start() failed";
-                freedvTxActive = false;
-            }
-        }
-    } else if (txConverter) {
-        modemLanTxQueue(scaled);
-    }
+    // To the rig's USB codec or to a LAN rig, by the pacer either way: the
+    // encoder gives a frame at a time, and the signal must reach the rig
+    // without a pause.
+    if (modemTxToUsb() || txConverter)
+        modemTxQueue(scaled);
 }
 
-void webServer::drainFreeDVTxBuffer()
-{
-    if (!usbAudioOutputDevice) return;
-
-    // Write 10ms per tick (48kHz × 2 bytes × channels × 0.010s)
-    int chunkSize = 960 * usbOutputChannels;  // 960 bytes mono, 1920 stereo
-
-    if (freedvTxBuffer.size() >= chunkSize) {
-        usbAudioOutputDevice->write(freedvTxBuffer.left(chunkSize));
-        freedvTxBuffer.remove(0, chunkSize);
-    } else if (!freedvTxBuffer.isEmpty()) {
-        // Partial data: pad with silence to maintain timing
-        QByteArray chunk = freedvTxBuffer;
-        chunk.append(QByteArray(chunkSize - chunk.size(), 0));
-        usbAudioOutputDevice->write(chunk);
-        freedvTxBuffer.clear();
-    } else {
-        // No data: write silence to keep ALSA fed
-        QByteArray silence(chunkSize, 0);
-        usbAudioOutputDevice->write(silence);
-    }
-}
-
-void webServer::onDvStats(float snr, bool sync, float freqOffset, int mistune)
+void webServer::onDvStats(float snr, bool sync, float freqOffset, int mistune, float inputDb)
 {
     if (!freedvEnabled) return;
     freedvSNR = snr;
+    freedvInputDb = inputDb;
     freedvFreqOffset = freqOffset;
     const bool hintChanged = mistune != freedvMistune;
     freedvMistune = mistune;
@@ -7462,130 +7421,267 @@ int webServer::lanTxChunkBytes() const
     return (int)(rate / 50) * (int)sizeof(qint16);
 }
 
-int webServer::modemLanTxPendingMs() const
+// A digital voice over of ours is finished: the log says what the rig made
+// of the signal.  The modem
+// signal goes out at a fixed level (DvMode::txGain); the power that makes
+// depends on the rig's mod level and, on USB, on the system's own volume
+// for the codec, and nothing else tells the operator when that is low.
+void webServer::dvOverEnded()
 {
-    return modemLanTxBuffer.size() * 20 / lanTxChunkBytes();
+    if (!dvOverMeters) return;
+    dvOverMeters = false;
+    const cacheItem level = queue ? queue->getCache(micLevelFunc(), 0) : cacheItem();
+    qInfo().noquote() << QStringLiteral("Web: digital voice over - power meter peak %1, ALC meter peak %2, %3 mod level %4")
+                             .arg(dvOverPower, 0, 'f', 2).arg(dvOverAlc, 0, 'f', 2)
+                             .arg(micLevelFunc() == funcLANModLevel ? "LAN" : "USB")
+                             .arg(level.value.isValid()
+                                      ? QStringLiteral("%1 %").arg(qRound(level.value.toInt() * 100.0 / 255.0))
+                                      : QStringLiteral("not read"));
 }
 
-int webServer::modemLanTxLagMs() const
+bool webServer::modemTxToUsb() const
 {
-    if (!modemLanTxClock.isValid()) return 0;
-    return int(qMax<qint64>(0, modemLanTxClock.elapsed() - modemLanTxSent * 20 / lanTxChunkBytes()));
+    return usbAudioOutput && txAudioConfigured;
 }
 
-void webServer::modemLanTxReset()
+// The over is out, or dropped: forget what the pacer holds, say how it went.
+void webServer::modemTxReset()
 {
-    if (modemLanTxTimer) modemLanTxTimer->stop();
-    if (modemLanTxSlices > 0)
-        qInfo().noquote() << QStringLiteral("Web: LAN modem TX - %1 s sent in %2 slices, encoder ran dry %3 time(s), "
-                                            "longest tick gap %4 ms, at most %5 ms behind the clock, %6 slow tick(s)")
-                                 .arg(modemLanTxSlices * 0.02, 0, 'f', 1).arg(modemLanTxSlices)
-                                 .arg(qMax(0, modemLanTxStarts - 1))
-                                 .arg(modemLanTxMaxGapMs).arg(modemLanTxMaxLagMs).arg(modemLanTxSlowTicks);
-    modemLanTxBuffer.clear();
-    modemLanTxSent = 0;
-    modemLanTxSlices = 0;
-    modemLanTxStarts = 0;
-    modemLanTxLogged = false;
-    modemLanTxLastTick = -1;
-    modemLanTxMaxGapMs = 0;
-    modemLanTxMaxLagMs = 0;
-    modemLanTxSlowTicks = 0;
-}
-
-// Digital voice modem audio for a LAN rig.  The encoder emits whole modem
-// frames (RADE V2 40 ms; RADE V1 was 120 ms); sent on as they came, in one
-// block, the IC-705 and IC-9700 keyed in RADE V1 with no modulation at all
-// while FT8 worked on the same link (#158); the IC-7610 did the same on the
-// browser's 2.7 ms mic frames (#72).  What those rigs take is what wfview's
-// mic, our mic path and the packet modem send: 20 ms slices.  So the frames
-// queue here and modemLanTxDrain() sends them, a slice at a time on the
-// wall clock.  The steady clock is a choice, not a proven need: the IC-705
-// also took a tone as six slices at once every 120 ms (keyed, 2026-11-19).
-void webServer::modemLanTxQueue(const QByteArray &pcm)
-{
-    if (pcm.isEmpty()) return;
-    const int chunk = lanTxChunkBytes();
-    modemLanTxBuffer.append(pcm);
-
-    // A mic stream that stalled and then caught up leaves its backlog here
-    // for good, the drain being real time.  Past a second, drop the oldest.
-    const int maxBytes = chunk * (MODEM_LAN_MAX_MS / 20);
-    if (modemLanTxBuffer.size() > maxBytes) {
-        const int keep = chunk * ((MODEM_LAN_CUSHION_MS + 120) / 20);
-        // Behind the clock: the drain did not get the slices out in time.
-        // Not behind: more audio came in than real time.
-        qInfo().noquote() << QStringLiteral("Web: LAN modem TX backlog %1 ms, dropping the oldest audio "
-                                            "(drain %2 ms behind the clock, longest tick gap %3 ms)")
-                                 .arg(modemLanTxPendingMs())
-                                 .arg(modemLanTxTimer && modemLanTxTimer->isActive() ? modemLanTxLagMs() : 0)
-                                 .arg(modemLanTxMaxGapMs);
-        modemLanTxBuffer.remove(0, modemLanTxBuffer.size() - keep);
+    if (modemTxTimer) modemTxTimer->stop();
+    const ModemTxPacer::Stats &st = modemTxPacer.stats();
+    if (st.slices > 0) {
+        const int sliceMs = modemTxPacer.fill() ? 10 : 20;
+        qInfo().noquote() << QStringLiteral("Web: %1 modem TX - %2 s sent in %3 slices, encoder ran dry %4 time(s), "
+                                            "longest tick gap %5 ms, at most %6 ms behind the clock, %7 slow tick(s), "
+                                            "cushion %8 ms")
+                                 .arg(modemTxPacer.fill() ? "USB" : "LAN")
+                                 .arg(st.slices * sliceMs / 1000.0, 0, 'f', 1).arg(st.slices)
+                                 .arg(st.dry).arg(st.maxGapMs).arg(st.maxLagMs).arg(st.slowTicks)
+                                 .arg(modemTxPacer.cushionMs())
+                             + (modemTxPacer.fill()
+                                    ? QStringLiteral(", sound device ran empty %1 time(s)").arg(modemTxUsbUnderruns)
+                                    : QString());
     }
+    modemTxReleaseUsb();
+    modemTxPacer.reset();
+    modemTxLogged = false;
+}
 
-    if (!modemLanTxTimer) {
-        modemLanTxTimer = new QTimer(this);
-        modemLanTxTimer->setTimerType(Qt::PreciseTimer);
-        connect(modemLanTxTimer, &QTimer::timeout, this, &webServer::modemLanTxDrain);
+// The rig's USB codec, started for an over and stopped at its end.
+//
+// The pacer writes by the wall clock; the device takes what it plays a
+// period at a time, and holds a reserve of silence so that neither its
+// period nor a timer tick that comes late empties it: two periods, 50 ms at
+// least.  The period is the device's own: 10 or 20 ms on most, 43 ms on a
+// Mac's loopback device (2026-12-28; see MODEM_USB_MAC_BUFFER_MS).
+//
+// A fresh start for every over keeps what the device holds known: over
+// hours of a device kept fed with silence its clock and ours drift apart.
+bool webServer::modemTxStartUsb()
+{
+    modemTxReleaseUsb();
+    if (usbAudioOutput->state() != QAudio::StoppedState) {
+        usbAudioOutput->reset();        // the mic path's session: nothing in it is ours to play
+        if (usbAudioOutput->state() != QAudio::StoppedState) usbAudioOutput->stop();
     }
-    if (!modemLanTxTimer->isActive()) {
-        // Start the clock a cushion behind, so the next frame is here
-        // before this one has gone out.
-        modemLanTxClock.start();
-        modemLanTxSent = (qint64)chunk * MODEM_LAN_CUSHION_MS / 20;
-        modemLanTxStarts++;
-        modemLanTxLastTick = -1;     // a gap across a restart is no tick gap
-        modemLanTxTimer->start(10);
-        if (!modemLanTxLogged) {
-            modemLanTxLogged = true;
-            qInfo() << "Web: LAN modem TX - first frame from the encoder," << pcm.size()
-                    << "bytes, pacing in" << chunk << "byte slices";
+    usbAudioOutputDevice = nullptr;
+    usbTxReset();
+
+    usbAudioOutputDevice = usbAudioOutput->start();
+    if (!usbAudioOutputDevice) {
+        qWarning() << "Web: digital voice TX: the audio device did not start";
+        freedvTxActive = false;
+        return false;
+    }
+    modemTxUsbHeld = true;
+    modemTxUsbUnderruns = 0;
+    modemTxUsbPrimedAt = modemTxClock.isValid() ? modemTxClock.elapsed() : 0;
+    freedvTxActive = true;
+    txAudioActive = true;
+    preTxBuffering = false;
+    const int msBytes = lanTxChunkBytes() / 20 * qMax(1, usbOutputChannels);
+    modemTxUsbCapacity = int(usbAudioOutput->bytesFree());
+    const int primed = modemTxPrimeUsb();
+    qInfo().noquote() << QStringLiteral("Web: digital voice TX started, sound device buffer %1 ms, period %2 ms, "
+                                        "%3 ms of silence ahead")
+                             .arg(modemTxUsbCapacity / msBytes)
+                             .arg(modemTxUsbPeriodBytes() / msBytes).arg(primed);
+    return true;
+}
+
+// What the sound device takes at a time, in its own bytes (all channels).
+// 20 ms where the backend does not say, or says something odd.
+int webServer::modemTxUsbPeriodBytes() const
+{
+    const int msBytes = lanTxChunkBytes() / 20 * qMax(1, usbOutputChannels);
+    int bytes = 0;
+#if (QT_VERSION < QT_VERSION_CHECK(6,0,0))
+    if (usbAudioOutput) bytes = usbAudioOutput->periodSize();
+#endif
+    if (bytes < 5 * msBytes || bytes > 100 * msBytes) bytes = 20 * msBytes;
+    return bytes;
+}
+
+// The device's reserve of silence: two of its periods, 50 ms at least, and
+// no more than two thirds of the room it has.  Returns the ms written.
+int webServer::modemTxPrimeUsb()
+{
+    if (!usbAudioOutput || !usbAudioOutputDevice) return 0;
+    const int ch = qMax(1, usbOutputChannels);
+    const int msBytes = lanTxChunkBytes() / 20 * ch;
+    int bytes = qMax(MODEM_USB_PREFILL_MS * msBytes, 2 * modemTxUsbPeriodBytes());
+    bytes = qMin(bytes, int(usbAudioOutput->bytesFree()) * 2 / 3);
+    bytes -= bytes % (2 * ch);
+    if (bytes <= 0) return 0;
+    usbAudioOutputDevice->write(QByteArray(bytes, 0));
+    return bytes / msBytes;
+}
+
+// The over has left the device (or was dropped): stop it, without waiting
+// for the silence it still holds, and give it back as the microphone path
+// and the packet modem know it.
+void webServer::modemTxReleaseUsb()
+{
+    if (!modemTxUsbHeld) return;
+    modemTxUsbHeld = false;
+    if (usbAudioOutput) {
+        if (usbAudioOutput->state() != QAudio::StoppedState) {
+            usbAudioOutput->reset();
+            if (usbAudioOutput->state() != QAudio::StoppedState) usbAudioOutput->stop();
         }
     }
+    usbAudioOutputDevice = nullptr;
+    usbTxReset();
+    // A microphone still streaming starts the device again by its own
+    // pre-buffer, should digital voice be switched off under it.
+    if (micActiveClient && usbAudioOutput) {
+        preTxBuffer.clear();
+        preTxBuffering = true;
+    }
 }
 
-void webServer::modemLanTxDrain()
+// Digital voice modem audio for the rig.  The encoder emits whole modem
+// frames (RADE V2 40 ms, NORA and Mondrian 120 ms; RADE V1 was 120 ms), as
+// the microphone brings the audio for them: in bursts, over a network.
+//
+// A LAN rig: sent on as they came, in one block, the IC-705 and IC-9700
+// keyed in RADE V1 with no modulation at all while FT8 worked on the same
+// link (#158); the IC-7610 did the same on the browser's 2.7 ms mic frames
+// (#72).  What those rigs take is what wfview's mic, our mic path and the
+// packet modem send: 20 ms slices.  The steady clock is a choice, not a
+// proven need: the IC-705 also took a tone as six slices at once every
+// 120 ms (keyed, 2026-11-19).
+//
+// The rig's USB codec: the drain used to write 10 ms a timer tick from the
+// moment the first frame came, with nothing in hand, and silence whenever
+// the next frame was not there yet.  A frame 10 ms late was 10 ms of
+// silence in the signal, in the first seconds of every over, and each cost
+// a NORA V2 receiver seconds of speech; ticks that came late left audio
+// behind for good, and the unkey, timed for an empty buffer, cut the
+// end-of-over signal off (2026-12-28).
+//
+// So the frames queue in the pacer and modemTxDrain() sends them by the
+// wall clock, a cushion behind the encoder.
+void webServer::modemTxQueue(const QByteArray &pcm)
 {
-    const int chunk = lanTxChunkBytes();
-    const qint64 now = modemLanTxClock.elapsed();
-    if (modemLanTxLastTick >= 0) {
-        const int gap = int(now - modemLanTxLastTick);
-        modemLanTxMaxGapMs = qMax(modemLanTxMaxGapMs, gap);
-        if (gap > 20 * MODEM_LAN_CATCHUP_SLICES) modemLanTxSlowTicks++;
-    }
-    modemLanTxLastTick = now;
-    // Bytes due by the wall clock, not one slice per tick: a timer that
-    // fires late must not stretch the audio.
-    if (modemLanTxClock.elapsed() * chunk / 20 - modemLanTxSent < chunk) return;
+    if (pcm.isEmpty()) return;
+    const bool usb = modemTxToUsb();
+    const int sliceMs = usb ? 10 : 20;
+    const int sliceBytes = lanTxChunkBytes() * sliceMs / 20;
+    if (!modemTxClock.isValid()) modemTxClock.start();
+    if (!modemTxPacer.running()
+            && (modemTxPacer.sliceBytes() != sliceBytes || modemTxPacer.fill() != usb))
+        modemTxPacer.configure(sliceBytes, sliceMs, usb);
 
-    if (modemLanTxBuffer.isEmpty()) {
-        // The encoder stopped (mic off, or its input stalled).  The next
-        // frame starts the clock again, cushion included.
-        modemLanTxTimer->stop();
+    // The sound device runs from the first frame of an over to its end.
+    if (usb && !modemTxPacer.running() && !modemTxStartUsb()) return;
+
+    const int dropped = modemTxPacer.push(pcm, modemTxClock.elapsed());
+    if (dropped) {
+        // Behind the clock: the drain did not get the slices out in time.
+        // Not behind: more audio came in than real time.
+        qInfo().noquote() << QStringLiteral("Web: %1 modem TX backlog, dropping the oldest audio, %2 ms "
+                                            "(drain %3 ms behind the clock, longest tick gap %4 ms)")
+                                 .arg(usb ? "USB" : "LAN").arg(dropped)
+                                 .arg(modemTxPacer.lagMs(modemTxClock.elapsed()))
+                                 .arg(modemTxPacer.stats().maxGapMs);
+    }
+
+    if (!modemTxTimer) {
+        modemTxTimer = new QTimer(this);
+        modemTxTimer->setTimerType(Qt::PreciseTimer);
+        connect(modemTxTimer, &QTimer::timeout, this, &webServer::modemTxDrain);
+    }
+    if (!modemTxTimer->isActive()) modemTxTimer->start(10);
+    if (!modemTxLogged) {
+        modemTxLogged = true;
+        qInfo().noquote() << QStringLiteral("Web: %1 modem TX - first frame from the encoder, %2 bytes, "
+                                            "pacing in %3 byte slices, %4 ms behind")
+                                 .arg(usb ? "USB" : "LAN").arg(pcm.size()).arg(sliceBytes)
+                                 .arg(modemTxPacer.cushionMs());
+    }
+}
+
+void webServer::modemTxDrain()
+{
+    const qint64 now = modemTxClock.elapsed();
+    if (modemTxPacer.fill()) {
+        if (!usbAudioOutput || !usbAudioOutputDevice) return;
+        // The device ran empty: a tick that came later than what it held.
+        // What it plays next is that much late, and with nothing in hand
+        // every late tick after this one would be another hole, so it is
+        // given its reserve again.
+        if (usbAudioOutput->state() == QAudio::IdleState
+                && usbAudioOutput->error() == QAudio::UnderrunError
+                && now - modemTxUsbPrimedAt > 200) {
+            modemTxUsbUnderruns++;
+            modemTxUsbPrimedAt = now;
+            modemTxPrimeUsb();
+        }
+        // No more than the device has room for: a write it cannot take
+        // whole is cut short, and what is cut is missing from the signal.
+        const int room = usbAudioOutput->bytesFree()
+                         / (modemTxPacer.sliceBytes() * qMax(1, usbOutputChannels));
+        if (room < 1) return;
+        const QVector<QByteArray> slices = modemTxPacer.take(now, qMin(room, MODEM_USB_CATCHUP_SLICES));
+        for (const QByteArray &slice : slices)
+            txWritePcmFrame(slice, /*applyGain=*/false);
         return;
     }
 
     // A few slices a tick at most: enough to catch up after a late timer
-    // (a busy web thread, a laptop's power saving), not a long burst.  A
-    // buffer shorter than a slice is the tail of what the encoder gave and
-    // goes out as it is.
-    for (int n = 0; n < MODEM_LAN_CATCHUP_SLICES && !modemLanTxBuffer.isEmpty()
-                    && modemLanTxClock.elapsed() * chunk / 20 - modemLanTxSent >= chunk; n++) {
-        const int take = qMin(chunk, modemLanTxBuffer.size());
+    // (a busy web thread, a laptop's power saving), not a long burst.
+    const QVector<QByteArray> slices = modemTxPacer.take(now, MODEM_LAN_CATCHUP_SLICES);
+    for (const QByteArray &slice : slices) {
         audioPacket pkt;
-        pkt.data = modemLanTxBuffer.left(take);
+        pkt.data = slice;
         pkt.time = QTime::currentTime();
         pkt.sent = 0;
         pkt.volume = 1.0;
-        modemLanTxBuffer.remove(0, take);
-        modemLanTxSent += chunk;
-        modemLanTxSlices++;
         emit sendToTxConverter(pkt);
     }
-    // Audio left waiting while the clock says it is due: the drain is late.
-    // (Nothing left is the encoder being late, which starts a new clock.)
-    if (!modemLanTxBuffer.isEmpty())
-        modemLanTxMaxLagMs = qMax(modemLanTxMaxLagMs, modemLanTxLagMs());
+    // The encoder stopped (the over ended, or its input stalled).  The next
+    // frame starts the clock again, cushion included.
+    if (!modemTxPacer.running()) modemTxTimer->stop();
+}
+
+// From now until the end-of-over signal, tailMs long and on its way to the
+// pacer, has left the rig.
+int webServer::modemTxUnkeyMs(int tailMs)
+{
+    const qint64 now = modemTxClock.isValid() ? modemTxClock.elapsed() : 0;
+    int ms = modemTxPacer.msUntilSent(now, tailMs);
+    if (modemTxToUsb()) {
+        // Behind what the device holds: the prefill, more after late ticks
+        // were made up for.  Then the codec and the rig's own audio path.
+        const int msBytes = lanTxChunkBytes() / 20 * qMax(1, usbOutputChannels);
+        const int held = (modemTxUsbCapacity - int(usbAudioOutput->bytesFree())) / msBytes;
+        ms += qBound(MODEM_USB_PREFILL_MS, held, 500) + 110;
+    } else {
+        // The rig buffers what it gets (150 ms by our TX latency setting).
+        ms += 150 + 60;
+    }
+    return qMax(300, ms);
 }
 
 void webServer::onPacketRxDecoded(int chan, QJsonObject frame)
@@ -11211,6 +11307,9 @@ void webServer::setupUsbAudio(quint32 sampleRate, QString preferredInputName,
         }
 
         usbAudioOutput = new QAudioOutput(usbOutDevice, outFormat, this);
+#ifdef Q_OS_MACOS
+        usbAudioOutput->setBufferSize(outFormat.bytesForDuration(MODEM_USB_MAC_BUFFER_MS * 1000));
+#endif
         connect(usbAudioOutput, &QAudioOutput::stateChanged,
                 this, &webServer::onUsbAudioOutputStateChanged);
         // Device starts stopped; it is started fresh on each enableMic=true via pre-buffer.
@@ -11264,6 +11363,9 @@ void webServer::setupUsbAudio(quint32 sampleRate, QString preferredInputName,
         usbAudioOutput = new QAudioSink(usbOutDevice, outFormat, this);
         connect(usbAudioOutput, &QAudioSink::stateChanged,
                 this, &webServer::onUsbAudioOutputStateChanged);
+#ifdef Q_OS_MACOS
+        usbAudioOutput->setBufferSize(outFormat.bytesForDuration(MODEM_USB_MAC_BUFFER_MS * 1000));
+#endif
         usbAudioOutputDevice = usbAudioOutput->start();
         if (usbAudioOutputDevice) {
             txAudioConfigured = true;
@@ -11313,6 +11415,11 @@ void webServer::onAudioStateChanged(QAudio::State state)
 void webServer::readUsbAudio()
 {
     if (!usbAudioDevice) return;
+    // How long since the device last gave us a block, for the check below;
+    // more than 10 s is a device that was stopped, not a late read.
+    const qint64 usbRxNow = QDateTime::currentMSecsSinceEpoch();
+    const qint64 usbRxGap = (usbRxLastRead && usbRxNow - usbRxLastRead < 10000) ? usbRxNow - usbRxLastRead : 0;
+    usbRxLastRead = usbRxNow;
     // Forward whenever *any* consumer cares: browser audio clients, an
     // active packet modem, or anything we need to drain so the input
     // buffer doesn't pile up.
@@ -11326,6 +11433,29 @@ void webServer::readUsbAudio()
 
     QByteArray data = usbAudioDevice->readAll();
     if (data.isEmpty()) return;
+
+    // Received audio that was lost on its way in.  The device keeps one
+    // buffer's worth; a read that comes later than that, or an error from
+    // the device, means samples are gone, and a digital voice receiver
+    // does not take a slip (NORA V2: 10 ms dropped garbles the rest of the
+    // over).  Said in the log, since nothing else would.
+    if (usbAudioInput) {
+        const qint64 now = usbRxNow, gap = usbRxGap;
+        const int msBytes = qMax(1, usbAudioInput->format().bytesForDuration(1000));
+        const int heldMs = usbAudioInput->bufferSize() / msBytes;
+        const bool late = heldMs >= 20 && gap > heldMs + 20;
+        const bool failed = usbAudioInput->error() != QAudio::NoError;
+        if (late || failed) {
+            usbRxLost++;
+            if (now - usbRxLostLogged > 5000) {
+                usbRxLostLogged = now;
+                qWarning().noquote() << QStringLiteral("Web: USB RX audio lost - %1 (the device holds %2 ms), %3 time(s) so far")
+                                            .arg(late ? QStringLiteral("no read for %1 ms").arg(gap)
+                                                      : QStringLiteral("the device reports error %1").arg((int)usbAudioInput->error()))
+                                            .arg(heldMs).arg(usbRxLost);
+            }
+        }
+    }
 
     // If stereo, mix down to mono (average L+R)
     int channels = usbAudioInput ? usbAudioInput->format().channelCount() : 1;
@@ -12123,6 +12253,8 @@ void webServer::forceUnkey(const QString &reason)
     queue->del(funcALCMeter, 0);
     releaseCompressorHold();
     if (dvModem) QMetaObject::invokeMethod(dvModem, "abortOver", Qt::QueuedConnection);
+    modemTxReset();     // what the pacer holds is not for an unkeyed rig
+    dvOverEnded();
     qWarning().noquote() << "Web: PTT released:" << reason;
     if (access_) access_->audit("unkey", pttWho.isEmpty() ? QStringLiteral("-@-") : pttWho, reason);
     QWebSocket *keyer = pttClient;

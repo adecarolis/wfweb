@@ -9,7 +9,8 @@
 //        setDvReceiver {value}
 //   out  freedvStatus {enabled, freedvMode, freedvIdSent, freedvSync, freedvSNR,
 //                      freedvFreqOffset, freedvMistune, error?}
-//        dvStats {sync, snr, freqOffset, mistune}        (the live fields)
+//        dvStats {sync, snr, freqOffset, mistune, input} (the live fields; input: the audio
+//                                                         the decoder is given, dBFS)
 //        radeCallsign {callsign, grid}
 //        dvReceiver {dvReceiver, pending?, error?}       the receiver of RADE V2
 //
@@ -182,7 +183,7 @@
             self._snr = d.snr;
             self._offset = d.freqOffset;
             self._mistune = d.mistune | 0;
-            self._h.message({ type: 'dvStats', sync: self.sync, snr: d.snr, freqOffset: d.freqOffset, mistune: self._mistune });
+            self._h.message({ type: 'dvStats', sync: self.sync, snr: d.snr, freqOffset: d.freqOffset, mistune: self._mistune, input: self._inputDb() });
             if (self.sync === was) return;
             if (self.sync) {
                 // A new signal: whoever was shown is not known to be this station.
@@ -211,6 +212,8 @@
     };
 
     WfDvSession.prototype._teardown = function () {
+        clearTimeout(this._afreshTimer);
+        this._rxPower = 0;
         this._gen++;
         this._stopClearTimer();
         if (this.modem) {
@@ -312,6 +315,12 @@
     // these samples as they are: the decoded speech takes their place.
     WfDvSession.prototype.feedRx = function (int16) {
         if (!this.active()) return false;
+        var n = int16.length, sum = 0;
+        for (var i = 0; i < n; i++) sum += int16[i] * int16[i];
+        if (n) {
+            var ms = n * 1000 / (this._h.rate || 48000);
+            this._rxPower = (this._rxPower || 0) + Math.min(1, ms / 300) * (sum / n - (this._rxPower || 0));
+        }
         try { this.modem.processRx(int16); }
         catch (e) { console.warn('[dv] RX feed:', e); }
         return !this.monitor;
@@ -328,9 +337,31 @@
         return true;
     };
 
+    // The level of the audio the decoder is given, dBFS (rms over the last
+    // third of a second; -120: none), as the server reports it.
+    WfDvSession.prototype._inputDb = function () {
+        var p = this._rxPower || 0;
+        return p < 1e-3 ? -120 : Math.round(10 * Math.log10(p / (32768 * 32768)));
+    };
+
+    // What the receiver hears while we transmit is not the band: a signal
+    // it was following when the key went down is dropped, and it starts
+    // afresh when the key is up again.  It stayed in sync through our whole
+    // over (the rig's receiver is silent then) and on into the band after.
+    WfDvSession.prototype._rxAfresh = function (afterMs) {
+        var self = this, modem = this.modem;
+        clearTimeout(this._afreshTimer);
+        this._afreshTimer = setTimeout(function () {
+            if (self.modem === modem && modem) modem.resetRx();
+        }, afterMs);
+    };
+
     // The key goes down.
     WfDvSession.prototype.keyDown = function () {
-        if (this.active()) this.modem.beginOver();
+        if (!this.active()) return;
+        clearTimeout(this._afreshTimer);
+        if (this.sync) this.modem.resetRx();
+        this.modem.beginOver();
     };
 
     // The key is about to go up: the end-of-over signal goes to sendTx and
@@ -339,14 +370,19 @@
     // own delay between sendTx and the rig (its playback buffer).
     WfDvSession.prototype.keyUp = function (pipelineMs) {
         if (!this.active() || !this.modem.overActive) return Promise.resolve(0);
+        var self = this;
         return this.modem.endOver().then(function (tailMs) {
-            return tailMs > 0 ? Math.max(300, tailMs + (pipelineMs || 0)) : 0;
+            var wait = tailMs > 0 ? Math.max(300, tailMs + (pipelineMs || 0)) : 0;
+            self._rxAfresh(wait + 100);
+            return wait;
         });
     };
 
     // The key went up without us.
     WfDvSession.prototype.abort = function () {
-        if (this.modem) this.modem.abortOver();
+        if (!this.modem) return;
+        this.modem.abortOver();
+        this._rxAfresh(100);
     };
 
     global.WfDvSession = WfDvSession;

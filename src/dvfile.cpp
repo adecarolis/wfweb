@@ -209,10 +209,11 @@ int runDvFile(const QStringList &args)
     };
     QObject::connect(&modem, &DvModem::txReady, collect);
     QObject::connect(&modem, &DvModem::rxReady, collect);
-    QObject::connect(&modem, &DvModem::statsUpdate, [&](float snr, bool s, float off, int) {
+    QObject::connect(&modem, &DvModem::statsUpdate, [&](float snr, bool s, float off, int, float inputDb) {
         if (s != sync) {
             sync = s;
-            events.append(QJsonObject{{"t", now()}, {"event", s ? "lock" : "lost"}, {"offsetHz", off}});
+            events.append(QJsonObject{{"t", now()}, {"event", s ? "lock" : "lost"}, {"offsetHz", off},
+                                      {"inputDb", qRound(inputDb)}});
         }
         if (s) {
             snrSum += snr;

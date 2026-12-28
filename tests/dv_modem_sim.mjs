@@ -409,6 +409,9 @@ async function sessionChecks() {
     check(out.rx[0].length === 960, 'decoded speech goes to the page');
     const stats = last('dvStats');
     check(stats && stats.sync === true && stats.snr === 12.5 && stats.freqOffset === -3.25 && stats.mistune === 0, 'dvStats carries the receiver\'s state', stats);
+    // The level of the audio the decoder was given: one 10 ms frame of a ramp
+    // from 1000 into the 300 ms average, so well under the ramp's own -28 dBFS.
+    check(typeof stats.input === 'number' && stats.input < -28 && stats.input > -70, 'dvStats carries the level of the decoder\'s input, dBFS', stats.input);
 
     dv.feedRx(ramp(480, 2000));
     await until(() => last('radeCallsign'), 5000, 'radeCallsign');
@@ -456,7 +459,16 @@ async function sessionChecks() {
     check(dv.feedMic(ramp(480, 1)) === true, 'the microphone is taken even without an over');
     await sleep(30);
     check(out.tx.length === 0, '... and nothing is sent');
+    // A receiver in sync when the key goes down lets go of that signal: the
+    // rig's receiver is silent while we transmit, and it stayed in sync
+    // through our whole over.
+    const fake = globalThis.__dvFakeModule.fake;
+    dv.feedRx(ramp(480, 1000));
+    await until(() => last('dvStats').sync === true, 5000, 'in sync ahead of the key');
+    const resets = fake.resets;
     dv.keyDown();
+    await until(() => fake.resets === resets + 1, 5000, 'receiver reset at the key');
+    check(true, 'the key going down resets a receiver that was in sync');
     dv.feedMic(ramp(960, 1000));
     await until(() => out.tx.length === 1, 5000, 'sendTx');
     const gain = WfDvModes.find('RADEV2').txGain;
@@ -464,6 +476,9 @@ async function sessionChecks() {
         'the modem signal goes out at the mode\'s TX gain', [gain, out.tx[0][0]]);
     const wait = await dv.keyUp(160);
     check(wait === 300, 'the unkey waits for the tail behind the playback buffer, 300 ms at least', wait);
+    check(fake.resets === resets + 1, 'the receiver is left alone until the key is up', fake.resets - resets);
+    await until(() => fake.resets === resets + 2, 2000, 'receiver reset after the unkey');
+    check(true, 'the receiver starts afresh once the key is up');
     check(out.tx.length === 2 && out.tx[1].length === 6240 && out.tx[1][0] === Math.round(7 * gain), 'the end-of-over signal is on its way before the wait starts', out.tx.length);
     dv.keyDown();
     check((await dv.keyUp(400)) === 530, 'a slow pipeline lengthens the wait');

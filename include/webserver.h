@@ -45,6 +45,7 @@
 #include "freedvreporter.h"
 #include "pskreporter.h"
 #include "dvmodem.h"
+#include "modemtxpacer.h"
 #include "dvmodes.h"
 #include "direwolfprocessor.h"
 #include "ax25linkprocessor.h"
@@ -209,7 +210,7 @@ private slots:
     // Digital voice modem
     void onDvRxReady(audioPacket audio);
     void onDvTxReady(audioPacket audio);
-    void onDvStats(float snr, bool sync, float freqOffset, int mistune);
+    void onDvStats(float snr, bool sync, float freqOffset, int mistune, float inputDb);
     void onDvRxCallsign(const QString &callsign, const QString &grid);
     void onDvTxIdStatus(bool sent);
     void onDvReceiverStatus(const QString &receiver, const QString &error);
@@ -217,8 +218,7 @@ private slots:
     void onReporterStateChanged(int state);
     void onPskReporterStateChanged(int state);
     void onHamdvReporterStateChanged(int state);
-    void drainFreeDVTxBuffer();
-    void modemLanTxDrain();
+    void modemTxDrain();
     void usbTxPump();
 
     // Dire Wolf packet (AX.25 / APRS)
@@ -863,32 +863,31 @@ private:
     QByteArray micLanTxBuffer;
     int micLanTxChunkBytes = 0;
 
-    // LAN pacer for the voice modems (FreeDV / RADE, issue #158).  The
-    // encoders hand over a whole modem frame at a time (RADE: 120 ms) and a
-    // LAN rig takes TX audio as 20 ms slices: with the frame sent as one
-    // block RADE keyed the IC-705 and IC-9700 with no modulation at all.
-    // Frames queue here and modemLanTxDrain() sends the slices on the
-    // wall clock.
-    QByteArray modemLanTxBuffer;
-    QTimer *modemLanTxTimer = nullptr;
-    QElapsedTimer modemLanTxClock;
-    qint64 modemLanTxSent = 0;      // bytes sent since the clock started
-    bool modemLanTxLogged = false;  // one line per over (or mic session)
-    int modemLanTxSlices = 0;       // sent this over, for the closing log line
-    int modemLanTxStarts = 0;       // clock starts: 1 + the times it ran dry
-    int modemLanTxKeyDowns = 0;     // PTT-ons: a delayed unkey resets only its own over
-    // The drain's own timing, per over, for the log (#167): the longest gap
-    // between two ticks, the furthest it fell behind the wall clock, and the
-    // ticks that came later than the catch-up can make up in one go.
-    qint64 modemLanTxLastTick = -1;
-    int modemLanTxMaxGapMs = 0;
-    int modemLanTxMaxLagMs = 0;
-    int modemLanTxSlowTicks = 0;
-    int modemLanTxLagMs() const;    // how far the slices sent trail the clock
+    // Digital voice modem audio on its way to the rig.  The encoders hand
+    // over a whole modem frame at a time (RADE V2 40 ms, NORA and Mondrian
+    // 120 ms), as the microphone brings the audio for it; the pacer sends
+    // it on by the wall clock, a cushion behind (modemtxpacer.h): 20 ms
+    // slices to a LAN rig, which keyed with no modulation on whole frames
+    // (#158), 10 ms writes to the rig's USB codec.  modemTxDrain() runs on
+    // a 10 ms timer.
+    ModemTxPacer modemTxPacer;
+    QTimer *modemTxTimer = nullptr;
+    QElapsedTimer modemTxClock;     // started once: the pacer's time
+    bool modemTxLogged = false;     // one line per over (or mic session)
+    int modemTxKeyDowns = 0;        // PTT-ons: a delayed unkey resets only its own over
+    bool modemTxToUsb() const;      // the rig's USB codec, not a LAN rig
+    bool modemTxStartUsb();         // the sound device, started for an over
+    int modemTxPrimeUsb();          // its reserve of silence, ms written
+    void modemTxReleaseUsb();       // stopped, and given back to the other TX paths
+    bool modemTxUsbHeld = false;        // the sound device runs for an over of ours
+    int modemTxUsbPeriodBytes() const;  // what the device takes at a time
+    int modemTxUsbCapacity = 0;         // what it holds, by bytesFree() as it started
+    int modemTxUsbUnderruns = 0;        // times it ran empty in this over
+    qint64 modemTxUsbPrimedAt = 0;
     int lanTxChunkBytes() const;    // 20 ms of mono PCM at the rig rate
-    void modemLanTxQueue(const QByteArray &pcm);
-    void modemLanTxReset();
-    int modemLanTxPendingMs() const;
+    void modemTxQueue(const QByteArray &pcm);
+    void modemTxReset();
+    int modemTxUnkeyMs(int tailMs); // from now until the end of the over has left the rig
 
     // Spot reporters
     FreeDVReporter *freedvReporter = nullptr;
@@ -975,6 +974,14 @@ private:
     bool freedvEnabled = false;
     QString freedvModeName = Dv::defaultId();
     float freedvSNR = 0.0f;
+    float freedvInputDb = -120.0f;      // level of the audio the decoder is given, dBFS
+    bool dvOverMeters = false;          // an over of ours: keep the meters' peaks
+    double dvOverPower = 0.0;
+    double dvOverAlc = 0.0;
+    void dvOverEnded();
+    qint64 usbRxLastRead = 0;           // readUsbAudio: when the last block came
+    qint64 usbRxLostLogged = 0;
+    int usbRxLost = 0;                  // times received audio was lost on its way in
     bool freedvSync = false;
     float freedvFreqOffset = 0.0f;
     int freedvMistune = 0;          // which way to tune while not locked
@@ -983,9 +990,7 @@ private:
     QString dvRxGrid;
     QTimer *reporterSnrTimer = nullptr;    // periodic SNR updates to FreeDV Reporter
     QString lastReportedCallsign;          // callsign to include in periodic reports
-    QByteArray freedvTxBuffer;
-    QTimer *freedvTxDrainTimer = nullptr;
-    bool freedvTxActive = false;  // true once ALSA restarted for DV TX
+    bool freedvTxActive = false;  // digital voice has the USB audio device
     bool freedvMonitor = false;   // bypass the DV receiver to hear raw SSB
 
     // Dire Wolf packet (AX.25 / APRS)
