@@ -47,6 +47,7 @@ export default async function factory() {
     let rxOut = [], txOut = [], last = rxOut;
     let sync = false, mistune = 0, idPending = false, error = '', resets = 0;
     let call = '', receiver = 'original';
+    let levelling = false, forgotten = 0, heard = 0;
 
     function deliver(pending, out, cap) {
         last = pending;
@@ -95,13 +96,21 @@ export default async function factory() {
         wfweb_dv_rx_snr() { return 12.5; },
         wfweb_dv_rx_freq_offset() { return -3.25; },
         wfweb_dv_rx_mistune() { return mistune; },
+        wfweb_dv_rx_voice() { return -21.4; },
+        wfweb_dv_set_mic_levelling(on) { levelling = !!on; },
+        wfweb_dv_forget_mic() { forgotten++; },
+        wfweb_dv_mic_level() { return heard ? -50 : -120; },
+        wfweb_dv_mic_loudest() { return heard ? -44 : -120; },
+        wfweb_dv_mic_gain() { return levelling ? 22 : 0; },
+        wfweb_dv_mic_clipping() { return 0; },
         wfweb_dv_take_rx_id() { const p = idPending; idPending = false; return p ? 1 : 0; },
         wfweb_dv_rx_id_call() { return 'K1FM'; },
         wfweb_dv_rx_id_grid() { return 'FN30'; },
-        wfweb_dv_tx_begin() { over = true; txOut.length = 0; tail = 0; },
+        wfweb_dv_tx_begin() { over = true; heard = 0; txOut.length = 0; tail = 0; },
         wfweb_dv_tx(inp, n, out, cap) {
             if (over && n > 0) {
                 const h = M.HEAP16;
+                heard += n;
                 for (let i = 0; i < n; i++) txOut.push(-h[(inp >> 1) + i]);
             }
             return deliver(txOut, out, cap);
@@ -126,6 +135,7 @@ export default async function factory() {
     M.fake = {
         get call() { return call; }, get receiver() { return receiver; }, get open() { return open; },
         get weightsBytes() { return weightsBytes; },
+        get levelling() { return levelling; }, get forgotten() { return forgotten; },
         get resets() { return resets; },
         get files() { return Object.keys(files); },
     };

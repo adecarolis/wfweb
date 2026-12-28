@@ -4,7 +4,7 @@
 //
 // Both rigs switch digital voice on from the page (STARTING, then the
 // indicator) with Chromium's fake microphone playing real speech
-// (rade_c's wav/peter.wav).  A keys an over with its callsign set: B locks
+// (rade_c's wav/peter.wav, 30 dB down: the levelling has to bring it back).  A keys an over with its callsign set: B locks
 // (SYNC), plays the decoded speech, and shows A's callsign in the indicator;
 // A's key stays down for the end-of-over signal; B loses the signal and
 // keeps the callsign for 10 s.  Then B to A.  MON on B hands the page the
@@ -87,6 +87,15 @@ async function shot(page, name) { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: 
 
 const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'wfweb-dv-'));
 execFileSync('bash', [path.join(ROOT, 'tools', 'build-static.sh'), dist], { stdio: 'ignore' });
+// The microphone: the speech 30 dB down, as quiet as a laptop's raw one.
+// The levelling is what brings it back: without it VOICE is low (amber) on
+// the page that listens.
+const QUIET = path.join(dist, 'quiet-mic.wav');
+{
+  const b = Buffer.from(fs.readFileSync(SPEECH));
+  for (let i = b.indexOf('data') + 8; i + 1 < b.length; i += 2) b.writeInt16LE(Math.round(b.readInt16LE(i) / 31.6), i);
+  fs.writeFileSync(QUIET, b);
+}
 let weightRequests = [];
 let damaged = '';           // this weights file is served with a byte changed
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.onnx': 'application/octet-stream' };
@@ -112,7 +121,7 @@ const rigUrl = (id) => `http://127.0.0.1:${server.address().port}/?virtual=1&id=
 
 const browser = await chromium.launch({ executablePath: found.chrome, args: [
   '--autoplay-policy=no-user-gesture-required',
-  '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + SPEECH,
+  '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + QUIET,
   // two rigs in two tabs: the one behind must not have its timers throttled
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
 const FREQ = 14236000;
@@ -213,12 +222,27 @@ try {
     const mid = await state(rx);
     check(mid.sync && mid.syncText === 'SYNC' && mid.snr > 5, `${rxName} still locked, SNR ${mid.snr && mid.snr.toFixed(1)}`);
     check(mid.rx.loud > 20, `${rxName} plays the decoded speech (${mid.rx.loud} loud frames of ${mid.rx.frames})`);
+    // The gauges: MIC and TX on the sending page, SNR and VOICE on the other.
+    const gauges = (page) => page.evaluate(() => {
+      const o = {};
+      for (const n of ['Snr', 'Voice', 'Mic', 'Tx']) {
+        const el = document.getElementById('dvGauge' + n);
+        o[n] = el && el.style.display !== 'none' ? el.className.replace(/.*dv-(ok|warn|bad|idle).*/, '$1') + ' ' + el.querySelector('.dv-g-text').textContent : '';
+      }
+      return o;
+    });
+    const gt = await gauges(tx), gr = await gauges(rx);
+    check(!gt.Snr && !gt.Voice && /^ok \+[23]\d dB$/.test(gt.Mic) && gt.Tx === 'ok OK', `${txName} shows MIC and TX: ` + JSON.stringify(gt));
+    check(!gr.Mic && !gr.Tx && /^ok \d+$/.test(gr.Snr) && /^ok -\d+$/.test(gr.Voice), `${rxName} shows SNR and VOICE: ` + JSON.stringify(gr));
+    await shot(tx, 'dv-gauges-tx-' + txName[0]);
     const t0 = Date.now();
     await tx.evaluate(() => window.send({ cmd: 'setPTT', value: false }));
     const keyWas = await tx.evaluate(() => window.isTransmitting);
     await tx.waitForFunction(() => window.isTransmitting === false, null, { timeout: 5000 });
     const held = Date.now() - t0;
     check(keyWas === true && held >= 250, `${txName} keeps the key down for the end of over (${held} ms)`);
+    const back = await tx.waitForFunction(() => !window.freedvTx && document.getElementById('dvGaugeMic').style.display === 'none', null, { timeout: 3000 }).then(() => true, () => false);
+    check(back, `${txName} is back to SNR and VOICE once the key is up`);
     // The virtual rig sends no audio on a quiet air, and a receiver notices
     // a signal gone by the audio that follows it: the listening rig gets
     // quiet noise meanwhile, as a receiver would.  (RADE V2 is told by the

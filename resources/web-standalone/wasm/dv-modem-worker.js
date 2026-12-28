@@ -10,8 +10,9 @@
 // in and out of its heap.
 //
 // Messages in (host -> worker):
-//   {type: 'init', mode, rate, receiver?}  load the mode's module, open the codec
-//                                       (receiver: RADE V2's, 'original' if left out)
+//   {type: 'init', mode, rate, receiver?, levelling?}  load the mode's module, open the codec
+//                                       (receiver: RADE V2's, 'original' if left out;
+//                                       levelling: bring the microphone to one level)
 //   {type: 'setReceiver', receiver, seq}  RADE V2: the receiver to hear it with,
 //                                       while it runs
 //   {type: 'setId', call, grid}         the station ID sent with every over
@@ -19,6 +20,7 @@
 //   {type: 'rxReset'}                   what was heard is unrelated to what follows
 //   {type: 'txBegin'}                   the key goes down
 //   {type: 'tx', pcm: Int16Array}       microphone audio at the rig's rate
+//   {type: 'forgetMic'}                 the microphone was switched off
 //   {type: 'txEnd'}                     the key is about to go up
 //   {type: 'txAbort'}                   the key went up without us
 //   {type: 'close'}
@@ -28,7 +30,8 @@
 //   {type: 'receiver', receiver, seq, error?}  the one in use after a setReceiver
 //   {type: 'idStatus', sent}            false: the mode cannot carry this callsign
 //   {type: 'rxSpeech', pcm}             decoded speech at the rig's rate
-//   {type: 'stats', sync, snr, freqOffset, mistune}
+//   {type: 'stats', sync, snr, freqOffset, mistune, voice}   voice: the decoded speech, dBFS
+//   {type: 'mic', level, loudest, gain, clipping}   ten times a second in an over
 //   {type: 'rxId', call, grid}
 //   {type: 'txReady', pcm}              modem signal at the rig's rate
 //   {type: 'txEnded', tailMs}           after the end-of-over signal's txReady
@@ -222,6 +225,13 @@ function bind(m) {
         takeId:     w('wfweb_dv_take_rx_id', 'number', []),
         idCall:     w('wfweb_dv_rx_id_call', 'string', []),
         idGrid:     w('wfweb_dv_rx_id_grid', 'string', []),
+        voice:      w('wfweb_dv_rx_voice', 'number', []),
+        levelling:  w('wfweb_dv_set_mic_levelling', null, ['number']),
+        forgetMic:  w('wfweb_dv_forget_mic', null, []),
+        micLevel:   w('wfweb_dv_mic_level', 'number', []),
+        micLoudest: w('wfweb_dv_mic_loudest', 'number', []),
+        micGain:    w('wfweb_dv_mic_gain', 'number', []),
+        micClip:    w('wfweb_dv_mic_clipping', 'number', []),
         txBegin:    w('wfweb_dv_tx_begin', null, []),
         tx:         w('wfweb_dv_tx', 'number', ['number', 'number', 'number', 'number']),
         txEnd:      w('wfweb_dv_tx_end', 'number', ['number', 'number']),
@@ -282,10 +292,10 @@ function reportStats() {
     const now = Date.now();
     if (sync === last.sync && mistune === last.mistune && now - last.at < 200) return;
     last = { sync, mistune, at: now };
-    post({ type: 'stats', sync, snr: sync ? api.snr() : -5, freqOffset: sync ? api.offset() : 0, mistune });
+    post({ type: 'stats', sync, snr: sync ? api.snr() : -5, freqOffset: sync ? api.offset() : 0, mistune, voice: sync ? api.voice() : -120 });
 }
 
-async function init(mode, rate, wanted) {
+async function init(mode, rate, wanted, levelling) {
     receiver = wanted || 'original';
     over = false;
     held = [];
@@ -316,6 +326,8 @@ async function init(mode, rate, wanted) {
     if (!ok) throw new Error(api.lastError() || ('could not open ' + mode));
     opened = true;
     openMode = mode;
+    micEvery = rate / 10;
+    api.levelling(levelling ? 1 : 0);
     last = { sync: null, snr: 0, freqOffset: 0, mistune: 0, at: 0 };
     post({ type: 'ready', mode, speechRate: api.speechRate(), modemRate: api.modemRate() });
 }
@@ -339,6 +351,7 @@ self.onmessage = (ev) => {
 // for the end of it.
 let receiverAsked = 0;
 let over = false;
+let micSamples = 0, micEvery = 4800;    // since the last 'mic' message; between two
 let held = [];              // changes that wait for the over to end
 function releaseHeld() {
     over = false;
@@ -378,7 +391,7 @@ function setReceiver(msg) {
 }
 
 async function handle(msg) {
-    if (msg.type === 'init') return init(String(msg.mode || ''), msg.rate | 0, msg.receiver);
+    if (msg.type === 'init') return init(String(msg.mode || ''), msg.rate | 0, msg.receiver, msg.levelling);
     if (!opened) return;
     switch (msg.type) {
     case 'setId':
@@ -397,10 +410,19 @@ async function handle(msg) {
     case 'txBegin':
         api.txBegin();
         over = true;
+        micSamples = 0;
+        break;
+    case 'forgetMic':
+        api.forgetMic();
         break;
     case 'tx': {
         const modem = run(api.tx, msg.pcm);
         if (modem) post({ type: 'txReady', pcm: modem }, [modem.buffer]);
+        micSamples += msg.pcm.length;
+        if (over && micSamples >= micEvery) {
+            micSamples = 0;
+            post({ type: 'mic', level: api.micLevel(), loudest: api.micLoudest(), gain: api.micGain(), clipping: api.micClip() !== 0 });
+        }
         break;
     }
     case 'txEnd': {

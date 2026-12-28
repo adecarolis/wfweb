@@ -9,8 +9,9 @@
 //        setDvReceiver {value}
 //   out  freedvStatus {enabled, freedvMode, freedvIdSent, freedvSync, freedvSNR,
 //                      freedvFreqOffset, freedvMistune, error?}
-//        dvStats {sync, snr, freqOffset, mistune, input} (the live fields; input: the audio
-//                                                         the decoder is given, dBFS)
+//        dvStats {sync, snr, freqOffset, mistune, input, voice, tx}   the live fields:
+//                 input: the audio the decoder is given, voice: the speech that comes out
+//                 of it, dBFS; tx: our over as the server's `freedvTx`, null while listening
 //        radeCallsign {callsign, grid}
 //        dvReceiver {dvReceiver, pending?, error?}       the receiver of RADE V2
 //
@@ -18,7 +19,9 @@
 //   rate              the rig audio rate of both directions (48000)
 //   message(obj)      a message for the page
 //   playRx(Int16Array)   decoded speech, for the page's RX audio path
-//   sendTx(Int16Array)   modem signal at the level the rig is fed, for the TX path
+//   sendTx(Int16Array, first)   modem signal at the level the rig is fed, for the TX path
+//                     (first: the over begins with it); false: it does not get there
+// and tells the session txFault('gap' | 'dropped') when the signal did not go out whole.
 (function (global) {
     'use strict';
 
@@ -50,6 +53,10 @@
         this._snr = -5;
         this._offset = 0;
         this._mistune = 0;
+        this._voice = -120;
+        this._over = null;          // our over, for the page's MIC and TX gauges
+        this._overTimer = null;
+        this._overEnd = null;
         this._call = '';
         this._grid = '';
         this._rxCall = '';
@@ -76,12 +83,62 @@
             freedvMode: this.mode,
             freedvIdSent: this.idSent,
             freedvSync: this.sync,
-            freedvSNR: this._snr
+            freedvSNR: this._snr,
+            freedvTx: this._txInfo()
         };
         if (m && m.hasFreqOffset) o.freedvFreqOffset = this._offset;
         if (m && m.hasMistune) o.freedvMistune = this._mistune;
         if (extra) for (var k in extra) o[k] = extra[k];
         return o;
+    };
+
+    // The live fields, for the page's indicator.
+    WfDvSession.prototype._postStats = function () {
+        this._h.message({ type: 'dvStats', sync: this.sync, snr: this._snr, freqOffset: this._offset,
+            mistune: this._mistune, input: this._inputDb(), voice: this.sync ? Math.round(this._voice) : -120,
+            tx: this._txInfo() });
+    };
+
+    // Our over in the server's words (addDvStatus in webserver.cpp).
+    WfDvSession.prototype._txInfo = function () {
+        var o = this._over;
+        return o && { ms: Date.now() - o.at, mic: Math.round(o.mic), heard: Math.round(o.heard),
+            gain: Math.round(o.gain), clip: o.clip, out: o.out, fault: o.fault };
+    };
+
+    WfDvSession.prototype._overBegins = function () {
+        var self = this;
+        this._overStops();
+        this._over = { at: Date.now(), mic: -120, heard: -120, gain: 0, clip: false, out: false, first: true, fault: '' };
+        // By the clock, not by what comes in: a microphone that sends
+        // nothing is what one of the gauges is for.
+        this._overTimer = setInterval(function () { self._postStats(); }, 200);
+        this._postStats();
+    };
+
+    WfDvSession.prototype._overStops = function () {
+        clearInterval(this._overTimer);
+        clearTimeout(this._overEnd);
+        this._overEnd = null;
+        this._over = null;
+    };
+
+    // The key is up `afterMs` from now.
+    WfDvSession.prototype._overEnds = function (afterMs) {
+        var self = this;
+        if (!this._over) return;
+        clearTimeout(this._overEnd);
+        this._overEnd = setTimeout(function () { self._overStops(); self._postStats(); }, afterMs);
+    };
+
+    // The transport could not send the signal whole: 'gap' or 'dropped'.
+    WfDvSession.prototype.txFault = function (what) {
+        if (this._over && !this._over.fault) this._over.fault = what;
+    };
+
+    // The microphone was switched off.
+    WfDvSession.prototype.forgetMic = function () {
+        if (this.modem) this.modem.forgetMic();
     };
 
     WfDvSession.prototype._setStation = function (call, grid) {
@@ -130,7 +187,7 @@
         var receiver;
         return this._modulePromise.then(function (mod) {
             receiver = self.receiver;
-            return mod.DvModem.create(id, self._h.rate, choice ? { receiver: receiver } : undefined);
+            return mod.DvModem.create(id, self._h.rate, choice ? { receiver: receiver, levelling: true } : { levelling: true });
         }).then(function (modem) {
             if (gen !== self._gen) { modem.close(); return false; }
             self._wire(modem);
@@ -173,7 +230,14 @@
             var s = ev.detail.samples;
             var out = new Int16Array(s.length);
             for (var i = 0; i < s.length; i++) out[i] = Math.round(s[i] * gain);
-            self._h.sendTx(out);
+            var o = self._over;
+            var sent = self._h.sendTx(out, !!(o && o.first)) !== false;
+            if (o && sent) { o.first = false; o.out = true; }
+        });
+        modem.addEventListener('micStats', function (ev) {
+            var o = self._over, d = ev.detail;
+            if (self.modem !== modem || !o) return;
+            o.mic = d.level; o.heard = d.loudest; o.gain = d.gain; o.clip = d.clipping;
         });
         modem.addEventListener('statsUpdate', function (ev) {
             if (self.modem !== modem) return;
@@ -183,7 +247,8 @@
             self._snr = d.snr;
             self._offset = d.freqOffset;
             self._mistune = d.mistune | 0;
-            self._h.message({ type: 'dvStats', sync: self.sync, snr: d.snr, freqOffset: d.freqOffset, mistune: self._mistune, input: self._inputDb() });
+            self._voice = typeof d.voice === 'number' ? d.voice : -120;
+            self._postStats();
             if (self.sync === was) return;
             if (self.sync) {
                 // A new signal: whoever was shown is not known to be this station.
@@ -213,6 +278,8 @@
 
     WfDvSession.prototype._teardown = function () {
         clearTimeout(this._afreshTimer);
+        this._overStops();
+        this._voice = -120;
         this._rxPower = 0;
         this._gen++;
         this._stopClearTimer();
@@ -362,6 +429,7 @@
         clearTimeout(this._afreshTimer);
         if (this.sync) this.modem.resetRx();
         this.modem.beginOver();
+        this._overBegins();
     };
 
     // The key is about to go up: the end-of-over signal goes to sendTx and
@@ -369,11 +437,15 @@
     // what is still on its way to the rig.  `pipelineMs` is the transport's
     // own delay between sendTx and the rig (its playback buffer).
     WfDvSession.prototype.keyUp = function (pipelineMs) {
-        if (!this.active() || !this.modem.overActive) return Promise.resolve(0);
+        if (!this.active() || !this.modem.overActive) {
+            if (this._over && !this._overEnd) this._overEnds(0);
+            return Promise.resolve(0);
+        }
         var self = this;
         return this.modem.endOver().then(function (tailMs) {
             var wait = tailMs > 0 ? Math.max(300, tailMs + (pipelineMs || 0)) : 0;
             self._rxAfresh(wait + 100);
+            self._overEnds(wait);
             return wait;
         });
     };
@@ -382,6 +454,7 @@
     WfDvSession.prototype.abort = function () {
         if (!this.modem) return;
         this.modem.abortOver();
+        this._overEnds(0);
         this._rxAfresh(100);
     };
 

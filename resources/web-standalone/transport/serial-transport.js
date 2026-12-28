@@ -462,7 +462,7 @@
                 rate: 48000,
                 message: function (obj) { dvSelf._emit('message', obj); },
                 playRx: function (samples) { dvSelf._dvPlayRx(samples); },
-                sendTx: function (samples) { dvSelf._dvSendTx(samples); },
+                sendTx: function (samples, first) { return dvSelf._dvSendTx(samples, first); },
             });
             // Connected-mode AX.25 terminal sessions. sid (string) keys
             // an entry; client (small int) is the id we hand to ax25_link.
@@ -1063,6 +1063,7 @@
                     // whole session (restored only on disconnect), but the
                     // user may have twiddled the rig menu in between —
                     // mic-on is the moment it must be right.
+                    if (!obj.value) this._dv.forgetMic();
                     if (!this._rigCanTransmit() || !obj.value) return;
                     this._setModInput('setDataOffMod', this._modIn.off, this._modIn.usbReg);
                     this._setModInput('setDataMod', this._modIn.data1, this._modIn.usbReg);
@@ -1212,6 +1213,8 @@
                 // thread, 30 to 125 ms a chunk and never evenly; played from
                 // an empty ring every late chunk was a hole in the signal
                 // (NORA V2 on the air: 8 holes in an 11 s over, 2026-12-26).
+                // One that still finds it empty in mid-over ({cont: true}) is
+                // a hole, and the worklet says so ({fault}).
                 var workletCode =
                     'class TxPlayback extends AudioWorkletProcessor {' +
                     '  constructor() {' +
@@ -1224,7 +1227,8 @@
                     '      if (d && d.cmd === "flush") { this.readPos = this.writePos; this.buffered = 0; this.hold = 0; return; }' +
                     '      var s = (d && d.pcm) ? d.pcm : d;' +
                     '      if (d && d.voice && this.buffered > this.voiceCap) return;' +
-                    '      if (d && d.reserve > 0 && this.buffered === 0) this.hold = d.reserve;' +
+                    '      if (d && d.reserve > 0 && this.buffered === 0) { this.hold = d.reserve; if (d.cont) this.port.postMessage({ fault: "gap" }); }' +
+                    '      if (d && d.reserve > 0 && this.buffered + s.length > this.buffer.length) this.port.postMessage({ fault: "dropped" });' +
                     '      var len = s.length; var bufLen = this.buffer.length;' +
                     '      for (var i = 0; i < len; i++) { this.buffer[this.writePos] = s[i]; this.writePos = (this.writePos + 1) % bufLen; }' +
                     '      this.buffered += len; if (this.buffered > bufLen) this.buffered = bufLen;' +
@@ -1248,6 +1252,9 @@
 
                 var node = new AudioWorkletNode(ctx, 'wfweb-tx-playback');
                 node.connect(ctx.destination);
+                node.port.onmessage = function (e) {
+                    if (e.data && e.data.fault) self._dv.txFault(e.data.fault);
+                };
 
                 self._txAudio.ctx = ctx;
                 self._txAudio.node = node;
@@ -3745,17 +3752,19 @@
         }
 
         // The modem signal: straight into the playback worklet, as modem
-        // audio (not capped like a voice backlog).
-        _dvSendTx(samples) {
-            if (!samples || !samples.length) return;
+        // audio (not capped like a voice backlog).  False: it does not play.
+        _dvSendTx(samples, first) {
+            if (!samples || !samples.length) return false;
             if (!this._txAudio.ctx) {
                 this._ensureTxAudioCtx().catch(function () {});
-                return;
+                return false;
             }
-            if (!this._txAudio.node) return;
+            if (!this._txAudio.node) return false;
             var f32 = new Float32Array(samples.length);
             for (var i = 0; i < samples.length; i++) f32[i] = samples[i] / 32768;
-            try { this._txAudio.node.port.postMessage({ pcm: f32, voice: false, reserve: DV_TX_RESERVE_MS * 48 }); } catch (e) { /* node closed */ }
+            try { this._txAudio.node.port.postMessage({ pcm: f32, voice: false, reserve: DV_TX_RESERVE_MS * 48, cont: !first }); }
+            catch (e) { return false; }     // node closed
+            return this._txAudio.ctx.state === 'running';
         }
 
         // PTT off during digital voice: the mode's end-of-over signal goes

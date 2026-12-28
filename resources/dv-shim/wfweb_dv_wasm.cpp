@@ -42,6 +42,7 @@ std::vector<int16_t> g_rxOut;
 std::vector<int16_t> g_txOut;
 std::vector<int16_t> *g_last = &g_rxOut;
 int g_tailMs = 0;
+LevelMeter g_voice;         // the decoded speech, for the page's gauge
 std::string g_idCall;
 std::string g_idGrid;
 
@@ -67,6 +68,7 @@ EMSCRIPTEN_KEEPALIVE int wfweb_dv_open(const char *mode, int radioRate)
     g_rxOut.clear();
     g_txOut.clear();
     g_tailMs = 0;
+    g_voice.setRate(radioRate);
     return g_engine.init(mode ? mode : "", radioRate, &g_error) ? 1 : 0;
 }
 
@@ -98,7 +100,13 @@ EMSCRIPTEN_KEEPALIVE int wfweb_dv_set_tx_id(const char *call, const char *grid)
 
 EMSCRIPTEN_KEEPALIVE int wfweb_dv_rx(const int16_t *in, int count, int16_t *out, int cap)
 {
-    if (in && count > 0) g_engine.rx(in, count, g_rxOut);
+    if (in && count > 0) {
+        const size_t had = g_rxOut.size();
+        const bool wasSync = g_engine.rxStatus().sync;
+        g_engine.rx(in, count, g_rxOut);
+        if (!wasSync && g_engine.rxStatus().sync) g_voice.reset();
+        if (g_rxOut.size() > had) g_voice.feed(g_rxOut.data() + had, (int)(g_rxOut.size() - had));
+    }
     return deliver(g_rxOut, out, cap);
 }
 
@@ -108,6 +116,9 @@ EMSCRIPTEN_KEEPALIVE float wfweb_dv_rx_snr(void) { return g_engine.rxStatus().sn
 EMSCRIPTEN_KEEPALIVE float wfweb_dv_rx_freq_offset(void) { return g_engine.rxStatus().freqOffsetHz; }
 EMSCRIPTEN_KEEPALIVE int wfweb_dv_rx_mistune(void) { return g_engine.rxStatus().mistune; }
 
+// How loud the voice comes out of the decoder, dBFS (LevelMeter).
+EMSCRIPTEN_KEEPALIVE float wfweb_dv_rx_voice(void) { return g_voice.levelDb(); }
+
 // 1 once per station ID decoded; the ID is then read with the two getters.
 EMSCRIPTEN_KEEPALIVE int wfweb_dv_take_rx_id(void)
 {
@@ -115,6 +126,23 @@ EMSCRIPTEN_KEEPALIVE int wfweb_dv_take_rx_id(void)
 }
 EMSCRIPTEN_KEEPALIVE const char *wfweb_dv_rx_id_call(void) { return g_idCall.c_str(); }
 EMSCRIPTEN_KEEPALIVE const char *wfweb_dv_rx_id_grid(void) { return g_idGrid.c_str(); }
+
+// The microphone brought to one level ahead of the encoder, as on the
+// server; off until asked for (what is compared with a reference transmitter
+// must reach the encoder as it is).
+EMSCRIPTEN_KEEPALIVE void wfweb_dv_set_mic_levelling(int on) { g_engine.setMicLevelling(on != 0); }
+// The microphone was switched off: the next one may be another.
+EMSCRIPTEN_KEEPALIVE void wfweb_dv_forget_mic(void) { g_engine.forgetMicLevel(); }
+
+// The microphone in the over that is on, dBFS as it comes in: now, and the
+// loudest so far; what the levelling adds, dB; 1 while it is cut flat.
+EMSCRIPTEN_KEEPALIVE float wfweb_dv_mic_level(void) { return g_engine.micMeter().levelDb(); }
+EMSCRIPTEN_KEEPALIVE float wfweb_dv_mic_loudest(void) { return g_engine.micMeter().loudestDb(); }
+EMSCRIPTEN_KEEPALIVE float wfweb_dv_mic_gain(void)
+{
+    return g_engine.micLevelling() ? (float)g_engine.micLevel().gainDb() : 0.0f;
+}
+EMSCRIPTEN_KEEPALIVE int wfweb_dv_mic_clipping(void) { return g_engine.micMeter().clipping() ? 1 : 0; }
 
 EMSCRIPTEN_KEEPALIVE void wfweb_dv_tx_begin(void)
 {

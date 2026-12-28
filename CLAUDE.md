@@ -1659,8 +1659,10 @@ changed.
   rms (-12 to +40 dB), held through pauses and from over to over, forgotten
   at mic off. Off in the engine unless `setMicLevelling(true)`: the server's
   modem has it on, `--dv-file` only with `--level on` (the interop tests
-  compare levels). **Standalone does not have it**: the shim exports nothing
-  for it. `tests/miclevel_test.cpp`.
+  compare levels). Standalone's session asks for it
+  (`DvModem.create(.., {levelling: true})`); without that option the module
+  is flat, for the same reason. `tests/miclevel_test.cpp`; `dv_browser.mjs`
+  runs with its microphone 30 dB down.
 - **Rig audio below 16 kHz** gives the encoder speech limited to less than
   it was trained on; at 8 kHz receivers report ends of over that are not
   there, with the reference transmitter as much as with ours (2026-12-25).
@@ -2071,9 +2073,9 @@ The codec itself, and so `--dv-file` without `--receiver`, starts with
   it over and over). It does not act on a band: with the noise 20 dB under
   the signal the receiver's own time applies, 0.3 s of lost audio inside an
   over and a 25 dB fade of 2 s do not end it. In the engine, so standard
-  C++ and the same in the WebAssembly modules **once they are rebuilt**
-  (`rade.wasm`, `vocoder.wasm`; not done, no Emscripten on the machine this
-  was written on).
+  C++ and the same in the WebAssembly modules (rebuilt 2026-12-28).
+  **A change to `dvengine.*`, `miclevel.h`, `levelmeter.h`, a codec or the
+  shim needs both modules rebuilt** (`tools/build-{rade,vocoder}-wasm.sh`).
 - **The key going down or up resets the receiver** (`DvModem::keyed`, from
   the `funcTransceiverStatus` cache update in `webserver.cpp`, so the rig's
   own PTT counts; going down only a receiver in sync, since RADE2-RX takes
@@ -2241,9 +2243,8 @@ role `report` / `report_wo`, SNR in whole dB / tenths). Server build only.
 - These are separate commands: mic stays enabled across PTT cycles
 
 ### Digital voice gauges
-- In the indicator, Server page only so far (`resources/web-shared/dv-gauges.js`,
-  CSS at the end of `theme.css`; the Standalone session sends no voice or
-  over data yet). Listening: SNR and VOICE; sending: MIC (bar = level after
+- In the indicator, both pages (`resources/web-shared/dv-gauges.js`, CSS at
+  the end of `theme.css`). Listening: SNR and VOICE; sending: MIC (bar = level after
   the levelling, number = what it adds) and TX (`OK` / `GAP` / `DROP` /
   `NONE`, red for the rest of the over). `IN` shows only outside its good
   range. Power and ALC stay on the main meter.
@@ -2255,6 +2256,11 @@ role `report` / `report_wo`, SNR in whole dB / tenths). Server build only.
 - VOICE goes amber under -36 dBFS (the other station's microphone), by the
   loudest of 3 s and not before 1.5 s of signal. The SNR colours (3 / 8 dB)
   are rough and the same for every mode. Tests: `tests/test_dv_gauges.py`.
+- Standalone: the same `LevelMeter` / `MicLevel` through the shim's exports;
+  `WfDvSession._txInfo()` is its `freedvTx`, sent as `voice` / `tx` in
+  `dvStats` (every 200 ms in an over, by the clock). A gap is what the
+  Web Serial playback worklet reports: a chunk in mid-over (`cont`) that
+  finds its ring empty. The virtual rig cannot have one.
 
 ### Web UI Indicator Bar
 - FreeDV indicator spans use stable IDs (`freedvSyncEl`, `dvGaugeSnr`, `freedvCallsign`, `freedvFoEl`, `freedvNoIdWarn`)
