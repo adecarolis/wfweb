@@ -1508,6 +1508,7 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `resources/rade2-rx/`, `resources/rade2-rx-shim/` | Submodule `ibelinp/RADE2-RX` (BSD-2-Clause, unmodified): RADE V2's second receiver, code and weights; the shim is our `rename.h` (its functions get an `r2x_` prefix) and the header the codec includes |
 | `tools/build-vocoder-wasm.sh` | Emscripten build of `wasm/vocoder.{mjs,wasm}` (Mondrian and NORA for Standalone) |
 | `include/dvmodem.h` / `src/dvmodem.cpp` | `DvModem`: hosts a codec, resamples, runs in its own thread |
+| `include/modemtxpacer.h` / `src/modemtxpacer.cpp` | `ModemTxPacer`: the voice modems' audio to the rig by the wall clock, a cushion behind the encoder, for a LAN rig and for the sound device (QtCore only; `tests/modemtxpacer_test.cpp`) |
 | `src/dvfile.cpp` | `wfweb --dv-file`: the modem on WAV files, for `tests/test_dv_interop.py` |
 | `resources/rade_c/` | Submodule `freedv/rade_c` (RADE V1 + V2 C library, builds its own Opus) |
 | `resources/rade-text/` | Vendored `rade_text` from `freedv/freedv-backend` (`README-vendoring.md`) |
@@ -1630,8 +1631,11 @@ changed.
   `BlockingQueuedConnection` (do NOT use `Q_RETURN_ARG`): it emits the
   end-of-over frame through `txReady` and `tailMs()` then says how long it
   was (RADE V2: 130 = the 120 ms frame + 10 ms that flush the resampler).
-  The unkey waits for it: USB `max(300, tail + 160)` ms; LAN what the pacer
-  still holds + its cushion + the tail + 150 ms for the rig's buffer.
+  The unkey waits for it (`modemTxUnkeyMs`): what the pacer still holds +
+  the tail, then what the sound device holds + 110 ms (USB) or 210 ms for
+  the rig's buffer (LAN), 300 ms at least. It used to be `max(300, tail +
+  160)` on USB whatever was still queued, which cut the end-of-over signal
+  off (#187).
   `abortOver()` (TX inhibit, a vanished client) drops the over without it.
 - **Station ID**: FreeDV's `rade_text`, one symbol per modem frame all over
   long (`rade_tx_set_data_symbol` / `rade_rx_get_data_symbol`), LDPC, a block
@@ -1643,9 +1647,20 @@ changed.
 - **RX**: the ID arrives during the over. `setDvRxStation` sends
   `radeCallsign {callsign, grid}`; it is cleared when a new signal locks and
   10 s after sync is lost. The EOO frame carries nothing in V2.
-- Kept from before: untagged 0x03 frames are the mic, `freedvTxBuffer` is
-  the USB drain, `modemLanTxQueue` the LAN pacer, the compressor / TBW hold,
-  the mod-level hold, the exclusion with packet.
+- Kept from before: untagged 0x03 frames are the mic, the compressor / TBW
+  hold, the mod-level hold, the exclusion with packet. The modem's audio
+  goes to the rig through one pacer for both sinks (`ModemTxPacer`, see
+  "Modem audio is paced" below).
+- **Microphone levelling** (`MicLevel`, `include/miclevel.h`, in
+  `DvEngine::tx` at the speech rate): these modes send the loudness as data,
+  so a MacBook's raw microphone peaking at -36 dBFS came out of the other
+  receiver at -36 while the modem signal was at full level (IC-7300 / IC-705,
+  mics swapped to prove it, 2026-12-28). Loud speech is brought to -22 dBFS
+  rms (-12 to +40 dB), held through pauses and from over to over, forgotten
+  at mic off. Off in the engine unless `setMicLevelling(true)`: the server's
+  modem has it on, `--dv-file` only with `--level on` (the interop tests
+  compare levels). **Standalone does not have it**: the shim exports nothing
+  for it. `tests/miclevel_test.cpp`.
 - **Rig audio below 16 kHz** gives the encoder speech limited to less than
   it was trained on; at 8 kHz receivers report ends of over that are not
   there, with the reference transmitter as much as with ours (2026-12-25).
@@ -1737,7 +1752,17 @@ builds. Escher, his third family, is left out (the owner's decision).
   files and **one signal on the air**: they work each other), `c/nora.c`
   (`nora_*`), `v2/c/nora2.c` (`nora2_*`). 16 kHz speech and 8 kHz modem,
   float. Used unmodified. NORA V1 and V2 are different signals; no mode
-  hears another.
+  hears another. Upstream nora-vocoder was seven commits past the pin on
+  2026-12-28 (`7b4b3d1`: fewer false locks, narrow filters, weak and fading
+  signals; signal and weights unchanged). Its NORA V2 receiver measured the
+  same as the pin on a cut end of over and on slipped audio, and better on
+  false locks (reference programs, 3-4 minutes of noise each: noise with two
+  carriers 8 locks / 25 s in sync at the pin, 1 / 5 s upstream; noise with
+  silent gaps 6 locks against 0; level steps and bursts 17-18 locks against
+  4-13; plain noise none in either). Not adopted: built into the server it
+  passes 73 of 74 interop and guard tests, the one failure being
+  `test_end_of_over_and_a_second_over[NORAV2]` (it locks later: 1.12 s
+  into the first over), and `vocoder.wasm` needs a rebuild with it.
 - **Codec**: `src/mondriancodec.cpp`, one `VocoderCodec<Api>` template over
   three small traits structs. `Dv::createCodec` lives in `src/dvcodecs.cpp`
   and asks `createRadeV2Codec()` or `createVocoderCodec(id)`;
@@ -1916,36 +1941,105 @@ The codec itself, and so `--dv-file` without `--receiver`, starts with
 - `defaultLogMode()` takes the table's `logMode` (`FREEDV` for RADE V2).
 - No ALC loop and no `setFreeDVTxGain` any more: that was the classic modes'.
 
-### Modem audio to a LAN rig is paced (#158)
-- The encoders emit a whole modem frame at a time (RADE V1 120 ms, 700D 160 ms
-  when this was found; RADE V2 40 ms).
-  Sent on as it came, that is a burst of nine UDP packets every 120 ms, and
-  the IC-705 and IC-9700 keyed on it with **no modulation at all** while FT8,
-  JS8 and TUNE worked on the same link (2026-11-19; reproduced on the
-  operator's IC-705). Every LAN path that works sends 20 ms slices
-  (1920 bytes at 48 kHz = 1364 + 556): wfview's mic, our mic path (#72,
-  coalesced), the packet modem (`drainPacketLanTxBuffer`) and now the voice
-  modems: `modemLanTxQueue` / `modemLanTxDrain` in
-  `webserver.cpp`, a 10 ms timer that sends what the **wall clock** says is
-  due (at most `MODEM_LAN_CATCHUP_SLICES`, six, a tick: at two the drain
-  kept up only while ticks came at most 40 ms apart, #167), starting `MODEM_LAN_CUSHION_MS` (60)
-  behind so the next frame is in before the last slice has gone, dropping
-  the oldest audio past `MODEM_LAN_MAX_MS`. **A new TX source on the LAN
-  path must reach the rig as 20 ms slices**, never as whole computed frames.
-  **What the rig objected to is not known.** It was taken for the burst, but
-  the IC-705 made full power on a tone delivered as six 20 ms slices at once
-  every 120 ms (keyed test, 2026-11-19): the timing of the slices is not
-  it. What is left is the shape of the packets, one 120 ms block cut into
-  1364-byte UDP packets against 20 ms blocks cut 1364 + 556; untested.
-  The log says so once per over ("LAN modem TX - first frame from the
-  encoder ... pacing in 1920 byte slices") and sums up at its end ("15.0 s
-  sent in 751 slices, encoder ran dry 0 time(s), longest tick gap 12 ms, at
-  most 0 ms behind the clock, 0 slow tick(s)"); a backlog drop says how far
-  the drain was behind the clock. **Read a backlog report by those**: behind
-  the clock = the drain did not get the slices out (a slow or busy machine);
-  not behind = more audio came in than real time. DM1FL's 0.9.6 log (#167,
-  Windows 10) hit the 1 s cap two seconds into the first over with the mic
-  arriving at real time; not reproduced on the operator's IC-705.
+### Modem audio is paced: to a LAN rig (#158) and to the sound device (#187)
+- **One pacer for both sinks**: `ModemTxPacer` (`include/modemtxpacer.h`,
+  `src/modemtxpacer.cpp`; QtCore only, the caller gives it the time, so
+  `tests/modemtxpacer_test.cpp` runs it on a virtual clock). `onDvTxReady`
+  -> `modemTxQueue` pushes the encoder's frames, the 10 ms `modemTxDrain`
+  timer takes what the **wall clock** says is due: 20 ms slices to a LAN
+  rig (at most `MODEM_LAN_CATCHUP_SLICES`, six, a tick: at two the drain
+  kept up only while ticks came at most 40 ms apart, #167), 10 ms slices to
+  the rig's USB codec (at most twelve, and never more than `bytesFree()`
+  has room for). It starts a **cushion** behind the encoder (150 ms), so
+  the next frame is in before the last slice has gone; a dry spell that the
+  cushion did not cover grows it by the lateness + one encoder frame (its
+  shortest push, 20 to 120 ms: what was in hand when the audio stopped
+  depends on where in a frame that was; with + 20 ms alone a microphone
+  held back 250 ms twice a second cost a hole in each of the first three
+  overs, 150 -> 195 -> 235 ms), up to 400 ms, for
+  as long as the mic session lasts (`forgetCushion()` at mic off); audio
+  that comes in a burst with the frame that restarts it counts as cushion;
+  past 1 s of backlog the oldest audio is dropped, **never after
+  `overEnds()`**: a cushion grown to 343 ms + NORA V2's 623 ms tail passed
+  the cap at every release, lost 610 ms and left the other station in sync
+  for 5 s (on the air, 2026-12-28). `overBegins()` /
+  `overEnds()` (in `setPTT`) tell it the over, so running dry after the key
+  is up is not a hole. To a LAN rig it stops when dry; to a sound device
+  (`fill`) it writes silence while it holds or is dry.
+- **Why the sound device needed it (#187, 2026-12-28).** The USB drain
+  wrote 10 ms a timer tick from the moment the first frame came, with
+  nothing in hand, and silence whenever the next 120 ms frame was not there
+  yet; it counted ticks, not time; and the unkey was timed for an empty
+  queue. On a loopback device (`tests/dv_usb_bench.py`) 0.9.8 put 3 to
+  30 ms holes into every NORA V2 over, more with a microphone that arrives
+  in bursts, and holes in the end-of-over signal. **NORA V2 does not take
+  a slip**: measured on the reference receiver, 10 ms of silence inserted
+  costs 1.5 to 4.5 s of garbled speech, 10 ms dropped garbles the rest of
+  the over, and an over without its last 520 ms holds SYNC 4.6 s (15 dB),
+  6.1 s (30 dB) or for good (digital silence) while it decodes noise.
+  Whole, it locks in 0.4 s and lets go at the end. On the air that was
+  "2-3 s of mumbling at the start" and "SYNC stays 4-5 s after the signal"
+  (the operator, 2026-12-28). The same bench after the change: no hole,
+  lock 0.4 s after the start, loss at the end, every over, all five modes.
+  Standalone had the same fault and its own fix two days earlier
+  (`DV_TX_RESERVE_MS`).
+- **The sound device runs for an over** (`modemTxStartUsb` at its first
+  frame, `modemTxReleaseUsb` from `modemTxReset` at the unkey: `reset()`,
+  not a draining `stop()`, and the mic path's pre-buffer re-armed). It is
+  given a reserve of silence of **two of its own periods**, 150 ms at least (50 ran empty on the air),
+  two thirds of its buffer at most (`modemTxPrimeUsb`). **macOS only**
+  (`#ifdef Q_OS_MACOS`, `MODEM_USB_MAC_BUFFER_MS`): the output is asked for
+  a 200 ms buffer where the `QAudioOutput` is created. Qt 5's CoreAudio
+  output keeps the buffer size of its first open (a later `setBufferSize`
+  and restart changes nothing), its default is 8192 bytes (85 ms), and a
+  Mac's loopback device takes 43 ms at a time: the level swung between
+  full and empty, and an underrun stops Qt's CoreAudio unit (state Idle,
+  `UnderrunError`). The drain counts those and gives the reserve again.
+  What the device holds is reckoned from `bytesFree()` as it
+  started (`modemTxUsbCapacity`), never from `bufferSize()`, which is not
+  the same number on every backend. **Not exercised**: ALSA, PulseAudio and
+  Windows backends (the bench ran on CoreAudio), a real rig's codec.
+- **The log**, once per over: "USB|LAN modem TX - first frame from the
+  encoder, N bytes, pacing in M byte slices, C ms behind", for USB "digital
+  voice TX started, sound device buffer 213 ms, period 42 ms,
+  85 ms of silence ahead", and at its end "6.6 s sent in 663 slices, encoder ran dry
+  0 time(s), longest tick gap 27 ms, at most 9 ms behind the clock, 0 slow
+  tick(s), cushion 150 ms, sound device ran empty 0 time(s)". A backlog
+  drop says how far the drain was behind the clock. **Read a report by
+  those**: behind the clock = the drain did not get the slices out (a slow
+  or busy machine, or a sound device with no room); not behind = more audio
+  came in than real time; ran dry = the microphone came later than the
+  cushion; ran empty = a timer tick later than the device's reserve.
+  DM1FL's 0.9.6 log (#167, Windows 10) hit the 1 s cap two seconds into
+  the first over with the mic arriving at real time; not reproduced.
+- **Why a LAN rig is sent slices at all.** The encoders emit a whole modem
+  frame at a time (RADE V1 120 ms, 700D 160 ms when this was found; RADE V2
+  40 ms, NORA and Mondrian 120 ms). Sent on as it came, that is a burst of
+  nine UDP packets every 120 ms, and the IC-705 and IC-9700 keyed on it
+  with **no modulation at all** while FT8, JS8 and TUNE worked on the same
+  link (2026-11-19; reproduced on the operator's IC-705). Every LAN path
+  that works sends 20 ms slices (1920 bytes at 48 kHz = 1364 + 556):
+  wfview's mic, our mic path (#72, coalesced), the packet modem
+  (`drainPacketLanTxBuffer`) and the voice modems. **A new TX source on
+  the LAN path must reach the rig as 20 ms slices**, never as whole
+  computed frames. **What the rig objected to is not known.** It was taken
+  for the burst, but the IC-705 made full power on a tone delivered as six
+  20 ms slices at once every 120 ms (keyed test, 2026-11-19): the timing
+  of the slices is not it. What is left is the shape of the packets, one
+  120 ms block cut into 1364-byte UDP packets against 20 ms blocks cut
+  1364 + 556; untested.
+- Tests: `tests/modemtxpacer_test.cpp` (via `tests/test_cpp_units.py`: on
+  time, jitter, late frames learned, bursts, the ceiling, the fill mode,
+  late ticks, the end of an over, the backlog cap, `msUntilSent`);
+  `tests/test_dv_lan_stream.py` (LAN mock that keeps the TX audio: NORA V2
+  overs with a steady microphone and one in 80 ms bursts reach a modelled
+  rig buffer whole and `wfweb --dv-file` locks once and lets go at the end;
+  0.9.8 failed the burst case; 250 ms bursts cost the first over a hole
+  and the second none);
+  `tests/dv_usb_bench.py --device "<loopback>"` by hand (macOS: BlackHole
+  2ch; a serial mock is the rig, MON hands the device's audio back, holes
+  are counted to the sample). **Run them after any change to the pacer or
+  to `modemTxQueue` / `modemTxDrain` / `modemTxStartUsb`.**
 - `tests/rade_lan_bench.py` (two-rig bench, by hand, Linux only: the
   virtual rig needs PulseAudio): a RADE V2 over with real speech as the mic,
   the modem signal whole at the other rig, the streamed callsign decoded.
@@ -1957,6 +2051,71 @@ The codec itself, and so `--dv-file` without `--receiver`, starts with
   pacer was the only change on the LAN path, the slider being the USB mod
   level, which a LAN rig does not use). The IC-9700 of the report is not
   confirmed.
+
+### A receiver that stays in sync, and the level readout (#187)
+- **The receivers tell a signal that has gone by the noise that follows
+  it.** With little or none they stay in sync, decoding nothing: after an
+  over that ended without its end-of-over signal NORA V2 held 3 s with the
+  noise 6 dB under the signal, 6 s at 30 dB, 8 s at 45 dB, 10 s at 60 dB and
+  19 s to for good in digital silence; RADE V2 with RADE2-RX 6.5 s; NORA V1,
+  Mondrian and RADE V2's original receiver 1.9 s (`wfweb --dv-file`,
+  2026-12-28). On the air that is a strong station whose over was cut, a
+  rig that mutes its receiver while it transmits, a squelch that closes:
+  "the demodulator sometimes remains permanently engaged" (the operator).
+- **`DvEngine::rx` lets go** (`codec->rxReset()`) of a signal whose audio
+  has been 30 dB under what it was while in sync (`lockedPower_`, a 1 s
+  average that follows a level sinking slowly), or digital silence, for
+  0.6 s (`kDropRatio`, `kDropMs`). Then every mode lets go 0.6 s after the
+  signal fell away (RADE V2's original receiver has no reset that ends its
+  sync and keeps its own 1.9 s; `dropped_` keeps the guard from resetting
+  it over and over). It does not act on a band: with the noise 20 dB under
+  the signal the receiver's own time applies, 0.3 s of lost audio inside an
+  over and a 25 dB fade of 2 s do not end it. In the engine, so standard
+  C++ and the same in the WebAssembly modules **once they are rebuilt**
+  (`rade.wasm`, `vocoder.wasm`; not done, no Emscripten on the machine this
+  was written on).
+- **The key going down or up resets the receiver** (`DvModem::keyed`, from
+  the `funcTransceiverStatus` cache update in `webserver.cpp`, so the rig's
+  own PTT counts; going down only a receiver in sync, since RADE2-RX takes
+  0.15 s to start afresh in the thread that is about to make our signal).
+  Standalone: `WfDvSession.keyDown` / `_rxAfresh` (100 ms after the unkey
+  delay, and after `abort`).
+- **Tests that judge an end of over must put a band's noise after it**, 20 dB
+  under the signal, never digital silence: the guard would let go of an over
+  that lost its end within 0.6 s and the test would not tell
+  (`with_band_noise` in `test_dv_lan_stream.py`, `device_noise.wav` in
+  `dv_usb_bench.py`).
+- **Readouts.** The indicator has `IN -23 dB` (`#freedvInEl`): the rms level
+  of the audio the decoder is given, dBFS over the last third of a second
+  (`DvEngine::rxInputDb`, the fifth argument of `DvModem::statsUpdate`,
+  `freedvInput` in the status and `freedvStatus`; Standalone computes it in
+  `WfDvSession.feedRx`, `input` in `dvStats`). Amber under -55 and over
+  -6 dBFS, `IN NONE` for no audio (`dvInputState()`, both forks). **The
+  decoders do not care about their input level**: NORA V2, RADE V2 and
+  Mondrian lock the same from -4 to -74 dBFS peak (RADE V2's station ID is
+  lost at -54 and under), so a low number is a pointer to the rig's audio
+  output level or the system's volume for its sound device, not a reason
+  for poor copy. The server log has, per over of ours, "digital voice over
+  - power meter peak P, ALC meter peak A, USB|LAN mod level N %"
+  (`dvOverEnded`, the meters' peaks between key-down and unkey), per lock
+  "locked, offset F Hz, input L dBFS", "let go of the signal: its audio
+  fell away" when the guard acted, and "USB RX audio lost - no read for
+  N ms (the device holds M ms)" when a block from the rig's codec came
+  later than the device's buffer holds or the device reports an error
+  (`readUsbAudio`; a receiver does not take a slip). `--dv-file rx` events
+  carry `inputDb`.
+- **The modem signal is written to the sound device and sent to a LAN rig
+  as the same samples**: peak -17.6 dBFS in every mode, rms -24.1 (RADE V2)
+  / -24.7 dBFS (loopback recordings). FT8's ALC loop starts at -12 dBFS and
+  rises to -6 until the ALC moves, at the same USB mod level; digital voice
+  has no loop. Whether -17.6 dBFS at 75 % makes full power on a USB IC-7300
+  has **not been measured**; the over's log line is how to find out.
+- Tests: `tests/test_dv_rx_guard.py` (every mode and both RADE V2 receivers
+  on files: cut over then silence / faint noise, a band, lost audio inside
+  an over, a fade), the session part of `dv_modem_sim.mjs` (`input`, the
+  resets at the key), the over's report in `test_dv_lan_stream.py`.
+  **Not proven**: on a rig, and the page's readout on the Server build in a
+  browser (seen on the Standalone virtual rig).
 
 ### Mod level in digital voice (#158)
 - RADE goes out at a fixed level (`DvMode::txGain`, applied in
@@ -2081,8 +2240,24 @@ role `report` / `report_wo`, SNR in whole dB / tenths). Server build only.
 - `setPTT` — radio TX on/off (CI-V command). The over begins and ends here (`beginOver` / `endOver`), NOT in enableMic
 - These are separate commands: mic stays enabled across PTT cycles
 
+### Digital voice gauges
+- In the indicator, Server page only so far (`resources/web-shared/dv-gauges.js`,
+  CSS at the end of `theme.css`; the Standalone session sends no voice or
+  over data yet). Listening: SNR and VOICE; sending: MIC (bar = level after
+  the levelling, number = what it adds) and TX (`OK` / `GAP` / `DROP` /
+  `NONE`, red for the rest of the over). `IN` shows only outside its good
+  range. Power and ALC stay on the main meter.
+- Status fields at 5 Hz: `freedvVoice` (decoded voice, dBFS, `LevelMeter` in
+  `onDvRxReady`) and `freedvTx` (`null` while listening, else `ms`, `mic`,
+  `heard`, `gain`, `clip`, `out`, `fault`; from `DvModem::micStats` and the
+  pacer's stats). An over is `dvOverMeters`, from the key to `dvOverEnded()`:
+  **every unkey path must reach that call**, else the page stays on MIC / TX.
+- VOICE goes amber under -36 dBFS (the other station's microphone), by the
+  loudest of 3 s and not before 1.5 s of signal. The SNR colours (3 / 8 dB)
+  are rough and the same for every mode. Tests: `tests/test_dv_gauges.py`.
+
 ### Web UI Indicator Bar
-- FreeDV indicator spans use stable IDs (`freedvSyncEl`, `freedvSnrEl`, `freedvCallsign`, `freedvFoEl`, `freedvNoIdWarn`)
+- FreeDV indicator spans use stable IDs (`freedvSyncEl`, `dvGaugeSnr`, `freedvCallsign`, `freedvFoEl`, `freedvNoIdWarn`)
 - The meters fast-path (`freedvRefreshStats`) updates individual spans by ID — do NOT use `nth-child` selectors
   (the callsign span shifts all positions when present/absent)
 

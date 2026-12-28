@@ -136,7 +136,8 @@ int usage()
             "usage: wfweb --dv-file <mode> tx|rx <in.wav> <out.wav>\n"
             "                [--call CALLSIGN] [--grid GRID] [--rate HZ] [--overs N]\n"
             "                [--receiver original|rade2rx[,...]] [--switch-every SECONDS]\n"
-            "                [--reset-at SECONDS]\n"
+            "                [--reset-at SECONDS] [--level on]\n"
+            "--level on is for tx: the microphone levelling the server uses.\n"
             "--receiver is for RADEV2 rx; with several names the receiver changes from\n"
             "one to the next while the file plays, every --switch-every seconds (5).\n"
             "modes: %s\n", qPrintable(Dv::ids().join(' ')));
@@ -158,6 +159,7 @@ int runDvFile(const QStringList &args)
     QStringList receivers;
     double switchEvery = 5.0;
     double resetAt = -1.0;
+    bool levelling = false;
     for (int i = 4; i + 1 < args.size(); i += 2) {
         if (args[i] == "--call") call = args[i + 1];
         else if (args[i] == "--grid") grid = args[i + 1];
@@ -166,6 +168,7 @@ int runDvFile(const QStringList &args)
         else if (args[i] == "--receiver") receivers = args[i + 1].split(',');
         else if (args[i] == "--switch-every") switchEvery = args[i + 1].toDouble();
         else if (args[i] == "--reset-at") resetAt = args[i + 1].toDouble();
+        else if (args[i] == "--level" && (args[i + 1] == "on" || args[i + 1] == "off")) levelling = args[i + 1] == "on";
         else return usage();
     }
     for (const QString &r : receivers)
@@ -209,10 +212,11 @@ int runDvFile(const QStringList &args)
     };
     QObject::connect(&modem, &DvModem::txReady, collect);
     QObject::connect(&modem, &DvModem::rxReady, collect);
-    QObject::connect(&modem, &DvModem::statsUpdate, [&](float snr, bool s, float off, int) {
+    QObject::connect(&modem, &DvModem::statsUpdate, [&](float snr, bool s, float off, int, float inputDb) {
         if (s != sync) {
             sync = s;
-            events.append(QJsonObject{{"t", now()}, {"event", s ? "lock" : "lost"}, {"offsetHz", off}});
+            events.append(QJsonObject{{"t", now()}, {"event", s ? "lock" : "lost"}, {"offsetHz", off},
+                                      {"inputDb", qRound(inputDb)}});
         }
         if (s) {
             snrSum += snr;
@@ -236,6 +240,7 @@ int runDvFile(const QStringList &args)
     });
 
     modem.setTxId(call, grid);
+    modem.setMicLevelling(levelling);
     if (!receivers.isEmpty()) modem.setReceiver(receivers.first());
     if (!modem.init(mode, rate)) {
         fprintf(stderr, "the %s modem did not start\n", qPrintable(mode));

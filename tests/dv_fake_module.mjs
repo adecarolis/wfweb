@@ -45,7 +45,7 @@ export default async function factory() {
 
     let open = false, over = false, rate = 0, tail = 0;
     let rxOut = [], txOut = [], last = rxOut;
-    let sync = false, mistune = 0, idPending = false, error = '';
+    let sync = false, mistune = 0, idPending = false, error = '', resets = 0;
     let call = '', receiver = 'original';
 
     function deliver(pending, out, cap) {
@@ -90,7 +90,7 @@ export default async function factory() {
             }
             return deliver(rxOut, out, cap);
         },
-        wfweb_dv_rx_reset() { rxOut.length = 0; sync = false; },
+        wfweb_dv_rx_reset() { rxOut.length = 0; sync = false; resets++; },
         wfweb_dv_rx_sync() { return sync ? 1 : 0; },
         wfweb_dv_rx_snr() { return 12.5; },
         wfweb_dv_rx_freq_offset() { return -3.25; },
@@ -126,6 +126,7 @@ export default async function factory() {
     M.fake = {
         get call() { return call; }, get receiver() { return receiver; }, get open() { return open; },
         get weightsBytes() { return weightsBytes; },
+        get resets() { return resets; },
         get files() { return Object.keys(files); },
     };
     globalThis.__dvFakeModule = M;

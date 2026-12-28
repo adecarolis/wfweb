@@ -42,6 +42,10 @@ public slots:
     void processRx(audioPacket audio);
     // What the receiver heard is unrelated to what comes next.
     void resetRx();
+    // The rig's key went down or up.  What the receiver hears while we
+    // transmit is not the band: a signal it was following when the key went
+    // down is dropped, and it starts afresh when the key is up again.
+    void keyed(bool down);
 
     // An over.  Microphone audio is encoded only between beginOver (the key
     // goes down) and endOver (it is about to go up); endOver sends the
@@ -52,6 +56,11 @@ public slots:
     // The key went up without us (TX inhibit, the keying browser vanished):
     // the over is finished and there is no air time left for a tail.
     void abortOver();
+
+    // The microphone brought to one level ahead of the encoder, off unless
+    // asked for; and another microphone, whose level is not known yet.
+    void setMicLevelling(bool on);
+    void forgetMicLevel();
 
     // The station ID sent with every over, kept across init().
     void setTxId(const QString &call, const QString &grid);
@@ -65,8 +74,13 @@ public slots:
 signals:
     void rxReady(audioPacket audio);
     void txReady(audioPacket audio);
-    void statsUpdate(float snr, bool sync, float freqOffset, int mistune);
+    // inputDb: the level of the audio the receiver is given, dBFS.
+    void statsUpdate(float snr, bool sync, float freqOffset, int mistune, float inputDb);
     void rxCallsign(const QString &call, const QString &grid);
+    // The microphone during an over, ten times a second: its level now and
+    // the loudest since the key went down (dBFS), what the levelling adds
+    // (dB), and whether it is cut flat at full scale.
+    void micStats(float level, float loudest, float gain, bool clipping);
     // Whether this mode can carry the station ID it was given.  false: the
     // overs go out without one.
     void txIdStatus(bool sent);
@@ -86,6 +100,8 @@ private:
     std::atomic<int> tailMs_{0};
     std::vector<int16_t> scratch_;
     bool lastSync_ = false;
+    int dropResets_ = 0;
+    int micSamples_ = 0;            // since the last micStats
 };
 
 #endif // DVMODEM_H

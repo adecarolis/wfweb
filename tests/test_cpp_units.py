@@ -29,6 +29,11 @@ UNITS = {
     # Shared Station access control: password hashing, accounts, setup code,
     # lockout, sessions, API tokens, audit log.
     "access": ["src/access.cpp"],
+    # Digital voice modem audio paced to the rig: cushion, late frames,
+    # late timer ticks, the end of the over, the unkey's wait.
+    "modemtxpacer": ["src/modemtxpacer.cpp"],
+    # The microphone brought to one level ahead of a digital voice encoder.
+    "miclevel": [],
 }
 
 # Qt modules beyond Qt5Core a unit needs.

@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 #include "dvcodec.h"
+#include "levelmeter.h"
+#include "miclevel.h"
 
 typedef struct SpeexResamplerState_ SpeexResamplerState;
 
@@ -57,6 +59,13 @@ public:
     void rxReset();
     DvRxStatus rxStatus() const;
     bool takeRxId(std::string *call, std::string *grid);
+    // The level of the audio the receiver is given, dBFS (rms over the last
+    // third of a second; -120: none).  A decoder does not care how loud its
+    // input is, a person looking for a fault does.
+    float rxInputDb() const;
+    // Times the receiver was reset because the signal it followed fell away
+    // (see rx()).
+    int rxDropResets() const { return dropResets_; }
 
     // An over.  The microphone is encoded only between txBegin (the key
     // goes down) and txEnd (it is about to go up).  txEnd appends the
@@ -69,6 +78,17 @@ public:
     // The key went up without us: no end-of-over signal.
     void txAbort();
 
+    // The microphone brought to one level ahead of the encoder (MicLevel),
+    // off unless asked for: what is compared with a reference transmitter
+    // must reach the encoder as it is.  Kept across init().
+    void setMicLevelling(bool on) { levelling_ = on; }
+    bool micLevelling() const { return levelling_; }
+    const MicLevel &micLevel() const { return micLevel_; }
+    // The microphone as it comes in, in the over that is on.
+    const LevelMeter &micMeter() const { return micMeter_; }
+    // Another microphone, or the same one switched on again.
+    void forgetMicLevel() { micLevel_.reset(); }
+
 private:
     void destroyResamplers();
     void resample(SpeexResamplerState *st, const int16_t *in, int count,
@@ -78,6 +98,9 @@ private:
     int radioRate_ = 0;
     bool overActive_ = false;
     bool idSent_ = false;
+    bool levelling_ = false;
+    MicLevel micLevel_;
+    LevelMeter micMeter_;
     std::string txCall_;
     std::string txGrid_;
     std::string receiver_ = Dv::kReceiverOriginal;
@@ -86,6 +109,12 @@ private:
     SpeexResamplerState *rxFromSpeech_ = nullptr;   // speech rate -> rig rate
     SpeexResamplerState *txToSpeech_ = nullptr;     // rig rate -> speech rate
     SpeexResamplerState *txFromModem_ = nullptr;    // modem rate -> rig rate
+
+    double rxPower_ = 0;        // smoothed power of the input, int16 units squared
+    double lockedPower_ = 0;    // the same while in sync, collapses left out
+    double quietMs_ = 0;        // how long the input has been collapsed, in sync
+    int dropResets_ = 0;
+    bool dropped_ = false;      // reset for this, and the codec is still in sync
 
     std::vector<int16_t> atCodecRate_;      // input resampled for the codec
     std::vector<int16_t> fromCodec_;        // what the codec produced

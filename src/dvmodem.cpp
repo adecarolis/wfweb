@@ -118,12 +118,18 @@ void DvModem::processRx(audioPacket audio)
 
     // -5 dB when there is no signal to measure, as the meter always showed.
     const DvRxStatus st = engine_.rxStatus();
-    emit statsUpdate(st.sync ? st.snrDb : -5.0f, st.sync, st.freqOffsetHz, st.mistune);
+    const float inputDb = engine_.rxInputDb();
+    emit statsUpdate(st.sync ? st.snrDb : -5.0f, st.sync, st.freqOffsetHz, st.mistune, inputDb);
     if (st.sync != lastSync_) {
         lastSync_ = st.sync;
-        qInfo().noquote() << "DV:" << mode_ << (st.sync ? "locked," : "lost the signal")
-                          << (st.sync ? QStringLiteral("offset %1 Hz").arg(st.freqOffsetHz, 0, 'f', 1)
-                                      : QString());
+        const bool dropped = engine_.rxDropResets() != dropResets_;
+        dropResets_ = engine_.rxDropResets();
+        qInfo().noquote() << "DV:" << mode_
+                          << (st.sync ? QStringLiteral("locked, offset %1 Hz, input %2 dBFS")
+                                            .arg(st.freqOffsetHz, 0, 'f', 1).arg(inputDb, 0, 'f', 0)
+                                      : dropped ? QStringLiteral("let go of the signal: its audio fell away, input %1 dBFS")
+                                                      .arg(inputDb, 0, 'f', 0)
+                                                : QStringLiteral("lost the signal"));
     }
 
     std::string call, grid;
@@ -137,6 +143,26 @@ void DvModem::processRx(audioPacket audio)
 void DvModem::resetRx()
 {
     engine_.rxReset();
+}
+
+void DvModem::keyed(bool down)
+{
+    if (!engine_.isOpen()) return;
+    // Going down, only a receiver in sync: starting RADE V2's second
+    // receiver afresh takes 0.15 s of the thread that is about to make our
+    // signal.
+    if (down && !engine_.rxStatus().sync) return;
+    engine_.rxReset();
+}
+
+void DvModem::setMicLevelling(bool on)
+{
+    engine_.setMicLevelling(on);
+}
+
+void DvModem::forgetMicLevel()
+{
+    engine_.forgetMicLevel();
 }
 
 void DvModem::beginOver()
@@ -173,10 +199,25 @@ void DvModem::processTx(audioPacket audio)
     engine_.tx(reinterpret_cast<const int16_t *>(audio.data.constData()),
                audio.data.size() / (int)sizeof(int16_t), scratch_);
     emitTx(audio.seq);
+
+    micSamples_ += audio.data.size() / (int)sizeof(int16_t);
+    if (micSamples_ >= engine_.radioRate() / 10) {
+        micSamples_ = 0;
+        const LevelMeter &m = engine_.micMeter();
+        emit micStats(m.levelDb(), m.loudestDb(),
+                      engine_.micLevelling() ? (float)engine_.micLevel().gainDb() : 0.0f, m.clipping());
+    }
 }
 
 void DvModem::endOver()
 {
+    if (engine_.overActive() && engine_.micLevelling()) {
+        const MicLevel &mic = engine_.micLevel();
+        qInfo().noquote() << "DV:" << mode_
+                          << (mic.known() ? QStringLiteral("microphone: speech at %1 dBFS, levelled by %2 dB")
+                                                .arg(mic.levelDb(), 0, 'f', 0).arg(mic.gainDb(), 0, 'f', 0)
+                                          : QStringLiteral("microphone: no speech heard in this over"));
+    }
     scratch_.clear();
     tailMs_.store(engine_.txEnd(scratch_));
     emitTx(0);
