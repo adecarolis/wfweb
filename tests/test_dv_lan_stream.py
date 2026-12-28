@@ -42,6 +42,8 @@ RATE = 48000
 FRAME = 128             # samples per mic frame, as the page's worklet sends
 AUDIO_HEADER = 0x18
 OVER_S = 6.0
+LEAD_S = 0.7                # the microphone before the first key
+KEY_PHASE_S = 0.05          # the key goes down this far into a burst cycle
 RIG_BUFFER_S = 0.150    # what the rig holds before it plays (our TX latency setting)
 
 
@@ -146,7 +148,14 @@ def run_overs(proc, port, mode, overs, burst_ms):
         time.sleep(1.5)
         ws.send(json.dumps({"cmd": "enableMic", "value": True, "device": "test"}))
 
+        # The key goes down early in the half second the bursts come in, so
+        # that the encoder's first frame (120 ms of microphone) is on time.
+        # Left to chance that frame was often a held one itself: the pacer's
+        # clock then started late, and no later burst was late against it.
         start = time.monotonic()
+        if burst_ms:
+            start = math.ceil((start + LEAD_S) * 2) / 2 + KEY_PHASE_S - LEAD_S
+            time.sleep(max(0.0, start - time.monotonic()))
         seq = 0
 
         def stream(seconds):
@@ -168,7 +177,7 @@ def run_overs(proc, port, mode, overs, burst_ms):
                 if d > 0:
                     time.sleep(d)
 
-        stream(0.7)
+        stream(LEAD_S)
         for _ in range(overs):
             ws.send(json.dumps({"cmd": "setPTT", "value": True}))
             stream(OVER_S)
