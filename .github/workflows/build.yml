@@ -632,11 +632,6 @@ jobs:
           /opt/homebrew/opt/qt@5/bin/qmake wfweb.pro
           make -j$(sysctl -n hw.ncpu)
 
-      - name: Run tests
-        run: |
-          pip3 install --break-system-packages pytest requests websockets
-          python3 -m pytest tests/ -v
-
       - name: Package zip
         run: |
           # Bundles Qt, OpenSSL, portaudio and opus so the zip runs
@@ -647,6 +642,24 @@ jobs:
           # -y keeps the Qt frameworks' symlinks; following them breaks the
           # bundle's signature.
           zip -ry "wfweb_${{ needs.meta.outputs.pkg_version }}-macos-arm64.zip" wfweb-macos-arm64
+
+      # What can go wrong on a Mac and nowhere else, tried on the copy that is
+      # shipped: it starts and is the right version, the modems compute the
+      # same (clang, arm64), a serial rig and a LAN rig answer, the page is
+      # served through the macOS TLS proxy.  The rest of the suite is the same
+      # code as on Linux and runs there; on this shared runner its timing
+      # tests failed releases with nothing wrong in wfweb.  No test that
+      # depends on exact timing belongs here.
+      - name: Test the package
+        env:
+          WFWEB_BIN: ${{ github.workspace }}/wfweb-macos-arm64/wfweb
+        run: |
+          pip3 install --break-system-packages pytest requests websockets
+          "$WFWEB_BIN" --version | tee version.txt
+          grep -F "wfweb version: ${{ needs.meta.outputs.pkg_version }} " version.txt
+          python3 -m pytest -v tests/test_packet.py tests/test_dv_interop.py \
+            tests/test_dv_vocoder_interop.py tests/test_usb.py tests/test_connection.py \
+            tests/test_frequency.py tests/test_access_forwarded.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

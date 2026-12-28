@@ -27,7 +27,8 @@ from mock_serial_radio import SerialMockRadio
 # ---------------------------------------------------------------------------
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-WFWEB_BIN = PROJECT_ROOT / "wfweb"
+# The build tree's binary, or another copy: the macOS job tests its package.
+WFWEB_BIN = Path(os.environ.get("WFWEB_BIN") or PROJECT_ROOT / "wfweb")
 
 # No server a test starts may reach a live spotting map (the FreeDV Reporter,
 # hamdv.rfcake.com): a test station there is on show to everybody.  Port 9

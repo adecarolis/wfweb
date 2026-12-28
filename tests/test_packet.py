@@ -14,11 +14,10 @@ self-test path — the checks below guard that regression explicitly.
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 
 import pytest
 
-WFWEB_BIN = Path(__file__).resolve().parent.parent / "wfweb"
+from conftest import WFWEB_BIN
 
 SELF_TEST_MODES = (300, 1200, 9600)
 
