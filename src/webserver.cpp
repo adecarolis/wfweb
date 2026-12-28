@@ -59,8 +59,11 @@ static constexpr int MODEM_LAN_CATCHUP_SLICES = 6;
 // than the device has room for.
 static constexpr int MODEM_USB_CATCHUP_SLICES = 12;
 // Silence in the sound device as an over starts, at least: what a late
-// timer tick may take before the device runs out (modemTxPrimeUsb).
-static constexpr int MODEM_USB_PREFILL_MS = 50;
+// timer tick may take before the device runs out (modemTxPrimeUsb).  At
+// 50 ms two of the first nine overs on the air had a tick of 86 and 269 ms
+// that emptied it, and the station listening lost the rest of the over
+// (2026-12-28).
+static constexpr int MODEM_USB_PREFILL_MS = 150;
 #ifdef Q_OS_MACOS
 // Qt's CoreAudio output has an 8192 byte buffer unless told otherwise, 85 ms
 // of mono audio, and keeps the size it was first opened with.  A device
@@ -2615,6 +2618,7 @@ void webServer::onWsDisconnected()
             usbTxReset();
             modemTxReset();
             modemTxPacer.forgetCushion();
+            if (dvModem) QMetaObject::invokeMethod(dvModem, "forgetMicLevel", Qt::QueuedConnection);
             // Restore DATA MOD OFF if this client had mic active
             if (dataOffModSaved && queue) {
                 queue->addUnique(priorityImmediate, queueItem(funcDATAOffMod, QVariant::fromValue<rigInput>(savedDataOffMod), false, 0));
@@ -3256,23 +3260,28 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
                 // signal is out leaves the other station in sync on noise
                 // for seconds (NORA V2: 4.6 to 6 s).
                 modemTxPacer.overEnds();
-                const int unkeyMs = modemTxUnkeyMs(tailMs);
                 pttClient = nullptr;   // the key is on its way up: nobody's to release any more
-                qInfo() << "Web: digital voice end-of-over queued (" << tailMs << "ms ), unkey in" << unkeyMs << "ms";
                 const int keyDowns = modemTxKeyDowns;
-                QTimer::singleShot(unkeyMs, this, [this, keyDowns]() {
-                    queue->add(priorityImmediate, queueItem(funcTransceiverStatus, QVariant::fromValue<bool>(false), false, uchar(0)));
-                    queue->del(funcALCMeter, 0);
-                    releaseCompressorHold();
-                    qInfo() << "Web: digital voice delayed unkey sent";
-                    dvOverEnded();
-                    // The over is out: what the pacer still holds is not
-                    // sent by an unkeyed rig, and the next over starts a
-                    // cushion behind like the first (#167).  Not if the
-                    // operator keyed again meanwhile.
-                    if (keyDowns == modemTxKeyDowns)
-                        modemTxReset();
-                });
+                // Reckoned once the pacer has it all: the last voice frames
+                // and the end-of-over signal were posted to this thread
+                // before endOver() returned and are ahead of this call.
+                QMetaObject::invokeMethod(this, [this, keyDowns, tailMs]() {
+                    const int unkeyMs = modemTxUnkeyMs();
+                    qInfo() << "Web: digital voice end-of-over queued (" << tailMs << "ms ), unkey in" << unkeyMs << "ms";
+                    QTimer::singleShot(unkeyMs, this, [this, keyDowns]() {
+                        queue->add(priorityImmediate, queueItem(funcTransceiverStatus, QVariant::fromValue<bool>(false), false, uchar(0)));
+                        queue->del(funcALCMeter, 0);
+                        releaseCompressorHold();
+                        qInfo() << "Web: digital voice delayed unkey sent";
+                        dvOverEnded();
+                        // The over is out: what the pacer still holds is not
+                        // sent by an unkeyed rig, and the next over starts a
+                        // cushion behind like the first (#167).  Not if the
+                        // operator keyed again meanwhile.
+                        if (keyDowns == modemTxKeyDowns)
+                            modemTxReset();
+                    });
+                }, Qt::QueuedConnection);
                 return;
             }
         }
@@ -3718,6 +3727,7 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
             freedvTxActive = false;
             modemTxReset();
             modemTxPacer.forgetCushion();
+            if (dvModem) QMetaObject::invokeMethod(dvModem, "forgetMicLevel", Qt::QueuedConnection);
             txAudioActive = false;
             micLanTxBuffer.clear();
             usbTxReset();
@@ -6997,6 +7007,7 @@ void webServer::createDvModem()
     connect(dvModem, &DvModem::initFailed, this, &webServer::onDvInitFailed);
     connect(dvThread, &QThread::finished, dvModem, &QObject::deleteLater);
     dvModem->setReceiver(dvReceiver_);      // its thread has not started yet
+    dvModem->setMicLevelling(true);
 
     dvThread->start();
 }
@@ -7471,7 +7482,7 @@ void webServer::modemTxReset()
 //
 // The pacer writes by the wall clock; the device takes what it plays a
 // period at a time, and holds a reserve of silence so that neither its
-// period nor a timer tick that comes late empties it: two periods, 50 ms at
+// period nor a timer tick that comes late empties it: two periods, 150 ms at
 // least.  The period is the device's own: 10 or 20 ms on most, 43 ms on a
 // Mac's loopback device (2026-12-28; see MODEM_USB_MAC_BUFFER_MS).
 //
@@ -7522,7 +7533,7 @@ int webServer::modemTxUsbPeriodBytes() const
     return bytes;
 }
 
-// The device's reserve of silence: two of its periods, 50 ms at least, and
+// The device's reserve of silence: two of its periods, 150 ms at least, and
 // no more than two thirds of the room it has.  Returns the ms written.
 int webServer::modemTxPrimeUsb()
 {
@@ -7665,12 +7676,12 @@ void webServer::modemTxDrain()
     if (!modemTxPacer.running()) modemTxTimer->stop();
 }
 
-// From now until the end-of-over signal, tailMs long and on its way to the
-// pacer, has left the rig.
-int webServer::modemTxUnkeyMs(int tailMs)
+// From now until what the pacer holds, the end-of-over signal last, has
+// left the rig.
+int webServer::modemTxUnkeyMs()
 {
     const qint64 now = modemTxClock.isValid() ? modemTxClock.elapsed() : 0;
-    int ms = modemTxPacer.msUntilSent(now, tailMs);
+    int ms = modemTxPacer.msUntilSent(now, 0);
     if (modemTxToUsb()) {
         // Behind what the device holds: the prefill, more after late ticks
         // were made up for.  Then the codec and the rig's own audio path.

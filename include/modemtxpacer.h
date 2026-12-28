@@ -39,7 +39,7 @@ class ModemTxPacer
 public:
     static constexpr int kCushionMs = 150;      // behind the encoder at first
     static constexpr int kMaxCushionMs = 400;   // and at most
-    static constexpr int kMaxPendingMs = 1000;  // audio held; past it the oldest goes
+    static constexpr int kMaxPendingMs = 1000;  // audio held; past it the oldest goes, until the key is up
     static constexpr int kLateMaxMs = 500;      // a pause longer than this is not a late frame
     static constexpr int kMarginMs = 20;        // added to what a late frame needed
     static constexpr int kFrameMaxMs = 120;     // ... or one encoder frame, this at most

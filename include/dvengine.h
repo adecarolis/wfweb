@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "dvcodec.h"
+#include "miclevel.h"
 
 typedef struct SpeexResamplerState_ SpeexResamplerState;
 
@@ -76,6 +77,15 @@ public:
     // The key went up without us: no end-of-over signal.
     void txAbort();
 
+    // The microphone brought to one level ahead of the encoder (MicLevel),
+    // off unless asked for: what is compared with a reference transmitter
+    // must reach the encoder as it is.  Kept across init().
+    void setMicLevelling(bool on) { levelling_ = on; }
+    bool micLevelling() const { return levelling_; }
+    const MicLevel &micLevel() const { return micLevel_; }
+    // Another microphone, or the same one switched on again.
+    void forgetMicLevel() { micLevel_.reset(); }
+
 private:
     void destroyResamplers();
     void resample(SpeexResamplerState *st, const int16_t *in, int count,
@@ -85,6 +95,8 @@ private:
     int radioRate_ = 0;
     bool overActive_ = false;
     bool idSent_ = false;
+    bool levelling_ = false;
+    MicLevel micLevel_;
     std::string txCall_;
     std::string txGrid_;
     std::string receiver_ = Dv::kReceiverOriginal;

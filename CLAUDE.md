@@ -1651,6 +1651,16 @@ changed.
   hold, the mod-level hold, the exclusion with packet. The modem's audio
   goes to the rig through one pacer for both sinks (`ModemTxPacer`, see
   "Modem audio is paced" below).
+- **Microphone levelling** (`MicLevel`, `include/miclevel.h`, in
+  `DvEngine::tx` at the speech rate): these modes send the loudness as data,
+  so a MacBook's raw microphone peaking at -36 dBFS came out of the other
+  receiver at -36 while the modem signal was at full level (IC-7300 / IC-705,
+  mics swapped to prove it, 2026-12-28). Loud speech is brought to -22 dBFS
+  rms (-12 to +40 dB), held through pauses and from over to over, forgotten
+  at mic off. Off in the engine unless `setMicLevelling(true)`: the server's
+  modem has it on, `--dv-file` only with `--level on` (the interop tests
+  compare levels). **Standalone does not have it**: the shim exports nothing
+  for it. `tests/miclevel_test.cpp`.
 - **Rig audio below 16 kHz** gives the encoder speech limited to less than
   it was trained on; at 8 kHz receivers report ends of over that are not
   there, with the reference transmitter as much as with ours (2026-12-25).
@@ -1949,7 +1959,10 @@ The codec itself, and so `--dv-file` without `--receiver`, starts with
   overs, 150 -> 195 -> 235 ms), up to 400 ms, for
   as long as the mic session lasts (`forgetCushion()` at mic off); audio
   that comes in a burst with the frame that restarts it counts as cushion;
-  past 1 s of backlog the oldest audio is dropped. `overBegins()` /
+  past 1 s of backlog the oldest audio is dropped, **never after
+  `overEnds()`**: a cushion grown to 343 ms + NORA V2's 623 ms tail passed
+  the cap at every release, lost 610 ms and left the other station in sync
+  for 5 s (on the air, 2026-12-28). `overBegins()` /
   `overEnds()` (in `setPTT`) tell it the over, so running dry after the key
   is up is not a hole. To a LAN rig it stops when dry; to a sound device
   (`fill`) it writes silence while it holds or is dry.
@@ -1973,7 +1986,7 @@ The codec itself, and so `--dv-file` without `--receiver`, starts with
 - **The sound device runs for an over** (`modemTxStartUsb` at its first
   frame, `modemTxReleaseUsb` from `modemTxReset` at the unkey: `reset()`,
   not a draining `stop()`, and the mic path's pre-buffer re-armed). It is
-  given a reserve of silence of **two of its own periods**, 50 ms at least,
+  given a reserve of silence of **two of its own periods**, 150 ms at least (50 ran empty on the air),
   two thirds of its buffer at most (`modemTxPrimeUsb`). **macOS only**
   (`#ifdef Q_OS_MACOS`, `MODEM_USB_MAC_BUFFER_MS`): the output is asked for
   a 200 ms buffer where the `QAudioOutput` is created. Qt 5's CoreAudio

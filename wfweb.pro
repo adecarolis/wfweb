@@ -275,7 +275,7 @@ HEADERS += resources/rade-text/pipeline/rade_text.h
 # Digital voice: the mode table, the modem that hosts a mode's codec, and the
 # codecs.
 SOURCES += src/dvmodes.cpp src/dvmodem.cpp src/dvengine.cpp src/dvcodecs.cpp src/radev2codec.cpp src/dvfile.cpp src/modemtxpacer.cpp
-HEADERS += include/dvmodes.h include/dvmodem.h include/dvengine.h include/dvcodec.h include/dvfile.h include/modemtxpacer.h
+HEADERS += include/dvmodes.h include/dvmodem.h include/dvengine.h include/dvcodec.h include/miclevel.h include/dvfile.h include/modemtxpacer.h
 message("RADE V2 enabled ($$RADE_DIR)")
 
 # RADE2-RX (N4IP; BSD-2-Clause, code and weights): the second receiver for

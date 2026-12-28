@@ -88,8 +88,13 @@ int ModemTxPacer::push(const QByteArray &pcm, qint64 nowMs)
 
     // A microphone that stalled and then caught up leaves its backlog here
     // for good, the way out being real time.  Past a second the oldest goes.
+    // Not once the key is up: what comes then is the end of the over, it is
+    // no longer than the end-of-over signal, and a slip there costs the
+    // receiver that signal.  A cushion grown to 343 ms, a voice frame and
+    // NORA V2's 623 ms were 1073 ms: every over lost 610 ms as the key was
+    // released, and the other station stayed in sync for 5 s (2026-12-28).
     int dropped = 0;
-    if (pendingMs() > kMaxPendingMs) {
+    if (!ending_ && pendingMs() > kMaxPendingMs) {
         const int keep = int((qint64)(cushionMs_ + 120) * sliceBytes_ / sliceMs_) & ~1;
         const int before = pendingMs();
         buf_.remove(0, buf_.size() - keep);

@@ -250,6 +250,32 @@ int main()
         require(p.stats().droppedMs == dropped, "backlog: counted");
     }
 
+    // --- a grown cushion and a long end-of-over signal: past a second, and nothing may go ---
+    // On the air (IC-7300, NORA V2, 2026-12-28): 343 ms of cushion, the last
+    // voice frame and a 623 ms tail made 1073 ms, and every over lost 610 ms
+    // of its end as the key was released.
+    {
+        ModemTxPacer p;
+        p.configure(slice10, 10, true);
+        Over late{p};
+        late.maxSlices = 12;
+        late.run(0, 30, 120, [](int k) { return k == 10 ? 450 : 0; });
+        require(p.cushionMs() > 340, "long tail: the cushion has grown");
+        p.reset();
+        p.overBegins();
+        Over o{p};
+        o.maxSlices = 12;
+        o.run(0, 20, 120, [](int) { return 0; }, -120);
+        p.overEnds();
+        const qint64 t0 = o.now;
+        require(p.push(counted(623, &o.next), t0) == 0, "long tail: nothing is dropped as the key is released");
+        require(p.pendingMs() > ModemTxPacer::kMaxPendingMs, "long tail: more than a second is held");
+        const int est = p.msUntilSent(t0, 0);
+        for (qint64 now = t0; now < t0 + 3000; now += 10) o.sink.got(p.take(now, 12), now);
+        require(o.sink.whole(o.next - 1) && o.sink.holes == 0, "long tail: the over goes out whole");
+        require(est >= o.sink.lastAudioAt - t0, "long tail: the unkey waits for all of it");
+    }
+
     // --- the last slice of what the encoder gave may be short ---
     {
         ModemTxPacer p;

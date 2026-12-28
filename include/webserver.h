@@ -887,7 +887,7 @@ private:
     int lanTxChunkBytes() const;    // 20 ms of mono PCM at the rig rate
     void modemTxQueue(const QByteArray &pcm);
     void modemTxReset();
-    int modemTxUnkeyMs(int tailMs); // from now until the end of the over has left the rig
+    int modemTxUnkeyMs(); // from now until the end of the over has left the rig
 
     // Spot reporters
     FreeDVReporter *freedvReporter = nullptr;

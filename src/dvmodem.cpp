@@ -155,6 +155,16 @@ void DvModem::keyed(bool down)
     engine_.rxReset();
 }
 
+void DvModem::setMicLevelling(bool on)
+{
+    engine_.setMicLevelling(on);
+}
+
+void DvModem::forgetMicLevel()
+{
+    engine_.forgetMicLevel();
+}
+
 void DvModem::beginOver()
 {
     engine_.txBegin();
@@ -193,6 +203,13 @@ void DvModem::processTx(audioPacket audio)
 
 void DvModem::endOver()
 {
+    if (engine_.overActive() && engine_.micLevelling()) {
+        const MicLevel &mic = engine_.micLevel();
+        qInfo().noquote() << "DV:" << mode_
+                          << (mic.known() ? QStringLiteral("microphone: speech at %1 dBFS, levelled by %2 dB")
+                                                .arg(mic.levelDb(), 0, 'f', 0).arg(mic.gainDb(), 0, 'f', 0)
+                                          : QStringLiteral("microphone: no speech heard in this over"));
+    }
     scratch_.clear();
     tailMs_.store(engine_.txEnd(scratch_));
     emitTx(0);

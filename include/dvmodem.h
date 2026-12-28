@@ -57,6 +57,11 @@ public slots:
     // the over is finished and there is no air time left for a tail.
     void abortOver();
 
+    // The microphone brought to one level ahead of the encoder, off unless
+    // asked for; and another microphone, whose level is not known yet.
+    void setMicLevelling(bool on);
+    void forgetMicLevel();
+
     // The station ID sent with every over, kept across init().
     void setTxId(const QString &call, const QString &grid);
 

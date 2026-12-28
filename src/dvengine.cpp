@@ -59,6 +59,7 @@ bool DvEngine::init(const std::string &mode, int radioRate, std::string *error)
         txToSpeech_ = wf_resampler_init(1, radioRate_, speech, quality, &err);
     }
     overActive_ = false;
+    micLevel_.setRate(codec_->speechRate());
     idSent_ = codec_->setTxId(txCall_, txGrid_);
     return true;
 }
@@ -238,6 +239,7 @@ void DvEngine::tx(const int16_t *mic, int count, std::vector<int16_t> &modem)
     if (!codec_ || !overActive_ || count <= 0) return;
     atCodecRate_.clear();
     resample(txToSpeech_, mic, count, radioRate_, codec_->speechRate(), atCodecRate_);
+    if (levelling_) micLevel_.process(atCodecRate_.data(), (int)atCodecRate_.size());
     fromCodec_.clear();
     codec_->tx(atCodecRate_.data(), (int)atCodecRate_.size(), fromCodec_);
     resample(txFromModem_, fromCodec_.data(), (int)fromCodec_.size(),
