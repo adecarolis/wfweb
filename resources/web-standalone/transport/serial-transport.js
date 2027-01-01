@@ -1161,27 +1161,29 @@
             this._txAudio.initPromise = (async function () {
                 var ctx = new AudioContext({ sampleRate: 48000 });
 
-                // Pick the rig USB audio output device. Use a saved id if
-                // available; otherwise look for a label that matches the
-                // rig family. The user must have already granted audio
-                // permission via RX audio for labels to be readable.
+                // The rig's USB audio output: the one on the same device
+                // (groupId) as the input we receive from, else the first
+                // with a rig's label. Looked up every time, never from a
+                // saved id: the id of another rig's codec, or of this one
+                // before it moved to another USB port, made setSinkId fail
+                // and the TX audio came out of the computer's speaker.
+                // Labels are readable once RX audio has its permission.
                 var deviceId = null;
-                try { deviceId = localStorage.getItem('directTxAudioId'); } catch (e) { /* ignore */ }
-                if (!deviceId) {
-                    try {
-                        var devices = await navigator.mediaDevices.enumerateDevices();
-                        for (var i = 0; i < devices.length; i++) {
-                            var d = devices[i];
-                            if (d.kind === 'audiooutput' && RIG_AUDIO_PATTERN.test(d.label)) {
-                                deviceId = d.deviceId;
-                                console.log('SerialRigTransport: using TX audio device:', d.label);
-                                try { localStorage.setItem('directTxAudioId', deviceId); } catch (e) { /* ignore */ }
-                                break;
-                            }
-                        }
-                    } catch (e) {
-                        console.warn('Could not enumerate audio devices for TX:', e);
+                try {
+                    var outputs = (await navigator.mediaDevices.enumerateDevices()).filter(function (d) {
+                        return d.kind === 'audiooutput' && RIG_AUDIO_PATTERN.test(d.label);
+                    });
+                    var rxTrack = self._rxAudio.stream && self._rxAudio.stream.getAudioTracks()[0];
+                    var rxGroup = rxTrack && rxTrack.getSettings().groupId;
+                    var out = outputs.find(function (d) { return rxGroup && d.groupId === rxGroup; }) || outputs[0];
+                    if (out) {
+                        deviceId = out.deviceId;
+                        console.log('SerialRigTransport: using TX audio device:', out.label);
+                    } else {
+                        console.warn('SerialRigTransport: no rig audio output found, TX audio goes to the default output');
                     }
+                } catch (e) {
+                    console.warn('Could not enumerate audio devices for TX:', e);
                 }
                 self._txAudio.deviceId = deviceId;
 
