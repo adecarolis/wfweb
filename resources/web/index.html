@@ -3138,7 +3138,7 @@ body.ui-locked .softBtn:not(.ptt-btn):not(.key-btn) { opacity: 0.4; }
             <div class="digi-settings-field" style="margin-top:6px">
                 <label style="display:flex;align-items:center;gap:6px;color:#8cf;font-size:12px;cursor:pointer">
                     <input type="checkbox" id="digiHamdvReporterEnable">
-                    <span>hamdv.rfcake.com map (Mondrian, NORA)</span>
+                    <span>hamdv.rfcake.com map (Mondrian, NORA, PACE)</span>
                 </label>
                 <span id="digiHamdvReporterStatus" style="font-size:10px;color:#556;margin-left:8px"></span>
                 <div style="font-size:10px;color:#778;margin:2px 0 0 22px">A public map: it shows your callsign, locator and frequency, and the stations you hear.</div>
@@ -3585,7 +3585,7 @@ var freedvMistune = 0;         // +1 / -1: a signal is there, too high / too low
 var freedvIdSent = true;       // false: our callsign does not fit the mode's station ID
 var reporterEnabled = false;
 var reporterState = '';
-var hamdvReporterEnabled = false;   // hamdv.rfcake.com, the map of Mondrian and NORA stations
+var hamdvReporterEnabled = false;   // hamdv.rfcake.com, the map of Mondrian, NORA and PACE stations
 var hamdvReporterState = '';
 var radeRxCallsign = '';      // station the DV receiver is hearing
 var radeRxGrid = '';
@@ -12539,7 +12539,7 @@ function updateHamdvReporterStatus(msg) {
     var st = document.getElementById('digiHamdvReporterStatus');
     if (cb && msg.enabled !== undefined) cb.checked = msg.enabled;
     if (st && msg.state !== undefined) {
-        st.textContent = msg.state === 'waiting' ? 'waiting for Mondrian or NORA'
+        st.textContent = msg.state === 'waiting' ? 'waiting for Mondrian, NORA or PACE'
                        : msg.refused ? 'not on the map: ' + msg.refused : msg.state;
         st.style.color = reporterStateColor(msg.refused ? 'error' : msg.state);
     }

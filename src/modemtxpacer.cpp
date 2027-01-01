@@ -15,6 +15,7 @@ void ModemTxPacer::reset()
     running_ = false;
     dry_ = false;
     ending_ = false;
+    tailComing_ = false;
     holdOpen_ = false;
     lastTake_ = -1;
     stats_ = Stats();
@@ -128,6 +129,10 @@ QVector<QByteArray> ModemTxPacer::take(qint64 nowMs, int maxSlices)
         if (due < holdUntil_) {
             // The cushion: the encoder's next frames come in meanwhile.
             if (fill_) out.append(silence());
+        } else if (tailComing_ && buf_.size() < sliceBytes_) {
+            // The rest is a moment away: it goes out late, in whole slices,
+            // and what the sink holds covers that.
+            break;
         } else if (!buf_.isEmpty()) {
             const int n = qMin(sliceBytes_, buf_.size());
             out.append(buf_.left(n));

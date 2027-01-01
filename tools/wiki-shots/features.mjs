@@ -396,7 +396,7 @@ const SHOTS = {
         await heard('voice-rade-v2');
         await B.click('#freedvModeLink'); await sleep(600);
         await crop(B, 'voice-modes', ['#modeGrid .ov-btn', '#modeGrid .back-btn'], 12);
-        await B.click('#modeGrid .ov-btn:has-text("Mondrian / NORA")'); await sleep(600);
+        await B.click('#modeGrid .ov-btn:has-text("Mondrian / NORA / PACE")'); await sleep(600);
         await crop(B, 'voice-modes-n4ip', ['#modeGrid .ov-btn', '#modeGrid .back-btn'], 12);
         await start('MONDRIAN');
         await B.evaluate(() => setPanel('default'));

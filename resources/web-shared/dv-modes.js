@@ -33,7 +33,9 @@
         { id: 'NORAV1', reporter: 'hamdv', group: 'n4ip', label: 'NORA V1', short: 'NOR1', hasFreqOffset: true, hasMistune: false,
           sendsGrid: true, logMode: 'DIGITALVOICE', txGain: 0.165 },
         { id: 'NORAV2', reporter: 'hamdv', group: 'n4ip', label: 'NORA V2', short: 'NOR2', hasFreqOffset: true, hasMistune: false,
-          sendsGrid: true, logMode: 'DIGITALVOICE', txGain: 0.165 }
+          sendsGrid: true, logMode: 'DIGITALVOICE', txGain: 0.165 },
+        { id: 'PACEV1', reporter: 'hamdv', group: 'n4ip', label: 'PACE V1', short: 'PACE', hasFreqOffset: true, hasMistune: false,
+          sendsGrid: true, logMode: 'DIGITALVOICE', txGain: 0.176 }
     ];
     // The receivers RADE V2 can be heard with (include/dvcodec.h has the
     // same names).  A choice of the listener, not another mode: the signal
@@ -42,7 +44,7 @@
         { id: 'rade2rx', label: 'RADE2-RX', title: 'The RADE V2 receiver by N4IP' },
         { id: 'original', label: 'ORIGINAL', title: 'The receiver of FreeDV\'s RADE library' }
     ];
-    var GROUPS = { n4ip: 'Mondrian / NORA' };
+    var GROUPS = { n4ip: 'Mondrian / NORA / PACE' };
     // Names older links and settings may still carry.
     var ALIASES = { RADE: 'RADEV2' };
 

@@ -1,6 +1,6 @@
 // Where a codec finds its weights file in the server build.
 //
-// The neural modes of resources/mondrian-vocoder and resources/nora-vocoder,
+// The neural modes of resources/mondrian-vocoder, nora-vocoder and pace-vocoder,
 // and the RADE V2 receiver of resources/rade2-rx, load their networks from a
 // file by path.  The server carries the files as
 // Qt resources (resources/dv-weights.qrc, straight from the submodules) and
@@ -35,6 +35,7 @@ const Weights kWeights[] = {
     { "mondrian_lite.bin", "95e4e54751f27fcf18aa503e65290fa2214d3f05c44efb21058c925de6a4fefc" },
     { "nora.bin",          "bb8011b88d141eff438d658d1449bb492ee36a0eb068b167cccff1e56512c124" },
     { "nora2.bin",         "f0582a627f22b99bd21629b6e9443be68f3c33dcb920acb25cd5d50af082ffe6" },
+    { "pace.bin",          "e0d55215878d84804e43a9c984a0eeec13f6f1acd302c83b6b6980dfecbfdbae" },
     // RADE2-RX's voice.bin
     { "rade2rx.bin",       "3761c31ed1c8784015ca182a5e397b110c6caa10f4760faf7e8df596ce4e0825" },
 };

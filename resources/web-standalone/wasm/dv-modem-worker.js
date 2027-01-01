@@ -54,6 +54,7 @@ const MODULES = {
     MONDRIANLITE: { module: VOCODER_MODULE, weights: 'mondrian_lite.bin' },
     NORAV1:       { module: VOCODER_MODULE, weights: 'nora.bin' },
     NORAV2:       { module: VOCODER_MODULE, weights: 'nora2.bin' },
+    PACEV1:       { module: VOCODER_MODULE, weights: 'pace.bin' },
 };
 
 // The weights files, as tools/build-static.sh copies them from the
@@ -75,6 +76,9 @@ const WEIGHTS = {
     'nora2.bin': {
         url: new URL('../models/nora2.bin', import.meta.url).href, bytes: 6948912,
         sha256: 'f0582a627f22b99bd21629b6e9443be68f3c33dcb920acb25cd5d50af082ffe6' },
+    'pace.bin': {
+        url: new URL('../models/pace.bin', import.meta.url).href, bytes: 6934752,
+        sha256: 'e0d55215878d84804e43a9c984a0eeec13f6f1acd302c83b6b6980dfecbfdbae' },
     'rade2rx.bin': {
         url: new URL('../models/rade2rx.bin', import.meta.url).href, bytes: 12599188,
         sha256: '3761c31ed1c8784015ca182a5e397b110c6caa10f4760faf7e8df596ce4e0825' },

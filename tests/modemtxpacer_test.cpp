@@ -228,6 +228,38 @@ int main()
         require(p.stats().dry == 0 && p.cushionMs() == cushion, "end of over: no hole counted, nothing learned");
     }
 
+    // --- the drain's tick comes ahead of the end-of-over signal ---
+    // The thread waited 50 ms for the encoder to make it, with less than that
+    // in hand, and its timer fires before the push is delivered.
+    for (int fill = 0; fill < 2; fill++) {
+        for (int inHand : { 5, 30, 45 }) {
+            ModemTxPacer p;
+            p.configure(fill ? slice10 : slice20, fill ? 10 : 20, fill);
+            Over o{p};
+            o.maxSlices = fill ? 12 : 6;
+            const qint64 last = 9 * 120, blocked = last + cushion + 120 - inHand;
+            int k = 0;
+            qint64 now = 0;
+            for (; now < blocked; now += 5) {
+                while (k < 10 && k * 120 <= now) { p.push(counted(120, &o.next), now); k++; }
+                o.sink.got(p.take(now, o.maxSlices), now);
+            }
+            now += 50;
+            p.overEnds();
+            p.tailComing();
+            o.sink.got(p.take(now, o.maxSlices), now);
+            p.push(counted(850, &o.next), now + 1);
+            p.tailIn();
+            const int est = p.msUntilSent(now + 1, 0);
+            const qint64 t0 = now + 1;
+            for (now += 10; now < t0 + 2000; now += 10) o.sink.got(p.take(now, o.maxSlices), now);
+            require(o.sink.whole(o.next - 1) && o.sink.holes == 0, "tail behind a tick: no silence ahead of the end-of-over signal");
+            require(o.sink.lastAudioAt <= 10 * 120 + cushion + 850 + 30, "tail behind a tick: the signal is not stretched");
+            require(est >= o.sink.lastAudioAt - t0, "tail behind a tick: the unkey waits for all of it");
+            require(p.stats().dry == 0, "tail behind a tick: no hole counted");
+        }
+    }
+
     // --- a key held in silence is not jitter either ---
     {
         ModemTxPacer p;

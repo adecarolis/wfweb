@@ -17,7 +17,7 @@ FreeDVReporter::Service FreeDVReporter::freedv()
     return { QStringLiteral("FreeDVReporter"), url, QStringLiteral("report"), true };
 }
 
-// The map of Mondrian and NORA stations (resources/*-vocoder/docs/reporting.md).
+// The map of Mondrian, NORA and PACE stations (resources/*-vocoder/docs/reporting.md).
 FreeDVReporter::Service FreeDVReporter::hamdv()
 {
     QString url = qEnvironmentVariable("WFWEB_HAMDV_URL");

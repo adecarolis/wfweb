@@ -69,7 +69,7 @@
     }
 
     // The modes this build has a WebAssembly module for.
-    WfDvSession.MODES = ['RADEV2', 'MONDRIAN', 'MONDRIANLITE', 'NORAV1', 'NORAV2'];
+    WfDvSession.MODES = ['RADEV2', 'MONDRIAN', 'MONDRIANLITE', 'NORAV1', 'NORAV2', 'PACEV1'];
 
     WfDvSession.prototype.canonical = function (id) {
         return global.WfDvModes ? global.WfDvModes.canonical(id) : String(id || '').toUpperCase();

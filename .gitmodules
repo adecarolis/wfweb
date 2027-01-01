@@ -13,3 +13,6 @@
 [submodule "resources/rade2-rx"]
 	path = resources/rade2-rx
 	url = https://github.com/ibelinp/RADE2-RX.git
+[submodule "resources/pace-vocoder"]
+	path = resources/pace-vocoder
+	url = https://github.com/ibelinp/pace-vocoder.git

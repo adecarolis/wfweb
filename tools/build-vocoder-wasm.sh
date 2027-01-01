@@ -1,8 +1,8 @@
 #!/bin/sh
-# Build the Standalone build's modem for Mondrian, Mondrian Lite, NORA V1 and
-# NORA V2: the digital voice engine (src/dvengine.cpp + src/dvcodecs.cpp +
-# src/mondriancodec.cpp, the same sources the server compiles), the three
-# libraries of the two submodules (one C99 file each) and the speex
+# Build the Standalone build's modem for Mondrian, Mondrian Lite, NORA V1,
+# NORA V2 and PACE V1: the digital voice engine (src/dvengine.cpp + src/dvcodecs.cpp +
+# src/mondriancodec.cpp, the same sources the server compiles), the four
+# libraries of the three submodules (plain C99) and the speex
 # resampler, as one WebAssembly ES module.
 #
 # Output: resources/web-standalone/wasm/vocoder.mjs + vocoder.wasm
@@ -14,14 +14,15 @@
 # checks its SHA-256 and writes it into the module's in-memory file system,
 # where src/mondriancodec.cpp opens it (Dv::weightsFile in resources/dv-shim).
 #
-# Requires: emcc on PATH, and the two submodules:
-#   git submodule update --init resources/mondrian-vocoder resources/nora-vocoder
+# Requires: emcc on PATH, and the three submodules:
+#   git submodule update --init resources/mondrian-vocoder resources/nora-vocoder resources/pace-vocoder
 
 set -e
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MONDRIAN_DIR="${MONDRIAN_DIR:-$REPO_ROOT/resources/mondrian-vocoder}"
 NORA_DIR="${NORA_DIR:-$REPO_ROOT/resources/nora-vocoder}"
+PACE_DIR="${PACE_DIR:-$REPO_ROOT/resources/pace-vocoder}"
 SHIM="$REPO_ROOT/resources/dv-shim/wfweb_dv_wasm.cpp"
 OBJ_DIR="$REPO_ROOT/build-wasm/vocoder/obj"
 OUT_DIR="$REPO_ROOT/resources/web-standalone/wasm"
@@ -35,9 +36,9 @@ if ! command -v emcc >/dev/null 2>&1; then
     echo "  https://emscripten.org/docs/getting_started/downloads.html" >&2
     exit 1
 fi
-for f in "$MONDRIAN_DIR/c/mondrian.c" "$NORA_DIR/c/nora.c" "$NORA_DIR/v2/c/nora2.c"; do
+for f in "$MONDRIAN_DIR/c/mondrian.c" "$NORA_DIR/c/nora.c" "$NORA_DIR/v2/c/nora2.c" "$PACE_DIR/c/pace.c"; do
     if [ ! -f "$f" ]; then
-        echo "ERROR: $f not found - run: git submodule update --init resources/mondrian-vocoder resources/nora-vocoder" >&2
+        echo "ERROR: $f not found - run: git submodule update --init resources/mondrian-vocoder resources/nora-vocoder resources/pace-vocoder" >&2
         exit 1
     fi
 done
@@ -54,13 +55,21 @@ for f in "$MONDRIAN_DIR/c/mondrian.c" "$NORA_DIR/c/nora.c" "$NORA_DIR/v2/c/nora2
     OBJS="$OBJS $o"
 done
 
+# PACE: two files, and its author's flags have no -ffast-math.
+echo "==> Compiling pace"
+for f in "$PACE_DIR/c/pace.c" "$PACE_DIR/c/net.c"; do
+    o="$OBJ_DIR/pace_$(basename "${f%.c}").o"
+    emcc $WASM_CFLAGS -std=c99 -c "$f" -o "$o"
+    OBJS="$OBJS $o"
+done
+
 echo "==> Compiling the resampler, the engine and the shim"
 emcc $WASM_CFLAGS -I"$REPO_ROOT/src/audio/resampler" \
     -DOUTSIDE_SPEEX=1 -DRANDOM_PREFIX=wf -DFLOATING_POINT=1 -DEXPORT= \
     -c "$REPO_ROOT/src/audio/resampler/resample.c" -o "$OBJ_DIR/resample.o"
 OBJS="$OBJS $OBJ_DIR/resample.o"
 
-CXX_INC="-I$REPO_ROOT/include -I$REPO_ROOT/src -I$REPO_ROOT/src/audio/resampler -I$MONDRIAN_DIR/c -I$NORA_DIR/c -I$NORA_DIR/v2/c"
+CXX_INC="-I$REPO_ROOT/include -I$REPO_ROOT/src -I$REPO_ROOT/src/audio/resampler -I$MONDRIAN_DIR/c -I$NORA_DIR/c -I$NORA_DIR/v2/c -I$PACE_DIR/c"
 # RADE V2 is a module of its own (tools/build-rade-wasm.sh).
 CXX_DEFS="-DOUTSIDE_SPEEX=1 -DRANDOM_PREFIX=wf -DWFWEB_DV_WITHOUT_RADE"
 for f in \

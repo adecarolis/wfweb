@@ -31,9 +31,9 @@ RUN cd resources/rade_c && rm -rf build && mkdir build && cd build \
 # reads it from the environment). The context carries no .git, so without it
 # the build reports the bare version.
 ARG WFWEB_BUILD_ID=
-# wfweb.pro also compiles the Mondrian and NORA libraries and the RADE2-RX
+# wfweb.pro also compiles the Mondrian, NORA and PACE libraries and the RADE2-RX
 # receiver and embeds their weights, from resources/mondrian-vocoder,
-# resources/nora-vocoder and resources/rade2-rx: the
+# resources/nora-vocoder, resources/pace-vocoder and resources/rade2-rx: the
 # context must come from a checkout with its submodules.
 RUN qmake wfweb.pro && make -j$(nproc)
 RUN make install INSTALL_ROOT=/install

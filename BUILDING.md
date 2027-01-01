@@ -24,7 +24,7 @@ submodule, which downloads and builds the Opus it needs.
 
 The repository uses git submodules for the FT8/FT4 decoder (`resources/ft8ts`,
 required) and the digital voice modems: RADE V2 (`resources/rade_c`), Mondrian
-(`resources/mondrian-vocoder`), NORA (`resources/nora-vocoder`) and the
+(`resources/mondrian-vocoder`), NORA (`resources/nora-vocoder`), PACE (`resources/pace-vocoder`) and the
 second RADE V2 receiver, RADE2-RX (`resources/rade2-rx`), all
 required. Make sure to initialise them when cloning:
 
@@ -72,13 +72,13 @@ The binary finds `librade.so` in `resources/rade_c/build/src` (rpath); the
 packages carry it in `/usr/lib`. The same build leaves the reference programs
 `rade_tx_wav` and `rade_rx_wav` there, which `tests/test_dv_interop.py` uses.
 
-Mondrian and NORA need no step of their own: `wfweb.pro` compiles the three
-C files from their submodules (plain C99, no dependency) and embeds the four
-weights files (about 29 MB) in the binary. At run time the weights of the
+Mondrian, NORA and PACE need no step of their own: `wfweb.pro` compiles the
+C files from their submodules (plain C99, no dependency) and embeds the five
+weights files (about 36 MB) in the binary. At run time the weights of the
 mode in use are written once to the cache directory
 (`~/.cache/wfweb/wfweb/dv` on Linux), checked by SHA-256, and read from
 there. `tests/test_dv_vocoder_interop.py` builds the reference programs
-(`mondrian`, `nora`, `nora2`) from the same submodules with `cc`.
+(`mondrian`, `nora`, `nora2`, `pace`) from the same submodules with `cc`.
 
 RADE2-RX needs no step of its own either: `wfweb.pro` compiles its seven C
 files (C11, no dependency) and embeds its weights (12.6 MB), which are
@@ -358,7 +358,7 @@ browsers don't cache stale assets between rebuilds. Localhost is treated
 as a secure context, so Web Serial works without HTTPS during local
 testing; public hosting needs HTTPS.
 
-The pre-built RADE, Mondrian / NORA, Direwolf, JS8 and JTTY WebAssembly
+The pre-built RADE, Mondrian / NORA / PACE, Direwolf, JS8 and JTTY WebAssembly
 modems are committed under `resources/web-standalone/wasm/` — `build-static.sh` produces a
 working bundle out of the box. Rebuilding the WASM modules from source
 (only needed when their C/C++ source changes) requires Emscripten and is
@@ -370,9 +370,9 @@ compiles the same digital voice sources as the server (`src/dvengine.cpp`,
 natively first, as for the server: that build fetches and patches Opus. It
 also compiles RADE2-RX from `resources/rade2-rx`, without its weights:
 `build-static.sh` copies them to `dist/models/rade2rx.bin`.
-The vocoder one (`wasm/vocoder.wasm`, Mondrian, Mondrian Lite, NORA V1 and
-NORA V2 in one module of about 0.3 MB) compiles `src/dvengine.cpp`,
-`src/mondriancodec.cpp` and the C files of the two vocoder submodules; the
+The vocoder one (`wasm/vocoder.wasm`, Mondrian, Mondrian Lite, NORA V1,
+NORA V2 and PACE V1 in one module of about 0.7 MB) compiles `src/dvengine.cpp`,
+`src/mondriancodec.cpp` and the C files of the three vocoder submodules; the
 weights are not in it: `build-static.sh` copies them from the submodules to
 `dist/models/`, so the submodules must be checked out for a Standalone
 build that has those modes.

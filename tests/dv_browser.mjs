@@ -15,7 +15,7 @@
 //
 // The other modes: the MODE grid's DIGI VOICE button lists the five modes
 // and remembers the one chosen; an over in Mondrian heard in Mondrian Lite
-// and back (one signal, two networks), in NORA V1 and in NORA V2, each with
+// and back (one signal, two networks), in NORA V1, NORA V2 and PACE V1, each with
 // callsign and grid shown (NORA V2's arrives as the over ends); a callsign
 // with a stroke shows ID NOT SENT; the mode tile and the indicator fit a
 // phone; ?m=NORAV1 starts the mode.  The weights files are fetched from
@@ -212,6 +212,8 @@ try {
       await rx.waitForTimeout(5000);
     } else if (call) {
       heard = await waitId();
+      // PACE gives the callsign as it locks, before any speech is out.
+      if (opts.speechMs) await rx.waitForTimeout(opts.speechMs);
       check(heard === call, `${rxName} shows ${txName}'s station ${shown} in the indicator: ` + JSON.stringify((await state(rx)).shown));
     } else {
       await rx.waitForTimeout(opts.holdMs || 11000);
@@ -394,22 +396,22 @@ try {
     await page.evaluate((g) => { const el = document.getElementById('digiGrid'); el.value = g; el.dispatchEvent(new Event('input', { bubbles: true })); }, grid);
   }
 
-  // The MODE grid: DIGI VOICE opens the list; Mondrian and NORA are one
-  // button in it, which opens theirs.
+  // The MODE grid: DIGI VOICE opens the list; Mondrian, NORA and PACE are
+  // one button in it, which opens theirs.
   await A.evaluate(() => setPanel('mode'));
   await A.evaluate(() => { for (const b of document.querySelectorAll('#modeGrid .ov-btn')) if (/DIGI VOICE/.test(b.textContent)) b.click(); });
   const buttons = () => A.evaluate(() => Array.from(document.querySelectorAll('#modeGrid .ov-btn:not(.back-btn)')).map(b => (b.querySelector('.btn-label') || b).textContent.trim()));
   const press = (label) => A.evaluate((l) => { for (const b of document.querySelectorAll('#modeGrid .ov-btn')) if ((b.querySelector('.btn-label') || b).textContent.trim() === l) { b.click(); return; } }, label);
   const top = await buttons();
-  check(JSON.stringify(top) === '["RADE V2","Mondrian / NORA"]', 'DIGI VOICE lists RADE V2 and one button for Mondrian / NORA: ' + JSON.stringify(top));
+  check(JSON.stringify(top) === '["RADE V2","Mondrian / NORA / PACE"]', 'DIGI VOICE lists RADE V2 and one button for Mondrian / NORA / PACE: ' + JSON.stringify(top));
   await shot(A, 'dv-A-picker');
-  await press('Mondrian / NORA');
-  const four = await buttons();
-  check(JSON.stringify(four) === '["Mondrian","Mondrian Lite","NORA V1","NORA V2"]', 'that button opens the four variants: ' + JSON.stringify(four));
+  await press('Mondrian / NORA / PACE');
+  const five = await buttons();
+  check(JSON.stringify(five) === '["Mondrian","Mondrian Lite","NORA V1","NORA V2","PACE V1"]', 'that button opens the five variants: ' + JSON.stringify(five));
   await shot(A, 'dv-A-picker-variants');
   await A.evaluate(() => document.querySelector('#modeGrid .back-btn').click());
   check((await buttons()).length === 2, 'the back key goes up one level');
-  await press('Mondrian / NORA');
+  await press('Mondrian / NORA / PACE');
   await press('Mondrian');
 
   // `page` in `id`, started the way the picker starts it.
@@ -463,7 +465,7 @@ try {
              bar: r(document.getElementById('topBar')), ind: r(document.getElementById('freedvIndicator')) };
   });
   const widths = {};
-  for (const [id, label, short] of [['RADEV2', 'RADE V2', 'RADE'], ['MONDRIANLITE', 'Mondrian Lite', 'MONL'], ['NORAV1', 'NORA V1', 'NOR1']]) {
+  for (const [id, label, short] of [['RADEV2', 'RADE V2', 'RADE'], ['MONDRIANLITE', 'Mondrian Lite', 'MONL'], ['NORAV1', 'NORA V1', 'NOR1'], ['PACEV1', 'PACE V1', 'PACE']]) {
     await A.setViewportSize({ width: 1400, height: 900 });
     await inMode(A, 'A', id, label);
     for (const w of [390, 360]) {
@@ -491,14 +493,25 @@ try {
   check(await A.evaluate(() => window.WfDvModes.find(window.freedvModeName).label === 'NORA V2' && window.defaultLogMode() === 'DIGITALVOICE'),
     'A: the log and the recorder take the mode\'s name and log mode from the table');
 
+  // PACE V1: the callsign is read as the over starts, a stroke included;
+  // the grid comes only in the pauses of a long over.
+  await A.evaluate(() => window.App.callsign.set('K1FM/P'));
+  await inMode(A, 'A', 'PACEV1', 'PACE V1');
+  await inMode(B, 'B', 'PACEV1', 'PACE V1');
+  await over(A, B, 'A (PACE V1)', 'B (PACE V1)', 'K1FM/P', { speechMs: 4000 });
+  check(await A.evaluate(() => !document.getElementById('freedvNoIdWarn')), 'A in PACE V1: no ID NOT SENT for K1FM/P');
+  await shot(B, 'dv-B-pace-hears-A');
+  await over(B, A, 'B (PACE V1)', 'A (PACE V1)', 'W1AW', { speechMs: 4000 });
+  await A.evaluate(() => window.App.callsign.set('K1FM'));
+
   // Each weights file came over the network once for the two pages: the
   // second page and every later start found it in Cache Storage.
   const counts = {};
   for (const n of weightRequests) counts[n] = (counts[n] || 0) + 1;
-  check(['mondrian.bin', 'mondrian_lite.bin', 'nora.bin', 'nora2.bin'].every(n => counts[n] >= 1 && counts[n] <= 2),
+  check(['mondrian.bin', 'mondrian_lite.bin', 'nora.bin', 'nora2.bin', 'pace.bin'].every(n => counts[n] >= 1 && counts[n] <= 2),
     'the weights files were downloaded, and not again for a later start: ' + JSON.stringify(counts));
   const stored = await A.evaluate(async () => (await (await caches.open('wfweb-dv-weights')).keys()).map(r => r.url.split('/').pop().split('?')[0]).sort());
-  check(JSON.stringify(stored) === JSON.stringify(['mondrian.bin', 'mondrian_lite.bin', 'nora.bin', 'nora2.bin', 'rade2rx.bin']), 'and are kept in Cache Storage: ' + JSON.stringify(stored));
+  check(JSON.stringify(stored) === JSON.stringify(['mondrian.bin', 'mondrian_lite.bin', 'nora.bin', 'nora2.bin', 'pace.bin', 'rade2rx.bin']), 'and are kept in Cache Storage: ' + JSON.stringify(stored));
 
   // ?m=<id> starts a mode by its id.
   const C = await ctx.newPage();

@@ -34,6 +34,7 @@ RATE = 8000
 # original receiver has no reset that ends its sync; it lets go by itself
 # two seconds into silence, which is no fault.
 MODES = [("NORAV2", None, 1.0), ("NORAV1", None, 1.0), ("MONDRIAN", None, 1.0),
+         ("PACEV1", None, 1.0),
          ("RADEV2", "rade2rx", 1.0), ("RADEV2", "original", 2.5)]
 
 

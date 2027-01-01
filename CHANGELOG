@@ -6,6 +6,18 @@ a built-in web interface. See https://gitlab.com/eliggett/wfview for the
 upstream wfview history.
 
 
+Unreleased
+----------
+
+Digital voice:
+- PACE V1, by Pieter Ibelings N4IP: a neural voice mode for weak signals
+  in 600 Hz of bandwidth, next to Mondrian and NORA (both builds). It
+  carries callsigns with a stroke, and its stations go on the
+  hamdv.rfcake.com map like Mondrian's and NORA's.
+- On a slow server with a USB radio, the signal could break just before
+  the end-of-over signal as the key was released.
+
+
 v0.9.9 (2026-12-28)
 -------------------
 

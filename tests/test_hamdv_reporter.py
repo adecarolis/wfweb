@@ -1,4 +1,4 @@
-"""The reporter for hamdv.rfcake.com, the map of Mondrian and NORA stations.
+"""The reporter for hamdv.rfcake.com, the map of Mondrian, NORA and PACE stations.
 
 Its protocol is the FreeDV Reporter's (Socket.IO 4 over a WebSocket,
 resources/nora-vocoder/docs/reporting.md), so the server runs the same client
@@ -205,9 +205,11 @@ def test_the_map_is_told_only_what_the_operator_switched_on(station):
     page.dv("MONDRIANLITE", "Mondrian Lite is on")
     page.send(cmd="setFreeDV", enabled=True, mode="NORAV2")
     hamdv.wait_event(conn, tx("NORAV2", False), "NORA V2")
+    page.send(cmd="setFreeDV", enabled=True, mode="PACEV1")
+    hamdv.wait_event(conn, tx("PACEV1", False), "PACE V1")
     with hamdv.lock:
         modes = [d["mode"] for n, d in conn["events"] if n == "tx_report"]
-    assert set(modes) == {"NORAV1", "MONDRIAN1", "NORAV2"}, modes
+    assert set(modes) == {"NORAV1", "MONDRIAN1", "NORAV2", "PACEV1"}, modes
     assert conn["open"] and hamdv.count() == 1, "the mode change dropped the connection"
 
     # --- a FreeDV mode: off this map, and not told to it -------------------

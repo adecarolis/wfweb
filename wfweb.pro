@@ -326,7 +326,7 @@ NORA_DIR = $$PWD/resources/nora-vocoder
 !exists($$NORA_DIR/v2/c/nora2.c): error("NORA submodule not found - run: git submodule update --init resources/nora-vocoder")
 INCLUDEPATH += $$MONDRIAN_DIR/c $$NORA_DIR/c $$NORA_DIR/v2/c
 SOURCES += src/mondriancodec.cpp src/dvweights.cpp
-# The weights travel inside the binary (29 MB) and are written to the cache
+# The weights travel inside the binary (36 MB with PACE's) and are written to the cache
 # directory when a mode is first switched on (src/dvweights.cpp).
 RESOURCES += resources/dv-weights.qrc
 # The libraries are compiled with the flags their author builds and tests
@@ -383,6 +383,28 @@ vocoder.commands = $$QMAKE_CC -c $(CFLAGS) -O3 -ffast-math -std=c99 ${QMAKE_FILE
 win32-msvc*: vocoder.commands = $$QMAKE_CC -c $(CFLAGS) /O2 /fp:fast /std:c11 /Fo${QMAKE_FILE_OUT} ${QMAKE_FILE_IN}
 QMAKE_EXTRA_COMPILERS += vocoder
 message("Mondrian and NORA enabled ($$MONDRIAN_DIR, $$NORA_DIR)")
+
+# PACE V1 (N4IP; MIT, code and weights), the same kind of library in two C99
+# files and the .inc files they include.  Mandatory, like RADE:
+#   git submodule update --init resources/pace-vocoder
+# The codec is the one above (src/mondriancodec.cpp).  A rule of its own, for
+# its author's flags: -O3 and no -ffast-math, which he does not build or test
+# it with.  Objects are named pace_*: net.c is too common a name.
+PACE_DIR = $$PWD/resources/pace-vocoder
+!exists($$PACE_DIR/c/pace.c): error("PACE submodule not found - run: git submodule update --init resources/pace-vocoder")
+INCLUDEPATH += $$PACE_DIR/c
+PACE_SOURCES = $$PACE_DIR/c/pace.c $$PACE_DIR/c/net.c
+pacevoc.name = pacevoc
+pacevoc.input = PACE_SOURCES
+pacevoc.dependency_type = TYPE_C
+pacevoc.variable_out = OBJECTS
+pacevoc.output = ${QMAKE_VAR_OBJECTS_DIR}pace_${QMAKE_FILE_BASE}$${first(QMAKE_EXT_OBJ)}
+pacevoc.commands = $$QMAKE_CC -c $(CFLAGS) -O3 -std=c99 ${QMAKE_FILE_IN} -o ${QMAKE_FILE_OUT}
+# MSVC takes the libraries' plain C path (their vector code is GCC's and
+# Clang's): about twice the CPU.  Compiled by CI only.
+win32-msvc*: pacevoc.commands = $$QMAKE_CC -c $(CFLAGS) /O2 /std:c11 /Fo${QMAKE_FILE_OUT} ${QMAKE_FILE_IN}
+QMAKE_EXTRA_COMPILERS += pacevoc
+message("PACE enabled ($$PACE_DIR)")
 
 # Spot reporters (FreeDV Reporter, PSK Reporter)
 SOURCES += src/freedvreporter.cpp src/pskreporter.cpp

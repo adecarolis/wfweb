@@ -81,7 +81,7 @@ Values are polled every 500 ms; writes are POSTed immediately and the poll loop 
 
 Opening two wfweb tabs in the **same browser profile** and enabling the mic on both will silently break TX audio for the first tab. Browsers share one capture session per device per profile — when the second tab acquires the mic, the first tab's `MediaStream` keeps running but delivers zero-filled buffers, so its UDP TX stream becomes permanent silence (TX s-meter blank, receiving rig hears nothing). Refreshing the broken tab does not recover it.
 
-Affects any mode that uses the browser mic: SSB voice, digital voice (RADE V2, Mondrian, NORA). **Not** affected: FT8/FT4, JTTY, the TX tune tone — those synthesize audio in JS or on the server, so no `getUserMedia()` is called.
+Affects any mode that uses the browser mic: SSB voice, digital voice (RADE V2, Mondrian, NORA, PACE). **Not** affected: FT8/FT4, JTTY, the TX tune tone — those synthesize audio in JS or on the server, so no `getUserMedia()` is called.
 
 Workaround: put each wfweb in a separate browser profile, one in an incognito window, or use two different browsers (e.g. Chrome + Firefox).
 

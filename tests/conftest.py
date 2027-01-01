@@ -22,6 +22,12 @@ import requests
 from mock_radio import MockIcomRadio
 from mock_serial_radio import SerialMockRadio
 
+# The tests give a server a HOME of its own, but its settings, log and caches
+# follow these when they are set, as some desktops do for the whole session:
+# the operator's own callsign was overwritten by a test that way (2027-01-01).
+for _xdg in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+    os.environ.pop(_xdg, None)
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------

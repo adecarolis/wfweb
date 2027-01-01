@@ -3263,12 +3263,14 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
                 // signal is out leaves the other station in sync on noise
                 // for seconds (NORA V2: 4.6 to 6 s).
                 modemTxPacer.overEnds();
+                modemTxPacer.tailComing();      // posted to this thread, not pushed yet
                 pttClient = nullptr;   // the key is on its way up: nobody's to release any more
                 const int keyDowns = modemTxKeyDowns;
                 // Reckoned once the pacer has it all: the last voice frames
                 // and the end-of-over signal were posted to this thread
                 // before endOver() returned and are ahead of this call.
                 QMetaObject::invokeMethod(this, [this, keyDowns, tailMs]() {
+                    modemTxPacer.tailIn();
                     const int unkeyMs = modemTxUnkeyMs();
                     qInfo() << "Web: digital voice end-of-over queued (" << tailMs << "ms ), unkey in" << unkeyMs << "ms";
                     QTimer::singleShot(unkeyMs, this, [this, keyDowns]() {
@@ -4628,7 +4630,7 @@ void webServer::handleCommand(QWebSocket *client, const QJsonObject &cmd)
                 freedvReporter->disconnectFromService();
         }
 
-        // ---- hamdv.rfcake.com (Mondrian, NORA) ----
+        // ---- hamdv.rfcake.com (Mondrian, NORA, PACE) ----
         // A switch of its own: that map is public, and the FreeDV Reporter
         // being on is not the operator's word for it.
         const bool wantHamdv = cmd["hamdvEnabled"].toBool();
@@ -7151,7 +7153,7 @@ bool webServer::dvOnFreedvReporter() const
     return freedvEnabled && m && qstrcmp(m->reporter, "freedv") == 0;
 }
 
-// Mondrian and NORA are reported to another map than FreeDV's, and only
+// Mondrian, NORA and PACE are reported to another map than FreeDV's, and only
 // while a radio is connected.
 bool webServer::dvOnHamdv() const
 {

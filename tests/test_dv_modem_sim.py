@@ -21,14 +21,14 @@ test_dv_interop.py does for the server:
 It also checks that the decoder keeps real time with room to spare, and
 that the module has not grown past what a page should download.
 
-The same for Mondrian, Mondrian Lite, NORA V1 and NORA V2, whose module is
+The same for Mondrian, Mondrian Lite, NORA V1, NORA V2 and PACE V1, whose module is
 vocoder.mjs + vocoder.wasm (tools/build-vocoder-wasm.sh) and whose networks
 are weights files the worker fetches and checks.
 
 The third is the page itself: tests/dv_browser.mjs on two Standalone
 virtual rigs in Chromium, speech from its fake microphone (A to B and back
 with the callsign shown, MON, ID NOT SENT, off when the rig leaves the voice
-modes; then the list of five modes, an over in Mondrian / Mondrian Lite,
+modes; then the list of six modes, an over in Mondrian / Mondrian Lite,
 NORA V1 and NORA V2 with callsign and grid, a switch from one mode to
 another, the phone's mode tile, ?m=<id>, the weights kept in the browser).
 """
@@ -134,7 +134,7 @@ def test_real_module_against_server_and_reference(tmp_path, receiver):
 
 
 def test_committed_vocoder_module_is_the_engine_build():
-    """Mondrian and NORA on the Standalone page need wasm/vocoder.wasm."""
+    """Mondrian, NORA and PACE on the Standalone page need wasm/vocoder.wasm."""
     if not shutil.which("node"):
         pytest.skip("node unavailable")
     assert _module_is_v2("vocoder.wasm"), \
@@ -178,7 +178,7 @@ def test_real_vocoder_module_against_server_and_reference(tmp_path, mode):
     print(json.dumps(report, indent=1))
 
     # Real time with room to spare on the machine that runs the tests.
-    # Mondrian's receiver is the heaviest of the four (0.23 s per second of
+    # Mondrian's receiver is the heaviest of the five (0.23 s per second of
     # audio on a laptop).
     assert report["rxOwn"]["cpuPerSecond"] < 0.7, f"decoding takes {report['rxOwn']['cpuPerSecond']:.2f} s per second of audio"
     assert report["txSecondsPerSecond"] < 0.5, f"encoding takes {report['txSecondsPerSecond']:.2f} s per second of audio"
@@ -191,15 +191,15 @@ def test_real_vocoder_module_against_server_and_reference(tmp_path, mode):
     locks, losses = events(rx, "lock"), events(rx, "lost")
     assert len(locks) == 1 and locks[0]["t"] < spec["lock_s"], rx["events"]
     assert len(losses) == 1 and losses[0]["t"] > seconds - 0.6, rx["events"]
-    assert rx["offsetMaxHz"] < 2.0 and rx["snrDb"] > 10.0
+    assert rx["offsetMaxHz"] < 2.0 and rx["snrDb"] > spec.get("min_snr", 10.0)
     ids = events(rx, "id")
-    assert ids and all((e["call"], e["grid"]) == ("K1FM", "FN30") for e in ids), rx["events"]
+    assert ids and all((e["call"], e["grid"]) == ("K1FM", vocoder.grid_read(mode, "FN30")) for e in ids), rx["events"]
 
     # ... and in the reference receiver.
     ref = vocoder.reference_rx(mode, tmp_path, tmp_path / "wasm_tx_8k.wav")
     assert ref["locks"] == 1, ref
-    assert (ref["call"], ref["grid"]) == ("K1FM", "FN30"), ref
-    assert abs(ref["offset"]) < 2.0 and ref["snr"] > 10.0, ref
+    assert (ref["call"], ref["grid"]) == ("K1FM", vocoder.grid_read(mode, "FN30")), ref
+    assert abs(ref["offset"]) < 2.0 and ref["snr"] > spec.get("min_snr", 10.0), ref
 
     # Same speech, same level and length as the server's transmitter (both
     # without the mode's TX gain, which the page and the server apply after
@@ -219,7 +219,7 @@ def test_dv_browser():
     giving the page the channel untouched, ID NOT SENT for a callsign the ID
     cannot carry; the receiver of RADE V2 (damaged weights told, RADE2-RX
     chosen, changed twice during an over, remembered); off when the rig goes to CW; then the other modes: the
-    MODE grid's list, overs in Mondrian / Mondrian Lite, NORA V1 and NORA V2
+    MODE grid's list, overs in Mondrian / Mondrian Lite, NORA V1, NORA V2 and PACE V1
     with callsign and grid, nothing left of the mode before after a switch,
     the short name on a phone's mode tile, ?m=NORAV1, the weights files
     downloaded once (dv_browser.mjs).  Needs playwright-core and a Chromium;

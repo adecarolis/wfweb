@@ -893,7 +893,7 @@ private:
 
     // Spot reporters
     FreeDVReporter *freedvReporter = nullptr;
-    FreeDVReporter *hamdvReporter = nullptr;    // hamdv.rfcake.com: Mondrian and NORA
+    FreeDVReporter *hamdvReporter = nullptr;    // hamdv.rfcake.com: Mondrian, NORA, PACE
     PskReporter *pskReporter = nullptr;
     QString reporterCallsign;
     QString reporterGrid;
@@ -963,7 +963,7 @@ private:
     // reported to its own service and never to another (DvMode::reporter):
     // the reporter connects, and is told anything, only while this is true.
     bool dvOnFreedvReporter() const;
-    bool dvOnHamdv() const;                     // a Mondrian / NORA mode is on and a rig is connected
+    bool dvOnHamdv() const;                     // a Mondrian / NORA / PACE mode is on and a rig is connected
     FreeDVReporter *dvReporter() const;         // the reporter of the mode that is on, or nullptr
     bool dvMayReportRx() const;
     void seedDvReporter(FreeDVReporter *r);     // station, frequency and sideband as they are now

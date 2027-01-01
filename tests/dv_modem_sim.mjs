@@ -15,7 +15,7 @@
 //
 // Part 2, with --real <dir> [--mode <id>] [--receiver <name>]: the real WebAssembly module of a
 // mode (RADEV2 by default: rade.mjs / rade.wasm as tools/build-rade-wasm.sh
-// makes them; MONDRIAN, MONDRIANLITE, NORAV1, NORAV2: vocoder.mjs /
+// makes them; MONDRIAN, MONDRIANLITE, NORAV1, NORAV2, PACEV1: vocoder.mjs /
 // vocoder.wasm of tools/build-vocoder-wasm.sh, with the mode's weights file
 // from its submodule).  <dir> holds
 //   speech.wav      16 kHz speech (the test's input)
@@ -86,6 +86,7 @@ const WEIGHT_FILES = {
     'mondrian_lite.bin': path.join(root, 'resources', 'mondrian-vocoder', 'weights', 'mondrian_lite.bin'),
     'nora.bin': path.join(root, 'resources', 'nora-vocoder', 'weights', 'nora.bin'),
     'nora2.bin': path.join(root, 'resources', 'nora-vocoder', 'v2', 'weights', 'nora2.bin'),
+    'pace.bin': path.join(root, 'resources', 'pace-vocoder', 'weights', 'pace.bin'),
     'rade2rx.bin': path.join(root, 'resources', 'rade2-rx', 'voice.bin'),
 };
 let weightsFrom = (name) => WEIGHT_FILES[name];
@@ -653,6 +654,11 @@ const REAL = {
     MONDRIANLITE: { label: 'Mondrian Lite', wasm: 'vocoder.wasm', tail: 91, call: 'K1FM', grid: 'FN30', bad: 'K1FM/P' },
     NORAV1:       { label: 'NORA V1', wasm: 'vocoder.wasm', tail: 91, call: 'K1FM', grid: 'FN30', bad: 'K1FM/P' },
     NORAV2:       { label: 'NORA V2', wasm: 'vocoder.wasm', tail: 503, call: 'K1FM', grid: 'FN30', bad: 'K1FM/P', lockBy: 3 },
+    // The tail is the one of the test speech (the speech that waited for the
+    // callsign frames is in it); the grid does not go out in an over this
+    // short; the receiver's SNR sinks to 5 dB in the second half of this
+    // clean file, in PACE's own program too.
+    PACEV1:       { label: 'PACE V1', wasm: 'vocoder.wasm', tail: 1210, call: 'K1FM', grid: 'FN30', gridRead: '', bad: 'K1FM-7', lockBy: 3, minSnr: 5 },
 };
 
 async function realChecks(dir, mode, receiver) {
@@ -756,9 +762,9 @@ async function realChecks(dir, mode, receiver) {
     report.rxOwn = own;
     const locks = own.events.filter((e) => e.event === 'lock'), losts = own.events.filter((e) => e.event === 'lost');
     check(locks.length === 1 && locks[0].t < (spec.lockBy || 2) && losts.length === 1 && !own.lockedAtEnd, 'our own signal: one lock, held to the end of the over', own.events);
-    check(own.ids.length >= 1 && own.ids.every((i) => i.call === spec.call && i.grid === spec.grid), 'our own signal: the station ID is read', own.ids);
+    check(own.ids.length >= 1 && own.ids.every((i) => i.call === spec.call && i.grid === (spec.gridRead === undefined ? spec.grid : spec.gridRead)), 'our own signal: the station ID is read', own.ids);
     check(Math.abs(own.speechSeconds - speech.samples.length / 16000) < 0.8, 'our own signal: speech of the right length', own.speechSeconds);
-    check(own.offsetMaxHz < 2 && own.snrDb > 10, 'our own signal: on frequency and clean', [own.offsetMaxHz, own.snrDb]);
+    check(own.offsetMaxHz < 2 && own.snrDb > (spec.minSnr || 10), 'our own signal: on frequency and clean', [own.offsetMaxHz, own.snrDb]);
 
     // RX of the reference transmitter's signal.
     const refFile = path.join(dir, 'ref_tx.wav');
@@ -770,7 +776,7 @@ async function realChecks(dir, mode, receiver) {
         const l = r.events.filter((e) => e.event === 'lock'), g = r.events.filter((e) => e.event === 'lost');
         check(l.length === 1 && l[0].t < (spec.lockBy || 2) && g.length === 1 && !r.lockedAtEnd, 'the reference transmitter: one lock, held to the end', r.events);
         check(Math.abs(r.speechSeconds - speech.samples.length / 16000) < 0.8, 'the reference transmitter: speech of the right length', r.speechSeconds);
-        check(r.offsetMaxHz < 2 && r.snrDb > 10, 'the reference transmitter: on frequency and clean', [r.offsetMaxHz, r.snrDb]);
+        check(r.offsetMaxHz < 2 && r.snrDb > (spec.minSnr || 10), 'the reference transmitter: on frequency and clean', [r.offsetMaxHz, r.snrDb]);
         // The receiver was reset between the two signals: nothing of the
         // first is told as the second's station.
         check(r.ids.every((i) => i.t >= l[0].t), 'the reference transmitter: no station from before the reset', r.ids);

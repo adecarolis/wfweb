@@ -16,12 +16,18 @@ namespace {
 // service than FreeDV's, hamdv.rfcake.com, under these names; Mondrian and
 // Mondrian Lite are one signal on the air and one name there.  They tune
 // themselves (150 to 200 Hz) and give no tuning hint.
+//
+// PACE V1 (N4IP): one carrier of constant strength, whose reference file
+// peaks at 24330 on the test speech, so 0.176 puts its peaks in the same
+// place.  Its average power at that peak is 2.3 dB above NORA V2's (the
+// author's figure).  It finds a signal up to 50 Hz off.
 const DvMode kModes[] = {
     { "RADEV2",       "RADE V2",       "freedv", "RADEV2",    0.26f,  true, true,  false, true  },
     { "MONDRIAN",     "Mondrian",      "hamdv",  "MONDRIAN1", 0.165f, true, false, true,  false },
     { "MONDRIANLITE", "Mondrian Lite", "hamdv",  "MONDRIAN1", 0.165f, true, false, true,  false },
     { "NORAV1",       "NORA V1",       "hamdv",  "NORAV1",    0.165f, true, false, true,  false },
     { "NORAV2",       "NORA V2",       "hamdv",  "NORAV2",    0.165f, true, false, true,  false },
+    { "PACEV1",       "PACE V1",       "hamdv",  "PACEV1",    0.176f, true, false, true,  false },
 };
 
 }

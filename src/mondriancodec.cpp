@@ -1,23 +1,24 @@
-// Mondrian, Mondrian Lite, NORA V1 and NORA V2: the neural digital voice
-// modes of Pieter Ibelings, N4IP (resources/mondrian-vocoder,
-// resources/nora-vocoder; MIT, code and weights).
+// Mondrian, Mondrian Lite, NORA V1, NORA V2 and PACE V1: the neural digital
+// voice modes of Pieter Ibelings, N4IP (resources/mondrian-vocoder,
+// resources/nora-vocoder, resources/pace-vocoder; MIT, code and weights).
 //
-// Three C libraries with one shape of API, each a single C99 file with no
-// dependency but libm: 16 kHz speech in, 8 kHz modem audio out, and back,
+// Four C libraries with one shape of API, plain C99 with no dependency but
+// libm: 16 kHz speech in, 8 kHz modem audio out, and back,
 // as floats in +-1; frames of 120 ms; a station ID of callsign and grid.
 // Mondrian and Mondrian Lite are one library and one signal on the air: the
-// weights file decides the size of the networks.  The other two are signals
-// of their own; none of the three hears another.
+// weights file decides the size of the networks.  The others are signals of
+// their own; none of the four hears another.
 //
 // This follows each project's own command-line tool (c/mondrian_cli.c,
-// c/nora_cli.c, v2/c/nora2_cli.c) call for call, with its conversions to
+// c/nora_cli.c, v2/c/nora2_cli.c, PACE's c/main.c) call for call, with its conversions to
 // and from 16-bit samples, so a file made here and one made by the tool
 // are the same signal.
 //
 // The station ID is FT8's 28-bit callsign (up to two characters, a digit,
 // up to three letters: no "/", no four-letter suffix) and a four-character
 // grid.  A callsign that does not pack is not sent: the library then sends
-// idle bits and setTxId() says so.
+// idle bits and setTxId() says so.  PACE V1 carries more: any callsign of 3
+// to 8 letters, digits and "/" (F/K1FM, K1FM/P, K1ABCD).
 //
 // The libraries share working memory between receivers of one kind: one
 // receiver of each at a time in a process.  The server and a WebAssembly
@@ -29,6 +30,7 @@ extern "C" {
 #include <mondrian.h>
 #include <nora.h>
 #include <nora2.h>
+#include <pace.h>
 }
 
 #include <cmath>
@@ -36,7 +38,7 @@ extern "C" {
 
 namespace {
 
-// The three libraries by one set of names.
+// The four libraries by one set of names.
 struct MondrianApi {
     typedef mondrian_t Handle;
     typedef mondrian_status_t Status;
@@ -95,6 +97,29 @@ struct Nora2Api {
     static int rxRoom(int n) { return NORA2_RX_MAX_OUT(n); }
 };
 
+struct PaceApi {
+    typedef pace_t Handle;
+    typedef pace_status_t Status;
+    static const char *family() { return "PACE V1"; }
+    static Handle *open(const char *path) { return pace_open(path); }
+    static void close(Handle *h) { pace_close(h); }
+    static int setId(Handle *h, const char *c, const char *g) { return pace_tx_set_id(h, c, g); }
+    static void txReset(Handle *h) { pace_tx_reset(h); }
+    static int tx(Handle *h, const float *in, int n, float *out) { return pace_tx(h, in, n, out); }
+    static int txEnd(Handle *h, float *out) { return pace_tx_end(h, out); }
+    static void rxReset(Handle *h) { pace_rx_reset(h); }
+    static int rx(Handle *h, const float *in, int n, float *out) { return pace_rx(h, in, n, out); }
+    // The callsign is that of the over: empty from its start until it is
+    // read, so each over's station is told anew.
+    static void status(const Handle *h, Status *s) { pace_rx_status(h, s); }
+    static int speechRate() { return 16000; }
+    static int modemRate() { return 8000; }
+    // The speech that waited while the callsign went out at the start, two
+    // callsign frames, the closing chirps: how much varies with the over.
+    static int txEndRoom() { return PACE_TX_END_MAX_OUT; }
+    static int rxRoom(int n) { return PACE_RX_MAX_OUT(n); }
+};
+
 // 16-bit samples to and from the libraries' floats, as the reference tools
 // read and write their WAV files.
 inline float toFloat(int16_t v) { return v / 32768.0f; }
@@ -136,8 +161,8 @@ public:
             Api::setId(h_, "", "");
             return false;
         }
-        // -1: the callsign does not pack.  The library then sends idle bits,
-        // which is what "not sent" means: nothing cut short goes out.
+        // -1: the callsign does not pack.  The library then sends idle bits
+        // (PACE: no callsign frames), which is what "not sent" means: nothing cut short goes out.
         return Api::setId(h_, call.c_str(), grid.c_str()) == 0;
     }
 
@@ -153,7 +178,7 @@ public:
         if (!h_ || count <= 0) return;
         in_.resize(count);
         for (int i = 0; i < count; i++) in_[i] = toFloat(speech[i]);
-        out_.resize(count / 2 + 1024);
+        out_.resize(count / 2 + 1024);      // PACE_TX_MAX_OUT(n) is n / 2 + 960
         append(modem, Api::tx(h_, in_.data(), count, out_.data()));
     }
 
@@ -200,8 +225,10 @@ public:
         status_.freqOffsetHz = sync && std::isfinite(st.freq_offset) ? st.freq_offset : 0.0f;
         status_.sync = sync;
 
-        // The receiver keeps the last station it decoded.  It is news when
-        // it changes: the callsign of a signal is told once, when it is read.
+        // The receiver keeps the last station it decoded (PACE: until the
+        // next over begins).  It is news when it changes: the callsign of a
+        // signal is told once, when it is read, and again when the grid is
+        // read after it.
         std::string call, grid;
         const std::string now = stationOf(st, &call, &grid);
         if (now != heard_) {
@@ -269,5 +296,6 @@ DvCodec *Dv::createVocoderCodec(const std::string &id)
     if (id == "MONDRIANLITE") return new VocoderCodec<MondrianApi>("mondrian_lite.bin");
     if (id == "NORAV1")       return new VocoderCodec<NoraApi>("nora.bin");
     if (id == "NORAV2")       return new VocoderCodec<Nora2Api>("nora2.bin");
+    if (id == "PACEV1")       return new VocoderCodec<PaceApi>("pace.bin");
     return nullptr;
 }

@@ -1,7 +1,7 @@
 // Reporter availability helper, shared by both the server and the
 // standalone builds.
 //
-// FreeDV Reporter (qso.freedv.org), the map of Mondrian and NORA stations
+// FreeDV Reporter (qso.freedv.org), the map of Mondrian, NORA and PACE stations
 // (hamdv.rfcake.com) and PSK Reporter (pskreporter.info)
 // all require a backend that can hold a long-lived connection to a
 // non-CORS-friendly service.  In the server build the C++ wfweb daemon

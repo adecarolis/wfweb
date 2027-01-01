@@ -71,7 +71,7 @@ DvCodec *createCodec(const std::string &id);
 // A build that leaves a family out (a WebAssembly module carries one)
 // defines WFWEB_DV_WITHOUT_<FAMILY> and does not compile that file.
 DvCodec *createRadeV2Codec();
-// Mondrian, Mondrian Lite, NORA V1, NORA V2 (src/mondriancodec.cpp);
+// Mondrian, Mondrian Lite, NORA V1, NORA V2, PACE V1 (src/mondriancodec.cpp);
 // nullptr for any other id.
 DvCodec *createVocoderCodec(const std::string &id);
 

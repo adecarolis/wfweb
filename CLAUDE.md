@@ -69,7 +69,7 @@ Standalone build:
 | `ConsoleStatus` | Terminal status page (URLs, rig, ports) shown instead of the log on an interactive TTY; main thread |
 | `audioConverter` | Codec conversion (rig format <-> PCM) |
 | `icomUdpHandler` | LAN UDP transport (3 channels) |
-| `DvModem` | Digital voice modem host: one mode's codec (`DvCodec`), resampling, its own QThread (RADE V2, Mondrian, Mondrian Lite, NORA V1, NORA V2) |
+| `DvModem` | Digital voice modem host: one mode's codec (`DvCodec`), resampling, its own QThread (RADE V2, Mondrian, Mondrian Lite, NORA V1, NORA V2, PACE V1) |
 | `freedvReporter` | Socket.IO client for FreeDV Reporter (qso.freedv.org); a second instance (`hamdvReporter`) is the station on hamdv.rfcake.com, the map of Mondrian and NORA stations |
 | `resources/rade-text/` | FreeDV's `rade_text` (the callsign channel of RADE V2), vendored unchanged |
 | `direwolfProcessor` | Vendored Direwolf modem (300/1200/9600 baud, AFSK + G3RUH FSK) |
@@ -1506,6 +1506,7 @@ queue->add(priorityImmediate, queueItem(funcMemoryContents, QVariant::fromValue<
 | `src/dvweights.cpp` / `resources/dv-weights.qrc` | Server: the vocoder weights files, embedded as Qt resources, written to the cache directory and checked by SHA-256 |
 | `resources/mondrian-vocoder/`, `resources/nora-vocoder/` | Submodules `ibelinp/mondrian-vocoder` and `ibelinp/nora-vocoder` (MIT): the C libraries, their weights and their reference programs |
 | `resources/rade2-rx/`, `resources/rade2-rx-shim/` | Submodule `ibelinp/RADE2-RX` (BSD-2-Clause, unmodified): RADE V2's second receiver, code and weights; the shim is our `rename.h` (its functions get an `r2x_` prefix) and the header the codec includes |
+| `resources/pace-vocoder/` | Submodule `ibelinp/pace-vocoder` (MIT): PACE V1, code and weights |
 | `tools/build-vocoder-wasm.sh` | Emscripten build of `wasm/vocoder.{mjs,wasm}` (Mondrian and NORA for Standalone) |
 | `include/dvmodem.h` / `src/dvmodem.cpp` | `DvModem`: hosts a codec, resamples, runs in its own thread |
 | `include/modemtxpacer.h` / `src/modemtxpacer.cpp` | `ModemTxPacer`: the voice modems' audio to the rig by the wall clock, a cushion behind the encoder, for a LAN rig and for the sound device (QtCore only; `tests/modemtxpacer_test.cpp`) |
@@ -1860,6 +1861,30 @@ builds. Escher, his third family, is left out (the owner's decision).
 - **Phones**: the tile reads `USB | MOND` / `MONL` / `NOR1` / `NOR2`. The
   Server page's top bar fits 390 px and is 3-4 px over at 360 px with any
   digital voice mode on, RADE V2 included (not fixed).
+
+### PACE V1 (2027-01-01)
+N4IP's weak-signal mode, 600 Hz wide, in both builds as `PACEV1`. Everything
+under "Mondrian, NORA" above applies except:
+- **Library**: submodule `resources/pace-vocoder` (v1.0.3, pin `d779651c`),
+  unmodified; `c/pace.c` + `c/net.c`, `pace_*` with NORA's calls
+  (`PaceApi` in `mondriancodec.cpp`). Built by its own `QMAKE_EXTRA_COMPILERS`
+  rule at `-O3` **without `-ffast-math`**. Weights `pace.bin`, 6.9 MB. MSVC
+  gets its scalar path, about twice the CPU; no patched copy.
+- **Station ID**: 3 to 8 of `A-Z 0-9 /` (`F/K1FM`, `EA8/K1FM` go; `K1FM-7`
+  does not). Read **as the signal locks**, before any speech is out: a test
+  that waits for the callsign must wait again for audio. The grid only takes
+  a turn in a pause, some 30 s into an over. The status is per over.
+- **Tail** varies: 0.73 s without an ID, 0.85 to 1.21 s with one, 1.8 s at
+  most. Making it takes 44 ms on an i5-10310U. The web thread waits for it,
+  so at the release nothing is sent for ~25 ms: `ModemTxPacer::tailComing()`
+  / `tailIn()` keep the drain's next tick from taking that for the end of
+  the audio (on USB, silence ahead of the end-of-over signal). The virtual
+  rig has no audio buffer and shows the pause as 20 ms of silence; a rig does
+  not (`test_dv_lan_stream.py` models its buffer).
+- `txGain` 0.176, from the reference file's peak. **Not measured on a rig.**
+- Seen in the author's own program too: an over that starts about 1 s after
+  another ended locks some 2 s in, and the SNR reading sinks during an over.
+- **Not proven**: the air, MSVC, macOS, a Raspberry Pi, the live map.
 
 ### RADE2-RX, the second receiver of RADE V2 (2026-12-26)
 N4IP's receiver, next to rade_c's inside the mode RADE V2 in both builds. A
@@ -3101,6 +3126,14 @@ LAN rig, the TLS proxy. The whole suite ran there until v0.9.9 and kept
 failing releases on the shared runner's timing, not on wfweb (the owner's
 decision, 2026-12-28). **Add only what is particular to a Mac, and nothing
 that depends on exact timing**; the rest is Linux's.
+
+## Tests: never the operator's own settings
+
+A server under test gets a `HOME` of its own, but settings, log and caches
+follow `XDG_CONFIG_HOME` / `XDG_DATA_HOME` / `XDG_CACHE_HOME` where a desktop
+sets them: a reporter test wrote its callsign into the operator's
+`wfweb.conf` (2027-01-01). `tests/conftest.py` drops the three. Anything that
+starts a server without conftest (the bench, a script) must set them itself.
 
 ## Tests: WebSocket clients are capped at TLS 1.2
 

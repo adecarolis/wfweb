@@ -19,7 +19,7 @@
 #include <cstdio>
 #include <cstring>
 
-// The networks that are loaded from a file (Mondrian, NORA, the RADE2-RX
+// The networks that are loaded from a file (Mondrian, NORA, PACE, the RADE2-RX
 // receiver of RADE V2): the worker downloads the file, checks it against its
 // SHA-256 and writes it into the module's in-memory file system under /dv
 // before it opens the mode or the receiver.

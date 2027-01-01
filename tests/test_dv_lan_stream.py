@@ -203,18 +203,21 @@ def pacer_log(proc):
     return re.findall(r"LAN modem TX - .*", text), [int(n) for n in re.findall(r"ran dry (\d+) time", text)]
 
 
+# PACE V1 has the longest end of over (its tail is 0.7 to 1.8 s: the speech
+# that waited, the callsign, the closing chirps).
+@pytest.mark.parametrize("mode,tail_s", [("NORAV2", 1.2), ("PACEV1", 1.9)])
 @pytest.mark.parametrize("burst_ms", [0, 80])
-def test_nora_v2_over_reaches_the_rig_whole(lan_rig, tmp_path, burst_ms):
+def test_over_reaches_the_rig_whole(lan_rig, tmp_path, burst_ms, mode, tail_s):
     radio, proc, port = lan_rig
-    run_overs(proc, port, "NORAV2", overs=2, burst_ms=burst_ms)
+    run_overs(proc, port, mode, overs=2, burst_ms=burst_ms)
     lines, dry = pacer_log(proc)
     overs = on_the_air(radio.tx)
     assert len(overs) == 2, f"{len(overs)} burst(s) of TX audio for 2 overs; pacer: {lines}"
 
     for i, (pcm, holes) in enumerate(overs):
         seconds = len(pcm) / 2 / RATE
-        # The over, its last frame and the end-of-over signal (0.5 s).
-        assert OVER_S < seconds < OVER_S + 1.2, f"over {i + 1}: {seconds:.2f} s of audio reached the rig"
+        # The over, its last frame and the end-of-over signal (NORA V2: 0.5 s).
+        assert OVER_S < seconds < OVER_S + tail_s, f"over {i + 1}: {seconds:.2f} s of audio reached the rig"
         assert not holes, f"over {i + 1}: the rig ran out of audio, hole(s) of {holes} ms; pacer: {lines}"
 
         path = tmp_path / f"over{i + 1}.wav"
@@ -225,7 +228,7 @@ def test_nora_v2_over_reaches_the_rig_whole(lan_rig, tmp_path, burst_ms):
             # falls away to nothing is let go by the modem's own guard
             # (test_dv_rx_guard.py), which would hide a lost end of over.
             w.writeframes(with_band_noise(bytes(2 * RATE) + pcm + bytes(2 * RATE), pcm))
-        r = dv_file("NORAV2", "rx", path, tmp_path / f"over{i + 1}_speech.wav")
+        r = dv_file(mode, "rx", path, tmp_path / f"over{i + 1}_speech.wav")
         locks, losses = events(r, "lock"), events(r, "lost")
         assert len(locks) == 1 and len(losses) == 1, \
             f"over {i + 1}: the receiver lost the signal on the way: {r['events']}; pacer: {lines}"

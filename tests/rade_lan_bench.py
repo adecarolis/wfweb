@@ -12,7 +12,7 @@ over from rig A with real speech as the mic and checks, at rig B:
      order with none missing.
 
 --mode takes any digital voice mode of the server (RADEV2, MONDRIAN,
-MONDRIANLITE, NORAV1, NORAV2).  The modes of N4IP carry a grid with the
+MONDRIANLITE, NORAV1, NORAV2, PACEV1).  The modes of N4IP carry a grid with the
 callsign, and B must show both; NORA V2 sends them in pauses of the voice
 and as the over ends.  --rx-mode puts B in another mode than A (MONDRIAN
 and MONDRIANLITE are one signal).  --receiver original has B hear RADE V2
@@ -62,10 +62,11 @@ ap.add_argument('--reporter', type=int, default=0,
 ap.add_argument('--wav', default=os.path.join(HERE, '..', 'resources', 'rade_c', 'wav', 'peter.wav'))
 args = ap.parse_args()
 RX_MODE = args.rx_mode or args.mode
-# RADE V2's ID is the callsign alone.
-GRID = '' if args.mode == 'RADEV2' else args.grid[:4].upper()
+# RADE V2's ID is the callsign alone; PACE V1 sends the grid only in the
+# pauses of a long over.
+GRID = '' if args.mode in ('RADEV2', 'PACEV1') else args.grid[:4].upper()
 # The mode's spotting service and its name there (include/dvmodes.h).
-HAMDV = {'MONDRIAN': 'MONDRIAN1', 'MONDRIANLITE': 'MONDRIAN1', 'NORAV1': 'NORAV1', 'NORAV2': 'NORAV2'}
+HAMDV = {'MONDRIAN': 'MONDRIAN1', 'MONDRIANLITE': 'MONDRIAN1', 'NORAV1': 'NORAV1', 'NORAV2': 'NORAV2', 'PACEV1': 'PACEV1'}
 SERVICE = 'hamdv' if args.mode in HAMDV else 'freedv'
 SPOT_MODE = HAMDV.get(args.mode, args.mode)
 B_CALL, B_GRID = 'W1BBB', 'FN43'
@@ -213,8 +214,12 @@ check(len(loud) > 0, "B hears A's over")
 if len(loud):
     first = k0 + int(loud[0])
     last = k0 + int(loud[-1])
-    # The voice part only, not the end-of-over frame after the release.
-    voice = rms[first:k1 + 1]
+    # The voice part only, up to just before the release.  There the server
+    # sends nothing for some 25 ms while the encoder makes the end-of-over
+    # signal: a rig's buffer (150 ms) covers that, the virtual rig has none
+    # and B gets a silent window.  tests/test_dv_lan_stream.py has a buffer
+    # and checks the signal over the release.
+    voice = rms[first:k1 - 3]
     quiet = int(np.sum(voice <= thr))
     check(quiet == 0, f"no quiet 20 ms window in {len(voice) * 0.02:.1f} s of modem signal "
                       f"(found {quiet}; rms median {np.median(voice):.4f}, min {voice.min():.4f})")

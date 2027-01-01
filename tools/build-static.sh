@@ -106,8 +106,8 @@ fi
 # MIT notice of the sstv crate compiled into sstv.wasm.
 cp "$SRC"/wasm/sstv-LICENSE "$DIST/wasm/"
 
-# Digital voice: the networks of Mondrian, Mondrian Lite, NORA V1 and NORA V2
-# (N4IP, MIT), straight from the two submodules.  wasm/vocoder.wasm is code
+# Digital voice: the networks of Mondrian, Mondrian Lite, NORA V1, NORA V2 and
+# PACE V1 (N4IP, MIT), straight from the three submodules.  wasm/vocoder.wasm is code
 # only; wasm/dv-modem-worker.js fetches the one file a mode needs when it is
 # first switched on and checks its SHA-256.  Without the submodules the
 # bundle is built without them and those modes say why they cannot start.
@@ -122,6 +122,15 @@ else
     echo "WARNING: resources/mondrian-vocoder or resources/nora-vocoder is not checked out:" >&2
     echo "  the bundle has no weights for Mondrian and NORA.  Run:" >&2
     echo "  git submodule update --init resources/mondrian-vocoder resources/nora-vocoder" >&2
+fi
+
+PACE_DIR="$REPO_ROOT/resources/pace-vocoder"
+if [ -f "$PACE_DIR/weights/pace.bin" ]; then
+    cp "$PACE_DIR/weights/pace.bin" "$DIST/models/"
+    cp "$PACE_DIR/LICENSE" "$DIST/models/pace-LICENSE"
+else
+    echo "WARNING: resources/pace-vocoder is not checked out: the bundle has no weights" >&2
+    echo "  for PACE V1.  Run: git submodule update --init resources/pace-vocoder" >&2
 fi
 
 # The weights of RADE2-RX (N4IP, BSD-2-Clause), the second receiver of RADE

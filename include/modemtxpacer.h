@@ -76,6 +76,16 @@ public:
     void overBegins() { ending_ = false; }
     void overEnds() { ending_ = true; }
 
+    // The end-of-over signal is made and on its way here: until tailIn(),
+    // an empty buffer is not the encoder running dry.  The caller waited for
+    // the encoder to make it (44 ms for PACE V1 on a laptop, several times
+    // that on a small machine) and sent nothing meanwhile, so slices are due
+    // at its next take(), which can come ahead of the push.  With less in
+    // hand than the wait was long, a sound device was then given silence
+    // between the voice and the end-of-over signal.
+    void tailComing() { tailComing_ = true; }
+    void tailIn() { tailComing_ = false; }
+
     // The over is out or dropped: forget what is held and the statistics.
     // The cushion learned stays.
     void reset();
@@ -103,6 +113,7 @@ private:
     bool running_ = false;
     bool dry_ = false;          // the encoder was late and has not come back
     bool ending_ = false;       // the key is up: what comes is the end of the over
+    bool tailComing_ = false;   // the end-of-over signal is about to be pushed
     qint64 dryAt_ = 0;          // when the first slice it missed was due
     bool dryAtEnd_ = false;     // ... with the key already up
     qint64 start_ = 0;          // slice k is due at start_ + (k + 1) * sliceMs_

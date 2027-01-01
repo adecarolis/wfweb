@@ -8,7 +8,7 @@
 
 // A station on a map that speaks the FreeDV Reporter's protocol (Socket.IO 4
 // over a WebSocket).  Two services do: the FreeDV Reporter itself, for FreeDV's
-// modes, and hamdv.rfcake.com, for Mondrian and NORA.  One object is one
+// modes, and hamdv.rfcake.com, for Mondrian, NORA and PACE.  One object is one
 // station at one of them.
 class FreeDVReporter : public SpotReporter
 {
