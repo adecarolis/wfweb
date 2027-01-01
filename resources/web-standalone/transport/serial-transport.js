@@ -295,7 +295,16 @@
 
             this.parser = new civ.CivParser({
                 controllerAddr: this.controllerAddr,
-                onFrame: this._onFrame.bind(this),
+                // A frame we fail to handle is that frame's loss only: thrown
+                // out of parser.feed() it ended the read loop, and the page
+                // stood still on the first frequency it had read.
+                onFrame: (frame) => {
+                    try { this._onFrame(frame); }
+                    catch (e) {
+                        console.error('SerialRigTransport: CI-V frame not handled:',
+                            Array.from(frame.payload).map(function (b) { return b.toString(16).padStart(2, '0'); }).join(' '), e);
+                    }
+                },
             });
 
             this.port = null;

@@ -522,7 +522,7 @@
     }
     function parseDuplexOffsetReply(payload) {
         if (payload.length < 4 || payload[0] !== 0x0C) return null;
-        return decodeBcdLE(payload.subarray(1, 4)) * 100;
+        return decodeBcdLE(payload.slice(1, 4)) * 100;   // the parser's payload is a plain Array
     }
 
     // ---------- VFO ops (cmd 0x07) ---------------------------------------
