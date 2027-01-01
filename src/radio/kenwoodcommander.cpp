@@ -333,6 +333,29 @@ void kenwoodCommander::receiveDataFromRig()
 }
 
 
+// The rig files call FA "Selected Freq" and FB "Unselected Freq", which holds
+// only while VFO A is selected. With VFO B selected the two trade places, in
+// both directions (what is sent and what is received).
+funcs kenwoodCommander::literalVfoFunc(funcs func) const
+{
+    if (!vfoBSelected || !rigCaps.commands.contains(funcSelectedFreq)
+            || !rigCaps.commands.contains(funcUnselectedFreq))
+        return func;
+    if (func == funcSelectedFreq) return funcUnselectedFreq;
+    if (func == funcUnselectedFreq) return funcSelectedFreq;
+    return func;
+}
+
+void kenwoodCommander::noteSelectedVfo(vfo_t vfo)
+{
+    const bool wantB = (vfo == vfoB);
+    if (wantB == vfoBSelected) return;
+    vfoBSelected = wantB;
+    // The cached pair now belongs to the other VFO: ask for both again.
+    queue->add(priorityImmediate, funcSelectedFreq, false, 0);
+    queue->add(priorityImmediate, funcUnselectedFreq, false, 0);
+}
+
 void kenwoodCommander::parseData(QByteArray data)
 {
     funcs func = funcNone;
@@ -379,6 +402,7 @@ void kenwoodCommander::parseData(QByteArray data)
         } else {
             type = this->rigCaps.commands.value(func);
         }
+        func = literalVfoFunc(func);
 
         d.remove(0,count);
 
@@ -475,6 +499,19 @@ void kenwoodCommander::parseData(QByteArray data)
             // This is PTT status
             value.setValue(bool(d.at(26) - NUMTOASCII));
             isTransmitting = value.toBool();
+
+            // The VFO in use: 0 = A, 1 = B (2 = memory). In split the rig
+            // shows the transmit VFO while it transmits, so only a receive
+            // status counts, and not one that may have left the rig before
+            // our own FR reached it.
+            if (d.size() > 28 && !isTransmitting && rigCaps.numVFO > 1
+                    && (!sinceVfoSelect.isValid() || sinceVfoSelect.elapsed() > 500)
+                    && (d.at(28) == '0' || d.at(28) == '1')) {
+                const vfo_t vfo = (d.at(28) == '1') ? vfoB : vfoA;
+                noteSelectedVfo(vfo);
+                if (queue->getState().vfo != vfo)
+                    queue->receiveValue(funcSelectVFO,QVariant::fromValue<vfo_t>(vfo),receiver);
+            }
             break;
         }
         case funcSetTransmit:
@@ -763,8 +800,7 @@ void kenwoodCommander::parseData(QByteArray data)
                         span = double(s.freq) / 1000000.0 ;
                     }
                 }
-                vfo_t vfo = queue->getCache(funcSelectVFO,receiver).value.value<vfo_t>();
-                double freq = queue->getCache(vfo==vfoA?funcSelectedFreq:funcUnselectedFreq,receiver).value.value<freqt>().MHzDouble;
+                double freq = queue->getCache(funcSelectedFreq,receiver).value.value<freqt>().MHzDouble;
                 currentScope.startFreq=double(freq - (span/2));
                 currentScope.endFreq=double(freq + (span/2));
             } else {
@@ -1592,6 +1628,12 @@ void kenwoodCommander::receiveCommand(funcs func, QVariant value, uchar receiver
 
         value.clear();
     }
+
+    if (func == funcVFOASelect || func == funcVFOBSelect || func == funcVFOModeSelect) {
+        noteSelectedVfo(func == funcVFOBSelect ? vfoB : vfoA);
+        sinceVfoSelect.start();
+    }
+    func = literalVfoFunc(func);
 
     //qInfo() << "requested command:" << funcString[func];
 

@@ -1,5 +1,6 @@
 #ifndef KENWOODCOMMANDER_H
 #define KENWOODCOMMANDER_H
+#include <QElapsedTimer>
 #include "rigcommander.h"
 #include "rtpaudio.h"
 #include <QSerialPort>
@@ -71,6 +72,14 @@ private:
     QIODevice *port=Q_NULLPTR;
     bool portConnected=false;
     bool isTransmitting = false;
+
+    // FA and FB name VFO A and VFO B; the rest of wfweb thinks in selected and
+    // unselected. Which one is selected comes from our own FR and from the IF
+    // status, so a change on the front panel counts too.
+    funcs literalVfoFunc(funcs func) const;
+    void noteSelectedVfo(vfo_t vfo);
+    bool vfoBSelected = false;
+    QElapsedTimer sinceVfoSelect;
     QByteArray lastSentCommand;
 
     pttyHandler* ptty = Q_NULLPTR;
